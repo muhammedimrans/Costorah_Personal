@@ -58,6 +58,32 @@ Put a `limits.json` in the state folder:
 
 Payments within the limits go through; above them, or when the amount can't be read, Costorah asks you.
 
+## Costorah Cloud (optional)
+
+Everything above works without an account. With one, you can manage your laptops and set rules and spending limits
+on the web:
+
+```sh
+aineb-agent login --server https://your-costorah-cloud   # or set COSTORAH_CLOUD
+aineb-agent cloud status
+aineb-agent logout
+```
+
+`login` prints a code and opens the approval page. Check that the page shows the same key fingerprint as the
+terminal, then approve. Rules set on the web are signed by the cloud and checked on the laptop; they add to your local
+rules and cannot lift a built-in block. Your commands, files and audit log stay on the laptop.
+
+To run the cloud yourself (one binary, SQLite):
+
+```sh
+COSTORAH_CLOUD_ORIGIN=https://cloud.example.com COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
+  cargo run --release -p costorah-cloud
+```
+
+It listens on `127.0.0.1:8787` (`COSTORAH_CLOUD_LISTEN`); put any TLS reverse proxy in front. Database and signing key
+default to `costorah-cloud.db` and `costorah-cloud.key` (`COSTORAH_CLOUD_DB`, `COSTORAH_CLOUD_KEY`). Without
+`COSTORAH_MAIL`, sign-up codes are printed to the log.
+
 ## What it does
 
 | Worry | What Costorah does |
@@ -85,3 +111,4 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture and [docs/
 - `crates/aineb-core`: the decision engine (taint, approvals, DLP, canaries, MCP pinning, signed audit), copied from
   the corporate Costorah AINEB code. Changes are marked `PERSONAL:`.
 - `crates/aineb-agent`: the local service, the hook program, the installer and the CLI.
+- `crates/costorah-cloud`: the optional account service and web app (passkeys, device login, signed rules).

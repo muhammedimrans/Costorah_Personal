@@ -12,6 +12,8 @@
 //!   checkpoints.jsonl signed checkpoints over the chain
 //!   killswitch       present = every tool call is refused
 //!   config.json      optional settings (see `Config`)
+//!   cloud.json, cloud-policy.json, cloud-rules.json, cloud-limits.json
+//!                    Costorah Cloud enrolment and the signed rules set on the web (see cloud.rs)
 
 use ed25519_dalek::SigningKey;
 use rand::RngCore;
@@ -140,11 +142,13 @@ pub struct Config {
     /// what the MCP proxy does with a call that needs the person's OK: "pass" (default; the agent's own prompt or
     /// hook asks) or "deny" (for agents without a prompt of their own)
     pub mcp_ask: String,
+    /// how often the service syncs with Costorah Cloud once `aineb-agent login` has run (seconds, minimum 10)
+    pub cloud_sync_secs: u64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "pass".into() }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "pass".into(), cloud_sync_secs: 60 }
     }
 }
 

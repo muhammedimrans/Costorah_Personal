@@ -1,0 +1,939 @@
+//! Costorah Cloud (Phase 3): accounts with e-mail and passkeys, `aineb-agent login` device enrolment, signed policy
+//! sync and usage counts.
+//!
+//! Local-first: the cloud holds only the account (e-mail, passkey public keys, rules the person sets on the web),
+//! device public keys and names, and short-lived sign-up and login state. It never sees prompts, files, tool input or
+//! output, or the audit log.
+//!
+//! Not tied to a hosting provider: one binary and one SQLite file, run behind any TLS-terminating proxy. All
+//! settings come from environment variables (see `main.rs`).
+//!
+//! Endpoints (JSON):
+//!
+//! | Method | Path | Who | What |
+//! |---|---|---|---|
+//! | POST | /v1/signup/email `{email}` | anyone | send a 6-digit code (same answer whether or not the address has an account) |
+//! | POST | /v1/signup/verify `{email, code}` | anyone | check the code, start passkey registration |
+//! | POST | /v1/signup/finish `{ceremony, credential}` | anyone | create the account, sign in |
+//! | POST | /v1/login/start `{email}` | anyone | start a passkey sign-in |
+//! | POST | /v1/login/finish `{ceremony, credential}` | anyone | sign in |
+//! | POST | /v1/logout | web session | |
+//! | GET  | /v1/me | web session | account, passkeys, devices |
+//! | POST | /v1/passkeys/start, /v1/passkeys/finish | web session | add another passkey |
+//! | GET  | /v1/devices | web session | |
+//! | PATCH/DELETE | /v1/devices/{id} | web session | rename, pause, remove |
+//! | GET/PUT | /v1/policy | web session | rules and spending limits for every device |
+//! | GET  | /v1/usage | web session | counts only |
+//! | POST | /v1/device/code | laptop | RFC 8628 device authorization, with proof of the device key |
+//! | GET  | /v1/device/pending?code= | web session | what is asking to be approved |
+//! | POST | /v1/device/approve `{user_code, approve}` | web session | |
+//! | POST | /v1/device/token | laptop | poll; on approval returns the device id and the cloud's public key |
+//! | GET  | /v1/device/policy | signed device request | the signed policy for this device |
+//! | POST | /v1/device/heartbeat | signed device request | last seen, paused? |
+//! | GET  | /v1/server-key | anyone | the cloud's Ed25519 public key |
+
+pub mod db;
+pub mod mail;
+mod web;
+
+use aineb_core::cloudproto::{self, b64, unb64, PolicyPayload, Signed};
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use ed25519_dalek::SigningKey;
+use rand::RngCore;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+use webauthn_rs::prelude::*;
+
+pub const SESSION_SECS: i64 = 30 * 86400;
+pub const EMAIL_CODE_SECS: i64 = 15 * 60;
+pub const EMAIL_CODE_RESEND_SECS: i64 = 60;
+pub const EMAIL_CODE_ATTEMPTS: i64 = 5;
+pub const CEREMONY_SECS: i64 = 5 * 60;
+pub const DEVICE_CODE_SECS: i64 = 10 * 60;
+pub const DEVICE_POLL_SECS: i64 = 5;
+pub const MAX_RULES: usize = 200;
+pub const MAX_LIMITS: usize = 50;
+
+pub fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+fn rand_bytes<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    b
+}
+
+fn sha(parts: &[&[u8]]) -> Vec<u8> {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update((p.len() as u64).to_be_bytes());
+        h.update(p);
+    }
+    h.finalize().to_vec()
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+pub struct Config {
+    /// The public origin of the web app, e.g. `https://app.costorah.example`. Passkeys are bound to its host.
+    pub origin: Url,
+    /// SQLite path, or `:memory:`.
+    pub db_path: String,
+    /// The cloud's Ed25519 signing key (32-byte seed file, created with mode 0600 if missing). None: a fresh key per
+    /// run (tests only).
+    pub key_path: Option<PathBuf>,
+    pub mail_from: String,
+}
+
+pub struct AppState {
+    pub cfg: Config,
+    pub db: Mutex<Connection>,
+    pub webauthn: Webauthn,
+    pub server_key: SigningKey,
+    pub mailer: mail::Mailer,
+    secure: bool,
+}
+
+pub fn load_or_create_key(p: &std::path::Path) -> Result<SigningKey, String> {
+    match std::fs::read(p) {
+        Ok(b) => {
+            let seed: [u8; 32] = b.as_slice().try_into().map_err(|_| format!("{}: expected a 32-byte key", p.display()))?;
+            Ok(SigningKey::from_bytes(&seed))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let seed = rand_bytes::<32>();
+            use std::io::Write;
+            #[cfg(unix)]
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            o.mode(0o600);
+            let mut f = o.open(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            f.write_all(&seed).map_err(|e| e.to_string())?;
+            f.sync_all().map_err(|e| e.to_string())?;
+            Ok(SigningKey::from_bytes(&seed))
+        }
+        Err(e) => Err(format!("{}: {e}", p.display())),
+    }
+}
+
+impl AppState {
+    pub fn new(cfg: Config, mailer: mail::Mailer) -> Result<AppState, String> {
+        let host = cfg.origin.host_str().ok_or("origin has no host")?.to_string();
+        let secure = cfg.origin.scheme() == "https";
+        if !secure && host != "localhost" && host != "127.0.0.1" {
+            return Err("the origin must be https (plain http is allowed only for localhost)".into());
+        }
+        let webauthn = WebauthnBuilder::new(&host, &cfg.origin).map_err(|e| format!("webauthn: {e}"))?.rp_name("Costorah").build().map_err(|e| format!("webauthn: {e}"))?;
+        let server_key = match &cfg.key_path {
+            Some(p) => load_or_create_key(p)?,
+            None => SigningKey::from_bytes(&rand_bytes::<32>()),
+        };
+        let db = db::open(&cfg.db_path)?;
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure })
+    }
+
+    pub fn server_pubkey(&self) -> [u8; 32] {
+        self.server_key.verifying_key().to_bytes()
+    }
+
+    fn cookie_name(&self) -> &'static str {
+        if self.secure {
+            "__Host-costorah"
+        } else {
+            "costorah_session"
+        }
+    }
+
+    fn origin_str(&self) -> String {
+        self.cfg.origin.origin().ascii_serialization()
+    }
+
+    /// Test helper: approve a pending device code for an account with this e-mail, creating the account if needed.
+    #[doc(hidden)]
+    pub fn approve_device_for_test(&self, user_code: &str, email: &str) -> Result<(), String> {
+        let c = self.db.lock().unwrap();
+        let id: String = match c.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
+            Some(id) => id,
+            None => {
+                let id = format!("acc_{}", b64(&rand_bytes::<12>()));
+                c.execute("INSERT INTO accounts (id, email, created_at) VALUES (?1, ?2, ?3)", params![id, email, now()]).map_err(|e| e.to_string())?;
+                id
+            }
+        };
+        let n = c.execute("UPDATE device_codes SET status='approved', account_id=?1 WHERE user_code=?2 AND status='pending'", params![id, user_code]).map_err(|e| e.to_string())?;
+        if n == 1 {
+            Ok(())
+        } else {
+            Err("no such pending code".into())
+        }
+    }
+
+    /// Test helper: set an account's policy as if the person saved it on the web.
+    #[doc(hidden)]
+    pub fn set_policy_for_test(&self, email: &str, policy: &Value) -> Result<i64, String> {
+        let p = validate_policy(policy).map_err(|e| e.1)?;
+        let c = self.db.lock().unwrap();
+        c.execute("UPDATE accounts SET policy_json=?1, policy_version=policy_version+1 WHERE email=?2", params![p.to_string(), email]).map_err(|e| e.to_string())?;
+        c.query_row("SELECT policy_version FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Debug)]
+pub struct ApiError(pub StatusCode, pub String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+fn bad(msg: &str) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, msg.into())
+}
+fn internal<E: std::fmt::Display>(e: E) -> ApiError {
+    eprintln!("costorah-cloud: internal error: {e}");
+    ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+}
+fn unauth() -> ApiError {
+    ApiError(StatusCode::UNAUTHORIZED, "sign in first".into())
+}
+
+type R<T> = Result<T, ApiError>;
+type St = State<Arc<AppState>>;
+
+pub fn normalize_email(s: &str) -> Option<String> {
+    let e = s.trim().to_lowercase();
+    let (local, domain) = e.split_once('@')?;
+    let ok = !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && e.len() <= 254
+        && e.chars().all(|c| c.is_ascii_alphanumeric() || "@.+-_".contains(c));
+    ok.then_some(e)
+}
+
+// ---------- web sessions ----------
+
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|kv| {
+        let (k, v) = kv.trim().split_once('=')?;
+        (k == name).then_some(v)
+    })
+}
+
+fn session_account(st: &AppState, headers: &HeaderMap) -> R<String> {
+    let tok = cookie_value(headers, st.cookie_name()).ok_or_else(unauth)?;
+    let h = sha(&[b"costorah-session", tok.as_bytes()]);
+    let c = st.db.lock().unwrap();
+    c.query_row("SELECT account_id FROM sessions WHERE token_hash=?1 AND expires_at>?2", params![h, now()], |r| r.get(0)).optional().map_err(internal)?.ok_or_else(unauth)
+}
+
+/// Cookie-authenticated requests that change something must come from our own web app. The session cookie is
+/// SameSite=Strict and bodies must be JSON (a cross-site form cannot send that without a preflight we never answer);
+/// this also checks the Origin header, which browsers send on every such request.
+fn same_origin(st: &AppState, headers: &HeaderMap) -> R<()> {
+    match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        Some(o) if o == st.origin_str() => Ok(()),
+        _ => Err(ApiError(StatusCode::FORBIDDEN, "request did not come from the Costorah web app".into())),
+    }
+}
+
+fn session_write(st: &AppState, headers: &HeaderMap) -> R<String> {
+    same_origin(st, headers)?;
+    session_account(st, headers)
+}
+
+fn start_session(st: &AppState, c: &Connection, account: &str) -> R<HeaderValue> {
+    let tok = b64(&rand_bytes::<32>());
+    let h = sha(&[b"costorah-session", tok.as_bytes()]);
+    c.execute("INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)", params![h, account, now(), now() + SESSION_SECS]).map_err(internal)?;
+    let secure = if st.secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!("{}={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECS}{secure}", st.cookie_name())).map_err(internal)
+}
+
+// ---------- ceremonies ----------
+
+fn save_ceremony(c: &Connection, kind: &str, email: Option<&str>, account: Option<&str>, handle: Option<&str>, state: &impl serde::Serialize) -> R<String> {
+    let id = b64(&rand_bytes::<18>());
+    let sj = serde_json::to_string(state).map_err(internal)?;
+    c.execute(
+        "INSERT INTO ceremonies (id, kind, email, account_id, user_handle, state_json, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![id, kind, email, account, handle, sj, now() + CEREMONY_SECS],
+    )
+    .map_err(internal)?;
+    Ok(id)
+}
+
+struct Ceremony {
+    email: Option<String>,
+    account: Option<String>,
+    handle: Option<String>,
+    state: String,
+}
+
+/// Take a ceremony (single use): it is deleted whether or not it then succeeds.
+fn take_ceremony(c: &Connection, id: &str, kind: &str) -> R<Ceremony> {
+    let row = c
+        .query_row("SELECT email, account_id, user_handle, state_json FROM ceremonies WHERE id=?1 AND kind=?2 AND expires_at>?3", params![id, kind, now()], |r| {
+            Ok(Ceremony { email: r.get(0)?, account: r.get(1)?, handle: r.get(2)?, state: r.get(3)? })
+        })
+        .optional()
+        .map_err(internal)?;
+    c.execute("DELETE FROM ceremonies WHERE id=?1", [id]).map_err(internal)?;
+    row.ok_or_else(|| bad("this sign-in step has expired; start again"))
+}
+
+fn account_passkeys(c: &Connection, account: &str) -> R<Vec<Passkey>> {
+    let mut q = c.prepare("SELECT passkey_json FROM passkeys WHERE account_id=?1").map_err(internal)?;
+    let rows = q.query_map([account], |r| r.get::<_, String>(0)).map_err(internal)?;
+    let mut out = vec![];
+    for r in rows {
+        out.push(serde_json::from_str::<Passkey>(&r.map_err(internal)?).map_err(internal)?);
+    }
+    Ok(out)
+}
+
+fn store_passkey(c: &Connection, account: &str, pk: &Passkey, name: &str) -> R<()> {
+    let id: &[u8] = pk.cred_id().as_ref();
+    let n = c
+        .execute(
+            "INSERT OR IGNORE INTO passkeys (cred_id, account_id, passkey_json, name, created_at) VALUES (?1,?2,?3,?4,?5)",
+            params![id, account, serde_json::to_string(pk).map_err(internal)?, name, now()],
+        )
+        .map_err(internal)?;
+    if n == 0 {
+        return Err(bad("this passkey is already registered"));
+    }
+    Ok(())
+}
+
+// ---------- sign-up ----------
+
+#[derive(Deserialize)]
+struct EmailReq {
+    email: String,
+}
+
+async fn signup_email(State(st): St, Json(r): Json<EmailReq>) -> R<Json<Value>> {
+    let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
+    let t = now();
+    let (exists, recent) = {
+        let c = st.db.lock().unwrap();
+        db::sweep(&c, t);
+        let exists: bool = c.query_row("SELECT 1 FROM accounts WHERE email=?1", [&email], |_| Ok(())).optional().map_err(internal)?.is_some();
+        let recent: bool = c.query_row("SELECT 1 FROM email_codes WHERE email=?1 AND created_at>?2", params![email, t - EMAIL_CODE_RESEND_SECS], |_| Ok(())).optional().map_err(internal)?.is_some();
+        (exists, recent)
+    };
+    if recent {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "a code was sent less than a minute ago; check your inbox".into()));
+    }
+    let from = st.cfg.mail_from.clone();
+    if exists {
+        // same answer as for a new address, so the form does not reveal who has an account
+        {
+            let c = st.db.lock().unwrap();
+            c.execute("INSERT OR REPLACE INTO email_codes (email, code_hash, created_at, expires_at, attempts) VALUES (?1, ?2, ?3, ?4, ?5)", params![email, vec![0u8; 32], t, t + EMAIL_CODE_SECS, EMAIL_CODE_ATTEMPTS])
+                .map_err(internal)?;
+        }
+        st.mailer
+            .send(&from, &email, "Your Costorah account", "Someone (hopefully you) tried to sign up for Costorah with this address, which already has an account.\n\nSign in with your passkey instead. If this was not you, you can ignore this e-mail.")
+            .map_err(internal)?;
+    } else {
+        let code = format!("{:06}", u32::from_be_bytes(rand_bytes::<4>()) % 1_000_000);
+        {
+            let c = st.db.lock().unwrap();
+            let h = sha(&[b"costorah-email-code", email.as_bytes(), code.as_bytes()]);
+            c.execute("INSERT OR REPLACE INTO email_codes (email, code_hash, created_at, expires_at, attempts) VALUES (?1, ?2, ?3, ?4, 0)", params![email, h, t, t + EMAIL_CODE_SECS])
+                .map_err(internal)?;
+        }
+        st.mailer
+            .send(&from, &email, "Your Costorah sign-up code", &format!("Your Costorah code is {code}\n\nIt works for 15 minutes. If you did not ask for it, you can ignore this e-mail."))
+            .map_err(internal)?;
+    }
+    Ok(Json(json!({ "sent": true, "expires_in": EMAIL_CODE_SECS })))
+}
+
+#[derive(Deserialize)]
+struct VerifyReq {
+    email: String,
+    code: String,
+}
+
+async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>> {
+    let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
+    let code: String = r.code.chars().filter(|c| c.is_ascii_digit()).collect();
+    let c = st.db.lock().unwrap();
+    let row: Option<(Vec<u8>, i64)> = c.query_row("SELECT code_hash, attempts FROM email_codes WHERE email=?1 AND expires_at>?2", params![email, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
+    let wrong = || bad("that code is wrong or has expired");
+    let Some((h, attempts)) = row else { return Err(wrong()) };
+    if attempts >= EMAIL_CODE_ATTEMPTS {
+        c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
+        return Err(bad("too many wrong codes; ask for a new one"));
+    }
+    if !ct_eq(&h, &sha(&[b"costorah-email-code", email.as_bytes(), code.as_bytes()])) {
+        c.execute("UPDATE email_codes SET attempts=attempts+1 WHERE email=?1", [&email]).map_err(internal)?;
+        return Err(wrong());
+    }
+    c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
+    if c.query_row("SELECT 1 FROM accounts WHERE email=?1", [&email], |_| Ok(())).optional().map_err(internal)?.is_some() {
+        return Err(bad("this address already has an account; sign in instead"));
+    }
+    let handle = Uuid::new_v4();
+    let (ccr, reg) = st.webauthn.start_passkey_registration(handle, &email, &email, None).map_err(internal)?;
+    let id = save_ceremony(&c, "signup", Some(&email), None, Some(&handle.to_string()), &reg)?;
+    Ok(Json(json!({ "ceremony": id, "options": ccr })))
+}
+
+#[derive(Deserialize)]
+struct RegFinish {
+    ceremony: String,
+    credential: RegisterPublicKeyCredential,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+fn passkey_name(n: Option<&str>) -> String {
+    n.map(|s| s.chars().filter(|c| !c.is_control()).take(60).collect::<String>()).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Passkey".into())
+}
+
+async fn signup_finish(State(st): St, Json(r): Json<RegFinish>) -> R<Response> {
+    let c = st.db.lock().unwrap();
+    let cer = take_ceremony(&c, &r.ceremony, "signup")?;
+    let reg: PasskeyRegistration = serde_json::from_str(&cer.state).map_err(internal)?;
+    let pk = st.webauthn.finish_passkey_registration(&r.credential, &reg).map_err(|e| bad(&format!("the passkey could not be registered ({e})")))?;
+    let email = cer.email.ok_or_else(|| internal("signup ceremony without e-mail"))?;
+    let account = format!("acc_{}", b64(&rand_bytes::<12>()));
+    let handle = cer.handle.unwrap_or_default();
+    let n = c.execute("INSERT OR IGNORE INTO accounts (id, email, user_handle, created_at) VALUES (?1, ?2, ?3, ?4)", params![account, email, handle, now()]).map_err(internal)?;
+    if n == 0 {
+        return Err(bad("this address already has an account; sign in instead"));
+    }
+    store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()))?;
+    let cookie = start_session(&st, &c, &account)?;
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": email }))).into_response())
+}
+
+// ---------- sign-in ----------
+
+async fn login_start(State(st): St, Json(r): Json<EmailReq>) -> R<Json<Value>> {
+    let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
+    let c = st.db.lock().unwrap();
+    let account: Option<String> = c.query_row("SELECT id FROM accounts WHERE email=?1", [&email], |r| r.get(0)).optional().map_err(internal)?;
+    let Some(account) = account else { return Err(ApiError(StatusCode::NOT_FOUND, "no account with this address; sign up first".into())) };
+    let keys = account_passkeys(&c, &account)?;
+    if keys.is_empty() {
+        return Err(bad("this account has no passkey"));
+    }
+    let (rcr, auth) = st.webauthn.start_passkey_authentication(&keys).map_err(internal)?;
+    let id = save_ceremony(&c, "login", Some(&email), Some(&account), None, &auth)?;
+    Ok(Json(json!({ "ceremony": id, "options": rcr })))
+}
+
+#[derive(Deserialize)]
+struct AuthFinish {
+    ceremony: String,
+    credential: PublicKeyCredential,
+}
+
+/// Finish a passkey assertion for `account` and update the stored counter.
+fn finish_assertion(st: &AppState, c: &Connection, account: &str, state: &PasskeyAuthentication, cred: &PublicKeyCredential) -> R<()> {
+    let res = st.webauthn.finish_passkey_authentication(cred, state).map_err(|e| ApiError(StatusCode::UNAUTHORIZED, format!("the passkey did not verify ({e})")))?;
+    let cid: &[u8] = res.cred_id().as_ref();
+    let row: Option<String> = c.query_row("SELECT passkey_json FROM passkeys WHERE cred_id=?1 AND account_id=?2", params![cid, account], |r| r.get(0)).optional().map_err(internal)?;
+    let mut pk: Passkey = serde_json::from_str(&row.ok_or_else(unauth)?).map_err(internal)?;
+    if pk.update_credential(&res) == Some(true) {
+        c.execute("UPDATE passkeys SET passkey_json=?1 WHERE cred_id=?2", params![serde_json::to_string(&pk).map_err(internal)?, cid]).map_err(internal)?;
+    }
+    c.execute("UPDATE passkeys SET last_used=?1 WHERE cred_id=?2", params![now(), cid]).map_err(internal)?;
+    Ok(())
+}
+
+async fn login_finish(State(st): St, Json(r): Json<AuthFinish>) -> R<Response> {
+    let c = st.db.lock().unwrap();
+    let cer = take_ceremony(&c, &r.ceremony, "login")?;
+    let account = cer.account.ok_or_else(|| internal("login ceremony without account"))?;
+    let auth: PasskeyAuthentication = serde_json::from_str(&cer.state).map_err(internal)?;
+    finish_assertion(&st, &c, &account, &auth, &r.credential)?;
+    let cookie = start_session(&st, &c, &account)?;
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": cer.email }))).into_response())
+}
+
+async fn logout(State(st): St, headers: HeaderMap) -> R<Response> {
+    same_origin(&st, &headers)?;
+    if let Some(tok) = cookie_value(&headers, st.cookie_name()) {
+        let c = st.db.lock().unwrap();
+        c.execute("DELETE FROM sessions WHERE token_hash=?1", [sha(&[b"costorah-session", tok.as_bytes()])]).map_err(internal)?;
+    }
+    let secure = if st.secure { "; Secure" } else { "" };
+    let clear = HeaderValue::from_str(&format!("{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}", st.cookie_name())).map_err(internal)?;
+    Ok(([(header::SET_COOKIE, clear)], Json(json!({ "ok": true }))).into_response())
+}
+
+// ---------- account ----------
+
+fn devices_json(c: &Connection, account: &str) -> R<Vec<Value>> {
+    let mut q = c.prepare("SELECT id, name, platform, created_at, last_seen, paused, pubkey FROM devices WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let rows = q
+        .query_map([account], |r| {
+            let pk: Vec<u8> = r.get(6)?;
+            Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "platform": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?,
+                "last_seen": r.get::<_, Option<i64>>(4)?, "paused": r.get::<_, i64>(5)? != 0, "fingerprint": cloudproto::fingerprint(&pk) }))
+        })
+        .map_err(internal)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(internal)
+}
+
+async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
+    let account = session_account(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+    let mut q = c.prepare("SELECT name, created_at, last_used FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let passkeys = q
+        .query_map([&account], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "created_at": r.get::<_, i64>(1)?, "last_used": r.get::<_, Option<i64>>(2)? })))
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    Ok(Json(json!({ "email": email, "passkeys": passkeys, "devices": devices_json(&c, &account)? })))
+}
+
+async fn passkey_add_start(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    let (email, handle): (String, String) = c.query_row("SELECT email, user_handle FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    let existing = account_passkeys(&c, &account)?;
+    let exclude: Vec<CredentialID> = existing.iter().map(|p| p.cred_id().clone()).collect();
+    let handle = Uuid::parse_str(&handle).unwrap_or_else(|_| Uuid::new_v4());
+    let (ccr, reg) = st.webauthn.start_passkey_registration(handle, &email, &email, Some(exclude)).map_err(internal)?;
+    let id = save_ceremony(&c, "addkey", None, Some(&account), Some(&handle.to_string()), &reg)?;
+    Ok(Json(json!({ "ceremony": id, "options": ccr })))
+}
+
+async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<RegFinish>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    let cer = take_ceremony(&c, &r.ceremony, "addkey")?;
+    if cer.account.as_deref() != Some(account.as_str()) {
+        return Err(unauth());
+    }
+    let reg: PasskeyRegistration = serde_json::from_str(&cer.state).map_err(internal)?;
+    let pk = st.webauthn.finish_passkey_registration(&r.credential, &reg).map_err(|e| bad(&format!("the passkey could not be registered ({e})")))?;
+    store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn devices(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
+    let account = session_account(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    Ok(Json(json!({ "devices": devices_json(&c, &account)? })))
+}
+
+#[derive(Deserialize)]
+struct DevicePatch {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    paused: Option<bool>,
+}
+
+fn clean_label(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
+}
+
+async fn device_patch(State(st): St, headers: HeaderMap, Path(id): Path<String>, Json(r): Json<DevicePatch>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    let mut n = 0;
+    if let Some(name) = r.name.as_deref().map(|s| clean_label(s, 60)).filter(|s| !s.is_empty()) {
+        n += c.execute("UPDATE devices SET name=?1 WHERE id=?2 AND account_id=?3", params![name, id, account]).map_err(internal)?;
+    }
+    if let Some(p) = r.paused {
+        n += c.execute("UPDATE devices SET paused=?1 WHERE id=?2 AND account_id=?3", params![p as i64, id, account]).map_err(internal)?;
+    }
+    if n == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such device".into()));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn device_delete(State(st): St, headers: HeaderMap, Path(id): Path<String>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    let n = c.execute("DELETE FROM devices WHERE id=?1 AND account_id=?2", params![id, account]).map_err(internal)?;
+    if n == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no such device".into()));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- policy ----------
+
+/// Check a policy the person saved on the web: the same shape as the local `rules.json` and `limits.json`. Unknown
+/// fields and broken patterns are refused, so a typo never silently weakens a rule.
+pub fn validate_policy(v: &Value) -> Result<Value, ApiError> {
+    let obj = v.as_object().ok_or_else(|| bad("policy must be an object with rules and limits"))?;
+    if obj.keys().any(|k| k != "rules" && k != "limits") {
+        return Err(bad("policy may only have rules and limits"));
+    }
+    let empty = vec![];
+    let rules = obj.get("rules").map(|r| r.as_array().ok_or_else(|| bad("rules must be a list"))).transpose()?.unwrap_or(&empty);
+    let limits = obj.get("limits").map(|r| r.as_array().ok_or_else(|| bad("limits must be a list"))).transpose()?.unwrap_or(&empty);
+    if rules.len() > MAX_RULES || limits.len() > MAX_LIMITS {
+        return Err(bad("too many rules or limits"));
+    }
+    for (i, r) in rules.iter().enumerate() {
+        let o = r.as_object().ok_or_else(|| bad(&format!("rule {} must be an object", i + 1)))?;
+        if o.keys().any(|k| !["tool", "match", "action", "reason"].contains(&k.as_str())) {
+            return Err(bad(&format!("rule {}: unknown field", i + 1)));
+        }
+        let tool = o.get("tool").and_then(|t| t.as_str()).filter(|t| !t.is_empty() && t.len() <= 200).ok_or_else(|| bad(&format!("rule {}: tool is required", i + 1)))?;
+        let _ = tool;
+        match o.get("action").and_then(|a| a.as_str()) {
+            Some("allow" | "ask" | "deny") => {}
+            _ => return Err(bad(&format!("rule {}: action must be allow, ask or deny", i + 1))),
+        }
+        if let Some(m) = o.get("match") {
+            let m = m.as_str().filter(|m| m.len() <= 1000).ok_or_else(|| bad(&format!("rule {}: match must be text", i + 1)))?;
+            regex::Regex::new(m).map_err(|e| bad(&format!("rule {}: bad match pattern: {e}", i + 1)))?;
+        }
+        if let Some(rs) = o.get("reason") {
+            rs.as_str().filter(|s| s.len() <= 300).ok_or_else(|| bad(&format!("rule {}: reason must be short text", i + 1)))?;
+        }
+    }
+    for (i, l) in limits.iter().enumerate() {
+        let o = l.as_object().ok_or_else(|| bad(&format!("limit {} must be an object", i + 1)))?;
+        if o.keys().any(|k| !["tool", "per_call", "per_day", "currency", "minor_units"].contains(&k.as_str())) {
+            return Err(bad(&format!("limit {}: unknown field", i + 1)));
+        }
+        o.get("tool").and_then(|t| t.as_str()).filter(|t| !t.is_empty() && t.len() <= 200).ok_or_else(|| bad(&format!("limit {}: tool is required", i + 1)))?;
+        for f in ["per_call", "per_day"] {
+            o.get(f).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| bad(&format!("limit {}: {f} must be a number of 0 or more", i + 1)))?;
+        }
+        if let Some(cur) = o.get("currency") {
+            cur.as_str().filter(|s| s.len() == 3 && s.chars().all(|c| c.is_ascii_alphabetic())).ok_or_else(|| bad(&format!("limit {}: currency must be a 3-letter code", i + 1)))?;
+        }
+        if let Some(m) = o.get("minor_units") {
+            m.as_bool().ok_or_else(|| bad(&format!("limit {}: minor_units must be true or false", i + 1)))?;
+        }
+    }
+    Ok(json!({ "rules": rules, "limits": limits }))
+}
+
+async fn policy_get(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
+    let account = session_account(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    let (p, v): (String, i64) = c.query_row("SELECT policy_json, policy_version FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    let mut p: Value = serde_json::from_str(&p).map_err(internal)?;
+    p["version"] = json!(v);
+    Ok(Json(p))
+}
+
+async fn policy_put(State(st): St, headers: HeaderMap, Json(v): Json<Value>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let mut v = v;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("version");
+    }
+    let p = validate_policy(&v)?;
+    let c = st.db.lock().unwrap();
+    c.execute("UPDATE accounts SET policy_json=?1, policy_version=policy_version+1 WHERE id=?2", params![p.to_string(), account]).map_err(internal)?;
+    let ver: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+    Ok(Json(json!({ "ok": true, "version": ver })))
+}
+
+async fn usage(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
+    let account = session_account(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    let devices: i64 = c.query_row("SELECT COUNT(*) FROM devices WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+    let active: i64 = c.query_row("SELECT COUNT(*) FROM devices WHERE account_id=?1 AND last_seen>?2", params![account, now() - 7 * 86400], |r| r.get(0)).map_err(internal)?;
+    let passkeys: i64 = c.query_row("SELECT COUNT(*) FROM passkeys WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+    let ver: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+    Ok(Json(json!({ "devices": devices, "devices_active_7d": active, "passkeys": passkeys, "policy_version": ver })))
+}
+
+// ---------- device enrolment (RFC 8628 device grant, with proof of the device key) ----------
+
+const USER_CODE_ALPHABET: &[u8] = b"BCDFGHJKLMNPQRSTVWXZ";
+
+fn new_user_code() -> String {
+    let b = rand_bytes::<8>();
+    let s: String = b.iter().map(|x| USER_CODE_ALPHABET[(*x as usize) % USER_CODE_ALPHABET.len()] as char).collect();
+    format!("{}-{}", &s[..4], &s[4..])
+}
+
+pub fn normalize_user_code(s: &str) -> String {
+    let c: String = s.chars().filter(|c| c.is_ascii_alphabetic()).map(|c| c.to_ascii_uppercase()).collect();
+    if c.len() == 8 {
+        format!("{}-{}", &c[..4], &c[4..])
+    } else {
+        c
+    }
+}
+
+#[derive(Deserialize)]
+struct CodeReq {
+    public_key: String,
+    name: String,
+    platform: String,
+    proof: String,
+}
+
+async fn device_code(State(st): St, Json(r): Json<CodeReq>) -> R<Json<Value>> {
+    let pk = unb64(&r.public_key).filter(|k| k.len() == 32).ok_or_else(|| bad("public_key must be a base64url Ed25519 key"))?;
+    if r.name.len() > 120 || r.platform.len() > 40 {
+        return Err(bad("name or platform too long"));
+    }
+    if !cloudproto::verify_b64(&pk, &cloudproto::code_message(&r.public_key, &r.name, &r.platform), &r.proof) {
+        return Err(bad("the device key proof does not verify"));
+    }
+    let name = clean_label(&r.name, 60);
+    let platform = clean_label(&r.platform, 20);
+    let device_code = b64(&rand_bytes::<32>());
+    let t = now();
+    let c = st.db.lock().unwrap();
+    db::sweep(&c, t);
+    let mut user_code = new_user_code();
+    for _ in 0..5 {
+        let res = c.execute(
+            "INSERT INTO device_codes (device_code_hash, user_code, pubkey, name, platform, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            params![sha(&[b"costorah-device-code", device_code.as_bytes()]), user_code, pk, name, platform, t, t + DEVICE_CODE_SECS],
+        );
+        match res {
+            Ok(_) => break,
+            Err(_) => user_code = new_user_code(),
+        }
+    }
+    let uri = st.cfg.origin.join("/device").map_err(internal)?;
+    let complete = format!("{uri}?code={user_code}");
+    Ok(Json(json!({
+        "device_code": device_code, "user_code": user_code, "verification_uri": uri.as_str(), "verification_uri_complete": complete,
+        "expires_in": DEVICE_CODE_SECS, "interval": DEVICE_POLL_SECS, "fingerprint": cloudproto::fingerprint(&pk),
+    })))
+}
+
+#[derive(Deserialize)]
+struct PendingQ {
+    code: String,
+}
+
+async fn device_pending(State(st): St, headers: HeaderMap, Query(q): Query<PendingQ>) -> R<Json<Value>> {
+    session_account(&st, &headers)?;
+    let code = normalize_user_code(&q.code);
+    let c = st.db.lock().unwrap();
+    let row: Option<(String, String, Vec<u8>, i64)> = c
+        .query_row("SELECT name, platform, pubkey, expires_at FROM device_codes WHERE user_code=?1 AND status='pending' AND expires_at>?2", params![code, now()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()
+        .map_err(internal)?;
+    let (name, platform, pk, exp) = row.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no laptop is waiting with that code (it may have expired)".into()))?;
+    Ok(Json(json!({ "user_code": code, "name": name, "platform": platform, "fingerprint": cloudproto::fingerprint(&pk), "expires_in": exp - now() })))
+}
+
+#[derive(Deserialize)]
+struct ApproveReq {
+    user_code: String,
+    approve: bool,
+}
+
+async fn device_approve(State(st): St, headers: HeaderMap, Json(r): Json<ApproveReq>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let code = normalize_user_code(&r.user_code);
+    let c = st.db.lock().unwrap();
+    let status = if r.approve { "approved" } else { "denied" };
+    let n = c
+        .execute("UPDATE device_codes SET status=?1, account_id=?2 WHERE user_code=?3 AND status='pending' AND expires_at>?4", params![status, account, code, now()])
+        .map_err(internal)?;
+    if n == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "no laptop is waiting with that code (it may have expired)".into()));
+    }
+    Ok(Json(json!({ "ok": true, "status": status })))
+}
+
+#[derive(Deserialize)]
+struct TokenReq {
+    device_code: String,
+    proof: String,
+}
+
+fn oauth_err(code: &str) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, code.into())
+}
+
+async fn device_token(State(st): St, Json(r): Json<TokenReq>) -> R<Json<Value>> {
+    let h = sha(&[b"costorah-device-code", r.device_code.as_bytes()]);
+    let t = now();
+    let c = st.db.lock().unwrap();
+    let row: Option<(Vec<u8>, String, String, i64, String, Option<String>, i64)> = c
+        .query_row("SELECT pubkey, name, platform, expires_at, status, account_id, last_poll FROM device_codes WHERE device_code_hash=?1", [&h], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+        })
+        .optional()
+        .map_err(internal)?;
+    let Some((pk, name, platform, exp, status, account, last_poll)) = row else { return Err(oauth_err("expired_token")) };
+    // only the laptop that asked can collect the result
+    if !cloudproto::verify_b64(&pk, &cloudproto::token_message(&r.device_code), &r.proof) {
+        return Err(oauth_err("invalid_grant"));
+    }
+    if exp <= t {
+        c.execute("DELETE FROM device_codes WHERE device_code_hash=?1", [&h]).map_err(internal)?;
+        return Err(oauth_err("expired_token"));
+    }
+    match status.as_str() {
+        "pending" => {
+            c.execute("UPDATE device_codes SET last_poll=?1 WHERE device_code_hash=?2", params![t, h]).map_err(internal)?;
+            if t - last_poll < DEVICE_POLL_SECS - 1 {
+                return Err(oauth_err("slow_down"));
+            }
+            Err(oauth_err("authorization_pending"))
+        }
+        "denied" => {
+            c.execute("DELETE FROM device_codes WHERE device_code_hash=?1", [&h]).map_err(internal)?;
+            Err(oauth_err("access_denied"))
+        }
+        "approved" => {
+            let account = account.ok_or_else(|| internal("approved code without account"))?;
+            c.execute("DELETE FROM device_codes WHERE device_code_hash=?1", [&h]).map_err(internal)?;
+            let existing: Option<(String, String)> = c.query_row("SELECT id, account_id FROM devices WHERE pubkey=?1", [&pk], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
+            let id = match existing {
+                Some((id, acc)) if acc == account => {
+                    c.execute("UPDATE devices SET name=?1, platform=?2 WHERE id=?3", params![name, platform, id]).map_err(internal)?;
+                    id
+                }
+                Some(_) => return Err(oauth_err("access_denied")),
+                None => {
+                    let id = format!("dev_{}", b64(&rand_bytes::<12>()));
+                    c.execute("INSERT INTO devices (id, account_id, pubkey, name, platform, created_at, last_seen) VALUES (?1,?2,?3,?4,?5,?6,?6)", params![id, account, pk, name, platform, t])
+                        .map_err(internal)?;
+                    id
+                }
+            };
+            let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+            Ok(Json(json!({ "device_id": id, "account_id": account, "email": email, "server_key": b64(&st.server_pubkey()) })))
+        }
+        _ => Err(oauth_err("invalid_grant")),
+    }
+}
+
+// ---------- signed device requests ----------
+
+pub struct DeviceRow {
+    pub id: String,
+    pub account: String,
+    pub paused: bool,
+}
+
+pub fn device_auth(st: &AppState, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> R<DeviceRow> {
+    let h = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let denied = || ApiError(StatusCode::UNAUTHORIZED, "device signature missing or invalid".into());
+    let (Some(id), Some(ts), Some(nonce), Some(sig)) = (h("x-costorah-device"), h("x-costorah-ts"), h("x-costorah-nonce"), h("x-costorah-sig")) else { return Err(denied()) };
+    let ts: i64 = ts.parse().map_err(|_| denied())?;
+    let t = now();
+    if (t - ts).abs() > cloudproto::MAX_SKEW_SECS {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "device clock is too far from the cloud's clock".into()));
+    }
+    if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(denied());
+    }
+    let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or(uri.path());
+    let c = st.db.lock().unwrap();
+    let row: Option<(Vec<u8>, String, i64)> = c.query_row("SELECT pubkey, account_id, paused FROM devices WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(internal)?;
+    let Some((pk, account, paused)) = row else { return Err(ApiError(StatusCode::UNAUTHORIZED, "this device is not enrolled (it may have been removed from your account)".into())) };
+    if !cloudproto::verify_b64(&pk, &cloudproto::request_message(method.as_str(), pq, ts, &nonce, body), &sig) {
+        return Err(denied());
+    }
+    // single use: a captured request cannot be replayed inside the time window
+    let n = c
+        .execute("INSERT OR IGNORE INTO nonces (device_id, nonce, expires_at) VALUES (?1, ?2, ?3)", params![id, nonce.to_lowercase(), t + 2 * cloudproto::MAX_SKEW_SECS])
+        .map_err(internal)?;
+    if n == 0 {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "replayed request".into()));
+    }
+    c.execute("UPDATE devices SET last_seen=?1 WHERE id=?2", params![t, id]).map_err(internal)?;
+    Ok(DeviceRow { id, account, paused: paused != 0 })
+}
+
+async fn device_policy(State(st): St, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
+    let d = device_auth(&st, &method, &uri, &headers, &body)?;
+    let c = st.db.lock().unwrap();
+    let (p, v): (String, i64) = c.query_row("SELECT policy_json, policy_version FROM accounts WHERE id=?1", [&d.account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    let p: Value = serde_json::from_str(&p).map_err(internal)?;
+    let payload = PolicyPayload {
+        v: 1,
+        account: d.account.clone(),
+        device: d.id.clone(),
+        version: v,
+        issued_at: now(),
+        rules: p["rules"].as_array().cloned().unwrap_or_default(),
+        limits: p["limits"].as_array().cloned().unwrap_or_default(),
+    };
+    let bytes = serde_json::to_vec(&payload).map_err(internal)?;
+    Ok(Json(serde_json::to_value(Signed::new(&st.server_key, "policy", &bytes)).map_err(internal)?))
+}
+
+async fn device_heartbeat(State(st): St, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
+    let d = device_auth(&st, &method, &uri, &headers, &body)?;
+    let c = st.db.lock().unwrap();
+    let v: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&d.account], |r| r.get(0)).map_err(internal)?;
+    Ok(Json(json!({ "device_id": d.id, "paused": d.paused, "policy_version": v, "time": now() })))
+}
+
+async fn server_key(State(st): St) -> Json<Value> {
+    Json(json!({ "server_key": b64(&st.server_pubkey()), "fingerprint": cloudproto::fingerprint(&st.server_pubkey()) }))
+}
+
+async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("cache-control", HeaderValue::from_static("no-store"));
+    res
+}
+
+pub fn router(st: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/", get(web::index))
+        .route("/device", get(web::index))
+        .route("/app.js", get(web::app_js))
+        .route("/app.css", get(web::app_css))
+        .route("/v1/server-key", get(server_key))
+        .route("/v1/signup/email", post(signup_email))
+        .route("/v1/signup/verify", post(signup_verify))
+        .route("/v1/signup/finish", post(signup_finish))
+        .route("/v1/login/start", post(login_start))
+        .route("/v1/login/finish", post(login_finish))
+        .route("/v1/logout", post(logout))
+        .route("/v1/me", get(me))
+        .route("/v1/passkeys/start", post(passkey_add_start))
+        .route("/v1/passkeys/finish", post(passkey_add_finish))
+        .route("/v1/devices", get(devices))
+        .route("/v1/devices/{id}", patch(device_patch).delete(device_delete))
+        .route("/v1/policy", get(policy_get).put(policy_put))
+        .route("/v1/usage", get(usage))
+        .route("/v1/device/code", post(device_code))
+        .route("/v1/device/pending", get(device_pending))
+        .route("/v1/device/approve", post(device_approve))
+        .route("/v1/device/token", post(device_token))
+        .route("/v1/device/policy", get(device_policy))
+        .route("/v1/device/heartbeat", post(device_heartbeat))
+        .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
+        .layer(axum::middleware::from_fn(security_headers))
+        .with_state(st)
+}

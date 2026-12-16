@@ -1,6 +1,7 @@
 //! aineb-agent: Costorah personal edition, the local service plus its command line.
 
 mod auditstore;
+mod cloud;
 mod hook;
 mod install;
 mod keystore;
@@ -34,6 +35,10 @@ USAGE:
   aineb-agent mcp pins                    tools pinned per MCP server, and changed ones waiting for you
   aineb-agent mcp approve SERVER TOOL     trust a tool whose definition changed
   aineb-agent dashboard                   open the local dashboard in your browser
+  aineb-agent login [--server URL] [--name NAME] [--server-key KEY] [--no-browser]
+                                          connect this laptop to your Costorah account (approve it on the web)
+  aineb-agent logout                      disconnect it again (local protection stays on)
+  aineb-agent cloud status|sync           the connection, and fetch rules set on the web now
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
   aineb-agent hook cursor EVENT           (run by Cursor)
   aineb-agent mcp run --name N -- CMD...  (run by your agent instead of the MCP server)
@@ -85,6 +90,7 @@ fn main() {
             let svc = Arc::new(service::Service::open(dir.clone(), cfg).unwrap_or_else(|e| die(&e)));
             let l = TcpListener::bind(&listen).unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));
             eprintln!("costorah agent listening on {listen}, state in {}", dir.display());
+            service::spawn_cloud(svc.clone());
             service::serve(svc, l);
         }
         ["install", "claude-code"] => {
@@ -203,6 +209,62 @@ fn main() {
             match auditstore::verify(&dir, &k.device, k.mac_key) {
                 Ok((n, c)) => println!("Audit chain OK: {n} records, {c} signed checkpoints."),
                 Err(e) => die(&format!("AUDIT CHECK FAILED: {e}")),
+            }
+        }
+        ["login", rest @ ..] => {
+            let mut server = std::env::var("COSTORAH_CLOUD").ok();
+            let mut name = cloud::default_name();
+            let mut server_key = None;
+            let mut open_browser = true;
+            let mut it = rest.iter();
+            while let Some(f) = it.next() {
+                match *f {
+                    "--server" => server = it.next().map(|s| s.to_string()),
+                    "--name" => name = it.next().map(|s| s.to_string()).unwrap_or(name),
+                    "--server-key" => server_key = it.next().map(|s| s.to_string()),
+                    "--no-browser" => open_browser = false,
+                    other => die(&format!("login: unknown option {other}")),
+                }
+            }
+            let server = server.unwrap_or_else(|| die("login: give the cloud address with --server https://... (or set COSTORAH_CLOUD)"));
+            let dir = state::state_dir();
+            let o = cloud::LoginOptions { server: &server, name: &name, server_key: server_key.as_deref(), open_browser, max_wait: Duration::from_secs(600) };
+            let e = cloud::login(&dir, &o, &mut |l| println!("{l}")).unwrap_or_else(|e| die(&e));
+            println!("Connected as {} (device {}). Cloud key {}.", e.email, e.device_id, aineb_core::cloudproto::fingerprint(&aineb_core::cloudproto::unb64(&e.server_key).unwrap_or_default()));
+            let k = state::Keys::load_or_create(&dir).unwrap_or_else(|e| die(&e));
+            match cloud::sync(&dir, &k) {
+                Ok(cloud::Synced::Applied(v)) => println!("Applied your web rules (version {v})."),
+                Ok(_) => println!("No web rules yet."),
+                Err(e) => eprintln!("(policy sync: {e}; the service retries every minute)"),
+            }
+        }
+        ["logout"] => {
+            if cloud::logout(&state::state_dir()).unwrap_or_else(|e| die(&e)) {
+                println!("Disconnected from Costorah Cloud. Rules set on the web no longer apply here; your local protection stays on.");
+                println!("To remove this laptop from your account too, remove it on the web.");
+            } else {
+                println!("This laptop was not connected.");
+            }
+        }
+        ["cloud", "status"] => match cloud::load(&state::state_dir()) {
+            None => println!("Not connected. Run `aineb-agent login --server https://...`."),
+            Some(e) => {
+                println!("Connected to {} as {} (device {}), web rules version {}.", e.server, e.email, e.device_id, e.policy_version);
+                let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
+                match cloud::heartbeat(&state::state_dir(), &k) {
+                    Ok(v) if v["paused"] == true => println!("The cloud reports this device as paused."),
+                    Ok(_) => println!("The cloud answers."),
+                    Err(e) => println!("The cloud did not answer: {e}"),
+                }
+            }
+        },
+        ["cloud", "sync"] => {
+            let dir = state::state_dir();
+            let k = state::Keys::load_or_create(&dir).unwrap_or_else(|e| die(&e));
+            match cloud::sync(&dir, &k) {
+                Ok(cloud::Synced::Applied(v)) => println!("Applied web rules version {v}."),
+                Ok(cloud::Synced::Unchanged(v)) => println!("Web rules are up to date (version {v})."),
+                Err(e) => die(&e),
             }
         }
         ["--help"] | ["-h"] | ["help"] | [] => println!("{USAGE}"),

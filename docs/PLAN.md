@@ -72,6 +72,17 @@ corporate product).
 - [x] End-to-end test of the real binary with a fake MCP server (`tests/mcp_proxy.rs`)
 - [ ] Cursor hook output for "no objection" is a guess (`allow`); confirm on a real Cursor install
 
+### Phase 3 progress
+
+- [x] `costorah-cloud`: one binary with SQLite, no hosting-provider service needed (runs on any VPS or container)
+- [x] Sign-up with an e-mailed 6-digit code, then a passkey; sign-in with a passkey; several passkeys per account
+- [x] Web app (served by the same binary): devices (rename, pause, remove), rules and spending limits set on the web, usage
+- [x] `aineb-agent login`: device code flow (RFC 8628) bound to the laptop's Ed25519 key; the approval page shows the key fingerprint
+- [x] Signed policy sync: the cloud signs the rules, the laptop pins the cloud key at login, refuses older versions and other accounts; web rules add to local rules and can never lift a built-in block
+- [x] Usage metering (devices, active devices, policy version); heartbeat from each laptop
+- [ ] Account recovery when every passkey is lost (not built)
+- [ ] Gate "sign-up to protected laptop in 5 minutes": needs a deployed cloud and a timed run by a person
+
 ## Plans and pricing (placeholders)
 
 | Plan | Price | Devices | Adds |

@@ -1,0 +1,104 @@
+//! The cloud's SQLite store. What it holds is the whole of what Costorah keeps about a person in the cloud:
+//!
+//!   accounts       e-mail, a random user handle for passkeys, the rules set on the web (signed when sent)
+//!   passkeys       passkey public keys and their counters (no private key ever reaches the cloud)
+//!   devices        each laptop's Ed25519 public key, its name and platform, last seen
+//!   email_codes    pending sign-up codes, hashed, 15 minutes
+//!   sessions       web sign-in sessions, hashed tokens
+//!   ceremonies     in-flight passkey ceremonies (server-side state, 5 minutes)
+//!   device_codes   pending `aineb-agent login` requests (RFC 8628 device grant), 10 minutes
+//!   nonces         recently used request nonces of signed device requests (replay guard), 10 minutes
+//!
+//! No prompt, file, tool input or output, or audit record is ever stored here.
+
+use rusqlite::Connection;
+
+pub const SCHEMA: &str = r#"
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS accounts (
+  id            TEXT PRIMARY KEY,
+  email         TEXT NOT NULL UNIQUE,
+  user_handle   TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  policy_json   TEXT NOT NULL DEFAULT '{"rules":[],"limits":[]}',
+  policy_version INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS passkeys (
+  cred_id       BLOB PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  passkey_json  TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  last_used     INTEGER
+);
+CREATE TABLE IF NOT EXISTS devices (
+  id            TEXT PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  pubkey        BLOB NOT NULL UNIQUE,
+  name          TEXT NOT NULL,
+  platform      TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  last_seen     INTEGER,
+  paused        INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS email_codes (
+  email         TEXT PRIMARY KEY,
+  code_hash     BLOB NOT NULL,
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  attempts      INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash    BLOB PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ceremonies (
+  id            TEXT PRIMARY KEY,
+  kind          TEXT NOT NULL,
+  email         TEXT,
+  account_id    TEXT,
+  user_handle   TEXT,
+  state_json    TEXT NOT NULL,
+  expires_at    INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS device_codes (
+  device_code_hash BLOB PRIMARY KEY,
+  user_code     TEXT NOT NULL UNIQUE,
+  pubkey        BLOB NOT NULL,
+  name          TEXT NOT NULL,
+  platform      TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending',
+  account_id    TEXT,
+  last_poll     INTEGER NOT NULL DEFAULT 0,
+  attempts      INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS nonces (
+  device_id     TEXT NOT NULL,
+  nonce         TEXT NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  PRIMARY KEY (device_id, nonce)
+);
+"#;
+
+pub fn open(path: &str) -> Result<Connection, String> {
+    let c = if path == ":memory:" { Connection::open_in_memory() } else { Connection::open(path) }.map_err(|e| format!("open {path}: {e}"))?;
+    c.execute_batch("PRAGMA journal_mode = WAL;").ok();
+    c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
+    #[cfg(unix)]
+    if path != ":memory:" {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(c)
+}
+
+/// Drop expired short-lived rows. Called on a timer and opportunistically.
+pub fn sweep(c: &Connection, now: i64) {
+    for t in ["email_codes", "sessions", "ceremonies", "device_codes", "nonces"] {
+        let _ = c.execute(&format!("DELETE FROM {t} WHERE expires_at < ?1"), [now]);
+    }
+}

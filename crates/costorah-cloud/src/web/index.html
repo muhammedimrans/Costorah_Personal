@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f172a">
+<title>Costorah</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header><strong>Costorah</strong><span id="who"></span><button id="logout" class="link" hidden>Sign out</button></header>
+<main>
+  <p id="msg" role="status"></p>
+
+  <section id="welcome" hidden>
+    <h1>Guard the AI agents on your laptop</h1>
+    <p>Your prompts, files and logs stay on your computer. Your account holds only your e-mail, your passkeys and the names and keys of your devices.</p>
+    <form id="signin-form">
+      <label>E-mail <input id="email" type="email" autocomplete="username webauthn" required></label>
+      <div class="row"><button type="submit">Sign in with passkey</button><button type="button" id="signup">Create account</button></div>
+    </form>
+    <form id="code-form" hidden>
+      <p>We sent a 6-digit code to <span id="code-email"></span>.</p>
+      <label>Code <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+      <button type="submit">Create my passkey</button>
+    </form>
+  </section>
+
+  <section id="device" hidden>
+    <h1>Connect a laptop</h1>
+    <form id="device-form">
+      <label>Code shown by <code>aineb-agent login</code> <input id="user-code" autocapitalize="characters" required></label>
+      <button type="submit">Look up</button>
+    </form>
+    <div id="device-info" hidden>
+      <p><strong id="dev-name"></strong> (<span id="dev-platform"></span>) wants to join your account.</p>
+      <p>Check that your terminal shows this key: <code id="dev-fp"></code></p>
+      <div class="row"><button id="dev-approve">Approve</button><button id="dev-deny" class="secondary">Deny</button></div>
+    </div>
+  </section>
+
+  <section id="home" hidden>
+    <h2>Devices</h2>
+    <ul id="devices"></ul>
+    <p class="hint">Add a laptop: run <code>aineb-agent login --server <span id="origin"></span></code> there.</p>
+
+    <h2>Rules for every device</h2>
+    <p class="hint">Same format as <code>rules.json</code>: <code>{"tool": "Bash", "match": "prod-db", "action": "deny"}</code>. Your local rules still apply; the stricter one wins.</p>
+    <textarea id="rules" rows="8" spellcheck="false"></textarea>
+    <h2>Spending limits</h2>
+    <textarea id="limits" rows="4" spellcheck="false"></textarea>
+    <div class="row"><button id="save-policy">Save rules and limits</button><span id="policy-version" class="hint"></span></div>
+
+    <h2>Passkeys</h2>
+    <ul id="passkeys"></ul>
+    <button id="add-passkey" class="secondary">Add another passkey</button>
+
+    <h2>Usage</h2>
+    <p id="usage" class="hint"></p>
+  </section>
+</main>
+</body>
+</html>
