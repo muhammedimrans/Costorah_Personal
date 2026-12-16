@@ -1,0 +1,94 @@
+# Builds a release when a tag like v0.2.0 is pushed, and leaves it as a DRAFT for the maintainer to check and publish.
+#
+# Needs (set by the maintainer; see docs/RELEASING.md):
+#   variable RELEASE_PUBKEY        the release public key, built into the binaries so they can check updates
+#   secret   RELEASE_SIGNING_KEY   the release private key (PEM); without it the manifest is not signed and the
+#                                  draft says so
+# macOS signing and notarization are not done here (they need the maintainer's Apple Developer ID).
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (must exist)"
+        required: true
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x86_64
+          - os: macos-latest
+            target: macos-aarch64
+          - os: macos-13
+            target: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --all
+        env:
+          COSTORAH_KEYSTORE: file
+      - run: cargo build --release -p aineb-agent
+        env:
+          COSTORAH_RELEASE_PUBKEY: ${{ vars.RELEASE_PUBKEY }}
+      - run: |
+          mkdir -p dist
+          cp target/release/aineb-agent "dist/aineb-agent-${{ matrix.target }}"
+          strip "dist/aineb-agent-${{ matrix.target }}" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.target }}
+          path: dist/
+  release:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Manifest, packages, installer
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_PUBKEY: ${{ vars.RELEASE_PUBKEY }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          scripts/make-manifest.sh "$TAG" "$base" dist > dist/manifest.json
+          if [ -n "$RELEASE_SIGNING_KEY" ]; then
+            umask 077
+            printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release-key.pem"
+            scripts/release-sign.sh dist/manifest.json "$RUNNER_TEMP/release-key.pem"
+            rm -f "$RUNNER_TEMP/release-key.pem"
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
+          else
+            echo "SIGNED=no" >> "$GITHUB_ENV"
+          fi
+          packaging/deb/build-deb.sh "$TAG" dist/aineb-agent-linux-x86_64 dist amd64
+          sed "s|@RELEASE_PUBKEY@|${RELEASE_PUBKEY}|" scripts/install.sh > dist/install.sh
+          sha() { sha256sum "dist/aineb-agent-$1" | cut -d' ' -f1; }
+          sed -e "s|@VERSION@|${TAG#v}|" -e "s|@BASE_URL@|$base|" -e "s|@LICENSE@|:cannot_represent|" \
+              -e "s|@SHA_MACOS_AARCH64@|$(sha macos-aarch64)|" -e "s|@SHA_MACOS_X86_64@|$(sha macos-x86_64)|" \
+              -e "s|@SHA_LINUX_X86_64@|$(sha linux-x86_64)|" packaging/homebrew/costorah.rb > dist/costorah.rb
+          (cd dist && sha256sum aineb-agent-* *.deb install.sh > SHA256SUMS)
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          note="Draft built by the Release workflow. Check it, then publish."
+          [ "$SIGNED" = yes ] || note="$note WARNING: the manifest is NOT signed (no RELEASE_SIGNING_KEY secret), so built-in updates will refuse it."
+          gh release create "$TAG" --draft --title "Costorah $TAG" --notes "$note" dist/*

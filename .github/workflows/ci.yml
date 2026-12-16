@@ -17,3 +17,13 @@ jobs:
       - run: cargo test --all
         env:
           COSTORAH_KEYSTORE: file
+      - name: Release scripts and .deb build
+        if: runner.os == 'Linux'
+        run: |
+          for f in scripts/*.sh packaging/*/*.sh; do bash -n "$f"; done
+          sh -n scripts/install.sh
+          mkdir -p /tmp/rel/bin && cp target/debug/aineb-agent /tmp/rel/bin/aineb-agent-linux-x86_64
+          scripts/make-manifest.sh v0.0.0 https://example.invalid/dl /tmp/rel/bin > /tmp/rel/manifest.json
+          packaging/deb/build-deb.sh v0.0.0 /tmp/rel/bin/aineb-agent-linux-x86_64 /tmp/rel
+          dpkg-deb -c /tmp/rel/costorah_0.0.0_amd64.deb > /tmp/rel/contents.txt
+          grep -q usr/bin/aineb-agent /tmp/rel/contents.txt

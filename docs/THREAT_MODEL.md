@@ -1,0 +1,105 @@
+# Costorah: threat model
+
+Status: first version, written with the Phase 5 code. It is the input for the external penetration test, not a
+replacement for it. Items marked **open** are known gaps.
+
+## What we protect
+
+| Asset | Where | Why it matters |
+|---|---|---|
+| The person's machine and data (files, credentials, repositories) | laptop | the main thing an agent can damage or leak |
+| The decision path (hooks, MCP proxy, service, rules) | laptop | if it can be skipped or changed, nothing else counts |
+| The audit log | laptop | the record of what agents did; must show tampering |
+| The device key (Ed25519) | laptop: Keychain / Secret Service, file fallback | signs cloud requests and audit checkpoints |
+| The cloud signing key | cloud: key file, mode 0600 | signs every policy and kill signal laptops act on |
+| Passkeys | the person's phone and laptop (private keys never leave them) | approve risky calls and turn agents back on |
+| Account data (e-mail, device public keys, rules set on the web, approval summaries for 30 days, plan) | cloud | what a cloud breach would expose |
+| The release signing key | maintainer only, offline | signs the manifest that every built-in update trusts |
+| Stripe secrets | cloud environment | let the cloud create checkout pages and trust webhooks |
+
+What the cloud never holds: prompts, files, tool input or output, the audit log, card details.
+
+## Who we defend against
+
+1. **A hijacked or careless agent** on the laptop (prompt injection from a web page, a README, an MCP tool result, or
+   plain mistakes). The main adversary. It can run commands the hooks see, and it can try to talk its way past them.
+2. **A malicious MCP server** that changes its tool definitions after first use, or poisons results.
+3. **A network attacker** between the laptop or phone and the cloud.
+4. **Someone who breaks into the cloud** (the database, or the whole server).
+5. **Someone who steals a laptop's state directory** or a web session cookie.
+6. **A forged release** or a tampered download.
+7. **A forged Stripe webhook** trying to grant a paid plan.
+
+Out of scope: malware already running as the person with full control of the machine (it can stop the service, edit
+the hooks and read the keys; Costorah is not an antivirus); a person who wants to switch Costorah off (they can); a
+compromised phone or passkey provider.
+
+## Threats and what stands in the way
+
+### Laptop
+
+| Threat | Defence | Tested in |
+|---|---|---|
+| Agent runs a destructive or exfiltrating command | policy rules (deny / ask), taint engine, user rules | `policy.rs` corpus, `attack_tests.rs` |
+| Agent hides a command (base64, eval, quoting) | normalisation and obfuscation checks | `attack_tests.rs` |
+| Agent edits Costorah's files, Claude Code settings, or stops the service | built-in deny rules; hooks fail closed to "ask" when the service is down | `attack_tests.rs` |
+| Agent goes around the hooks (a process the hooks never see, a raw socket) | **open**: hooks are cooperative; the Linux hard lock (`aineb-run`) is planned after launch | ignored tests in `attack_tests.rs` |
+| Agent edits the audit log | HMAC hash chain plus checkpoints signed with the device key; `audit verify` | `auditstore.rs` |
+| MCP server changes a tool after first use | tool pinning; changed tools hidden until the person approves | `tests/mcp_proxy.rs` |
+| Another local process calls the service | listens on loopback only; token file mode 0600, constant-time compare | `service.rs` |
+| Rules from the web lift a built-in block | web rules can only add; built-in denies are checked first | `cloud.rs`, `rules.rs` |
+
+### Laptop and cloud
+
+| Threat | Defence | Tested in |
+|---|---|---|
+| Network attacker changes rules or kill signals | TLS, and every policy and kill signal is signed by the cloud key that the laptop pinned at login | `cloud.rs` tests |
+| Replay of an old (looser) policy | policy versions only go up | `policy_must_be_signed_newer_and_ours` |
+| Replay of signed device requests | timestamp within 5 minutes and single-use nonces | `flow.rs` |
+| Stolen device code during login | the code is bound to the laptop's key; only that key can collect the result; the approval page shows the key fingerprint | `flow.rs` |
+| **Cloud breach: approve calls** | approvals are passkey assertions over the exact device, request and action hash, checked again on the laptop. A breached cloud cannot make one | `cloud.rs`, `flow.rs` |
+| **Cloud breach: add its own approver passkey** | **open**: approver keys reach the laptop inside the signed policy, so a cloud that holds its signing key can add one. Planned: the laptop logs every new approver and asks before trusting it | — |
+| **Cloud breach: push looser rules** | **partly open**: signed by the same key. Web rules can only add rules, so the worst case is that rules set on the web are removed. Built-in protection stays | — |
+| Cloud breach: turn agents off | possible (stopping is safe by design). Turning them back on needs a passkey | `kill_off_needs_a_passkey` |
+| Cloud breach: read data | exposes e-mails, device names and public keys, rules set on the web, approval summaries (tool and target, cut to 480 characters) for 30 days | — |
+| Phone lock screen shows details | push messages carry no payload; the page fetches details after unlock | `push.rs` |
+| Push sent to an attacker's server (SSRF) | push only to browser push services plus an allowlist | `only_browser_push_services` |
+
+### Web app
+
+| Threat | Defence |
+|---|---|
+| Cross-site request forgery | SameSite=Strict cookie, JSON bodies, Origin check on every write |
+| Cross-site scripting | no third-party code, every server value set as text, strict Content-Security-Policy |
+| Account takeover by e-mail alone | sign-in needs a passkey; e-mail codes only start sign-up, are hashed, limited and expire in 15 minutes |
+| Lost every passkey | **open**: no account recovery yet |
+| Sign-in reveals which e-mails have accounts | **open** (accepted for now) |
+
+### Billing
+
+| Threat | Defence | Tested in |
+|---|---|---|
+| Forged webhook grants a plan | HMAC-SHA256 signature with the endpoint secret, 5 minute tolerance, each event handled once | `webhook_signatures`, `plans_checkout_and_webhooks` |
+| Live payments by mistake | live keys refused unless `COSTORAH_STRIPE_LIVE=yes`; live-mode events refused on a test server | `only_test_keys_unless_live` |
+| Card data on our server | never: Stripe Checkout and the billing portal handle it |
+| A lapsed payment switches protection off | never: plans limit new laptops and phone approvals; local protection and the remote kill switch always work |
+
+### Releases and updates
+
+| Threat | Defence | Tested in |
+|---|---|---|
+| Forged release | the manifest is signed with the release key; the public half is built into the binary | `update.rs` tests |
+| Tampered download | the binary's SHA-256 is in the signed manifest | `update_from_a_local_server` |
+| Downgrade to an old, vulnerable version | only newer versions are installed | `versions` |
+| Plain-http redirect | refused (also after redirects) | `update.rs` |
+| Release key stolen | **open**: no key rotation in the manifest yet. Keep the key offline; a stolen key means shipping a new build with a new key |
+| `install.sh` run without the key | the signature check needs OpenSSL 1.1.1+; without it only the SHA-256 is checked (it says so) |
+
+## For the penetration testers
+
+Most useful targets, in order: getting a tool call past the hooks or the MCP proxy without the person's OK; getting
+a laptop to accept a policy, kill signal or approval it should not; anything that reads or changes another account in
+the cloud; the web app's session and passkey flows; the Stripe webhook; the update path.
+
+Local setup: `cargo run -p costorah-cloud` with `COSTORAH_CLOUD_ORIGIN=http://localhost:8787`, then
+`aineb-agent login --server http://localhost:8787`. Stripe test keys are needed for billing.

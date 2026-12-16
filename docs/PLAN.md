@@ -101,6 +101,22 @@ corporate product).
 - [ ] Gate "approval < 10 s, kill < 5 s": met in tests on one machine (long poll answers at once); needs a timed run on
   a deployed cloud with a real phone
 
+### Phase 5 progress
+
+- [x] Plans in the cloud (Free: 1 laptop, no phone approvals; Pro: 3 and phone approvals; Power: 10). A cloud without
+  Stripe settings puts everyone on an unlimited plan (self-hosted). The remote kill switch is never behind a plan
+- [x] Stripe Checkout and billing portal; signed webhook (HMAC-SHA256, 5 minute tolerance, each event once); test keys
+  only unless `COSTORAH_STRIPE_LIVE=yes`. Tested against a local stand-in for Stripe, not against Stripe itself
+- [x] Signed updates: `aineb-agent update [--check]`, a daily check in the service, optional `auto_update`; manifest
+  signed with an Ed25519 release key whose public half is built in; Homebrew and .deb installs are left alone
+- [x] Install script (signature and checksum checked), Homebrew formula, .deb and macOS .pkg build scripts, Release
+  workflow that makes a draft release (`docs/RELEASING.md`)
+- [x] Threat model (`docs/THREAT_MODEL.md`)
+- [x] Draft privacy policy and terms (`docs/legal/`), marked as needing a lawyer
+- [ ] Release key made and stored as a GitHub secret, Apple Developer ID signing and notarization (Khan)
+- [ ] Website (hosting and domain are Khan's choice); legal review; prices
+- [ ] Gate: external penetration test (Khan arranges it; the threat model is its input)
+
 ## Plans and pricing (placeholders)
 
 | Plan | Price | Devices | Adds |

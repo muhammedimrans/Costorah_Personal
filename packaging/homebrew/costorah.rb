@@ -1,0 +1,43 @@
+# Homebrew formula for Costorah's agent. The release workflow fills in the version and checksums and attaches the
+# result to the draft release; copy it into your tap (a repository named homebrew-costorah) to publish it:
+#   brew install muhammedimrans/costorah/costorah
+class Costorah < Formula
+  desc "Local guard for AI coding agents (Claude Code, Cursor, MCP servers)"
+  homepage "https://github.com/muhammedimrans/Costorah_Personal"
+  version "@VERSION@"
+  license "@LICENSE@"
+
+  on_macos do
+    on_arm do
+      url "@BASE_URL@/aineb-agent-macos-aarch64"
+      sha256 "@SHA_MACOS_AARCH64@"
+    end
+    on_intel do
+      url "@BASE_URL@/aineb-agent-macos-x86_64"
+      sha256 "@SHA_MACOS_X86_64@"
+    end
+  end
+  on_linux do
+    on_intel do
+      url "@BASE_URL@/aineb-agent-linux-x86_64"
+      sha256 "@SHA_LINUX_X86_64@"
+    end
+  end
+
+  def install
+    bin.install Dir["aineb-agent-*"].first => "aineb-agent"
+  end
+
+  def caveats
+    <<~EOS
+      Start the service and guard your agents:
+        aineb-agent service install
+        aineb-agent install claude-code
+      Update with `brew upgrade costorah` (the built-in updater leaves Homebrew installs alone).
+    EOS
+  end
+
+  test do
+    assert_match "aineb-agent", shell_output("#{bin}/aineb-agent version")
+  end
+end

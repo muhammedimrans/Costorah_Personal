@@ -1,0 +1,294 @@
+//! Phase 5: signed updates.
+//!
+//! A release publishes `manifest.json` and `manifest.json.sig` next to the binaries. The signature is a raw Ed25519
+//! signature (base64) over the exact bytes of the manifest, made with the release key that only the maintainer holds
+//! (`scripts/release-sign.sh`). The public half is built into the binary (`COSTORAH_RELEASE_PUBKEY` at build time);
+//! a build without it cannot update itself and says so.
+//!
+//! ```json
+//! { "v": 1, "version": "0.2.0", "released_at": 1767225600, "notes": "...",
+//!   "files": [ { "target": "linux-x86_64", "url": "https://.../aineb-agent-linux-x86_64", "sha256": "…" } ] }
+//! ```
+//!
+//! The binary is downloaded over https, checked against the signed sha256, and put in place of the running one (the
+//! old one is kept as `aineb-agent.old`). A binary installed by Homebrew or a .deb package is left to that package
+//! manager.
+
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub const DEFAULT_URL: &str = "https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/manifest.json";
+const MAX_MANIFEST: u64 = 64 * 1024;
+const MAX_BINARY: u64 = 200 * 1024 * 1024;
+
+/// The release key built into this binary, if any.
+pub fn built_in_key() -> Option<&'static str> {
+    option_env!("COSTORAH_RELEASE_PUBKEY").filter(|k| !k.is_empty())
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct File {
+    pub target: String,
+    pub url: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Manifest {
+    pub v: u32,
+    pub version: String,
+    #[serde(default)]
+    pub released_at: i64,
+    #[serde(default)]
+    pub notes: String,
+    pub files: Vec<File>,
+}
+
+/// This machine's name in a manifest, e.g. `linux-x86_64` or `macos-aarch64`.
+pub fn target() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Accept standard or URL-safe base64, with or without padding.
+fn decode_b64(s: &str) -> Option<Vec<u8>> {
+    let s: String = s.trim().chars().filter(|c| !c.is_whitespace()).map(|c| match c {
+        '+' => '-',
+        '/' => '_',
+        c => c,
+    }).collect();
+    aineb_core::cloudproto::unb64(s.trim_end_matches('='))
+}
+
+pub fn parse_key(k: &str) -> Result<VerifyingKey, String> {
+    let b: [u8; 32] = decode_b64(k).and_then(|b| b.try_into().ok()).ok_or("release key: expected 32 bytes of base64")?;
+    VerifyingKey::from_bytes(&b).map_err(|e| format!("release key: {e}"))
+}
+
+/// Check the signature and read the manifest.
+pub fn verify(key: &VerifyingKey, manifest: &[u8], sig_b64: &str) -> Result<Manifest, String> {
+    let sig: [u8; 64] = decode_b64(sig_b64).and_then(|b| b.try_into().ok()).ok_or("signature: expected 64 bytes of base64")?;
+    key.verify(manifest, &Signature::from_bytes(&sig)).map_err(|_| "the release signature does not match the built-in release key".to_string())?;
+    let m: Manifest = serde_json::from_slice(manifest).map_err(|e| format!("manifest: {e}"))?;
+    if m.v != 1 {
+        return Err(format!("manifest version {} is not understood; update by hand", m.v));
+    }
+    Ok(m)
+}
+
+/// (major, minor, patch, is a release rather than a pre-release)
+fn ver(s: &str) -> Option<(u64, u64, u64, bool)> {
+    let s = s.trim().trim_start_matches('v');
+    let (core, pre) = match s.split_once('-') {
+        Some((c, _)) => (c, true),
+        None => (s, false),
+    };
+    let mut it = core.split('.').map(|p| p.parse::<u64>().ok());
+    let v = (it.next()??, it.next()??, it.next()??, !pre);
+    it.next().is_none().then_some(v)
+}
+
+/// Is `candidate` newer than `current`?
+pub fn newer(candidate: &str, current: &str) -> bool {
+    match (ver(candidate), ver(current)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(300)).user_agent(concat!("aineb-agent/", env!("CARGO_PKG_VERSION"))).build()
+}
+
+fn allowed_url(u: &str) -> bool {
+    u.starts_with("https://") || u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:")
+}
+
+fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
+    if !allowed_url(url) {
+        return Err(format!("{url}: only https addresses are used for updates"));
+    }
+    let r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    // redirects (GitHub sends release files elsewhere) must stay on https too
+    if !allowed_url(r.get_url()) {
+        return Err(format!("{url}: was sent to a non-https address"));
+    }
+    let mut b = vec![];
+    r.into_reader().take(max + 1).read_to_end(&mut b).map_err(|e| format!("{url}: {e}"))?;
+    if b.len() as u64 > max {
+        return Err(format!("{url}: larger than expected"));
+    }
+    Ok(b)
+}
+
+/// What the update server offers, checked against `key`. None when this is the newest version.
+pub fn check(url: &str, key: &VerifyingKey, current: &str) -> Result<Option<Manifest>, String> {
+    let m = fetch(url, MAX_MANIFEST)?;
+    let sig = fetch(&format!("{url}.sig"), 1024)?;
+    let m = verify(key, &m, &String::from_utf8_lossy(&sig))?;
+    Ok(newer(&m.version, current).then_some(m))
+}
+
+/// Was this binary put here by a package manager?
+pub fn managed_by(exe: &Path) -> Option<&'static str> {
+    let s = exe.to_string_lossy();
+    if s.contains("/Cellar/") || s.starts_with("/opt/homebrew/") || s.contains("/linuxbrew/") {
+        Some("Homebrew: run `brew upgrade costorah`")
+    } else if s.starts_with("/usr/bin/") || s.starts_with("/usr/lib/") {
+        Some("your package manager: run `sudo apt update && sudo apt upgrade costorah`")
+    } else {
+        None
+    }
+}
+
+/// Download this machine's binary from `m`, check it and put it in place of `exe`.
+pub fn install(m: &Manifest, exe: &Path) -> Result<PathBuf, String> {
+    let t = target();
+    let f = m.files.iter().find(|f| f.target == t).ok_or_else(|| format!("release {} has no binary for {t}", m.version))?;
+    let bin = fetch(&f.url, MAX_BINARY)?;
+    let got = aineb_core::canary::hex(&Sha256::digest(&bin));
+    if !got.eq_ignore_ascii_case(f.sha256.trim()) {
+        return Err(format!("the downloaded binary does not match the signed checksum (got {got})"));
+    }
+    let dir = exe.parent().ok_or("no folder for the binary")?;
+    let name = exe.file_name().ok_or("no binary name")?.to_string_lossy().into_owned();
+    let tmp = dir.join(format!(".{name}.new"));
+    std::fs::write(&tmp, &bin).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
+    let old = dir.join(format!("{name}.old"));
+    let _ = std::fs::remove_file(&old);
+    std::fs::copy(exe, &old).map_err(|e| format!("keeping the old binary: {e}"))?;
+    std::fs::rename(&tmp, exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    Ok(old)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn signed(k: &SigningKey, m: &serde_json::Value) -> (Vec<u8>, String) {
+        let b = serde_json::to_vec(m).unwrap();
+        let s = aineb_core::cloudproto::b64(&k.sign(&b).to_bytes());
+        (b, s)
+    }
+
+    #[test]
+    fn versions() {
+        assert!(newer("0.2.0", "0.1.9"));
+        assert!(newer("v1.0.0", "0.9.9"));
+        assert!(newer("0.1.0", "0.1.0-beta.1"));
+        assert!(!newer("0.1.0-beta.2", "0.1.0"));
+        assert!(!newer("0.1.0", "0.1.0"));
+        assert!(!newer("0.0.9", "0.1.0"), "never go back");
+        assert!(!newer("garbage", "0.1.0"));
+    }
+
+    #[test]
+    fn only_the_release_key_counts() {
+        let k = SigningKey::from_bytes(&[5u8; 32]);
+        let m = serde_json::json!({ "v": 1, "version": "9.9.9", "files": [] });
+        let (b, s) = signed(&k, &m);
+        // the key as the release script prints it: standard base64 with padding
+        let std_b64 = {
+            let u = aineb_core::cloudproto::b64(&k.verifying_key().to_bytes()).replace('-', "+").replace('_', "/");
+            format!("{u}=")
+        };
+        let key = parse_key(&std_b64).unwrap();
+        assert_eq!(verify(&key, &b, &s).unwrap().version, "9.9.9");
+        let mut tampered = b.clone();
+        let n = tampered.len();
+        tampered[n - 3] = b'0';
+        assert!(verify(&key, &tampered, &s).is_err(), "changed manifest");
+        let evil = SigningKey::from_bytes(&[6u8; 32]);
+        let (b2, s2) = signed(&evil, &m);
+        assert!(verify(&key, &b2, &s2).is_err(), "another key");
+        assert!(parse_key("short").is_err());
+    }
+
+    /// The release scripts (OpenSSL) and this code agree. Skipped where OpenSSL cannot do Ed25519 (LibreSSL).
+    #[test]
+    fn release_scripts_make_signatures_this_code_accepts() {
+        use std::process::Command;
+        let ok = Command::new("openssl").arg("version").output().map(|o| String::from_utf8_lossy(&o.stdout).starts_with("OpenSSL 3") || String::from_utf8_lossy(&o.stdout).starts_with("OpenSSL 1.1.1")).unwrap_or(false);
+        if !ok {
+            eprintln!("skipped: no OpenSSL with Ed25519 here");
+            return;
+        }
+        let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+        let d = tempfile::tempdir().unwrap();
+        let out = Command::new("bash").arg(scripts.join("release-keygen.sh")).arg(d.path().join("k.pem")).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let pubkey = String::from_utf8_lossy(&out.stdout).lines().last().unwrap().trim().to_string();
+        std::fs::create_dir(d.path().join("bin")).unwrap();
+        std::fs::write(d.path().join("bin").join(format!("aineb-agent-{}", target())), b"binary").unwrap();
+        let m = Command::new("bash").arg(scripts.join("make-manifest.sh")).args(["v1.2.3", "https://example.com/dl"]).arg(d.path().join("bin")).output().unwrap();
+        assert!(m.status.success(), "{}", String::from_utf8_lossy(&m.stderr));
+        std::fs::write(d.path().join("manifest.json"), &m.stdout).unwrap();
+        let s = Command::new("bash").arg(scripts.join("release-sign.sh")).arg(d.path().join("manifest.json")).arg(d.path().join("k.pem")).output().unwrap();
+        assert!(s.status.success(), "{}", String::from_utf8_lossy(&s.stderr));
+        let sig = std::fs::read_to_string(d.path().join("manifest.json.sig")).unwrap();
+        let man = verify(&parse_key(&pubkey).unwrap(), &m.stdout, &sig).unwrap();
+        assert_eq!(man.version, "1.2.3");
+        assert_eq!(man.files[0].target, target());
+        assert_eq!(man.files[0].sha256, aineb_core::canary::hex(&Sha256::digest(b"binary")));
+    }
+
+    #[test]
+    fn package_managers_keep_their_binaries() {
+        assert!(managed_by(Path::new("/opt/homebrew/Cellar/costorah/0.1.0/bin/aineb-agent")).is_some());
+        assert!(managed_by(Path::new("/usr/bin/aineb-agent")).is_some());
+        assert!(managed_by(Path::new("/home/k/.local/bin/aineb-agent")).is_none());
+    }
+
+    /// The whole update against a local server: signed manifest, download, checksum, swap, old binary kept.
+    #[test]
+    fn update_from_a_local_server() {
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("aineb-agent");
+        std::fs::write(&exe, b"old binary").unwrap();
+        let new_bin = b"new binary".to_vec();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let k = SigningKey::from_bytes(&[5u8; 32]);
+        let good = serde_json::json!({ "v": 1, "version": "9.0.0", "files": [
+            { "target": target(), "url": format!("{base}/bin"), "sha256": aineb_core::canary::hex(&Sha256::digest(&new_bin)) } ] });
+        let (mb, ms) = signed(&k, &good);
+        let bad = serde_json::json!({ "v": 1, "version": "9.0.1", "files": [
+            { "target": target(), "url": format!("{base}/bin"), "sha256": "00".repeat(32) } ] });
+        let (bb, bs) = signed(&k, &bad);
+        let files: std::collections::HashMap<String, Vec<u8>> = [
+            ("/manifest.json".to_string(), mb), ("/manifest.json.sig".to_string(), ms.into_bytes()),
+            ("/bad.json".to_string(), bb), ("/bad.json.sig".to_string(), bs.into_bytes()), ("/bin".to_string(), new_bin.clone()),
+        ].into_iter().collect();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let mut s = s;
+                let mut buf = [0u8; 2048];
+                let n = std::io::Read::read(&mut s, &mut buf).unwrap_or(0);
+                let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("/").to_string();
+                let body = files.get(&path).cloned().unwrap_or_default();
+                let head = format!("HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", if files.contains_key(&path) { "200 OK" } else { "404 Not Found" }, body.len());
+                let _ = std::io::Write::write_all(&mut s, head.as_bytes());
+                let _ = std::io::Write::write_all(&mut s, &body);
+            }
+        });
+        let key = k.verifying_key();
+        assert!(check(&format!("{base}/manifest.json"), &key, "9.0.0").unwrap().is_none(), "already newest");
+        let m = check(&format!("{base}/manifest.json"), &key, "0.1.0").unwrap().expect("offered");
+        let old = install(&m, &exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
+        assert_eq!(std::fs::read(&old).unwrap(), b"old binary");
+        let m = check(&format!("{base}/bad.json"), &key, "0.1.0").unwrap().unwrap();
+        assert!(install(&m, &exe).unwrap_err().contains("checksum"));
+        assert_eq!(std::fs::read(&exe).unwrap(), new_bin, "a bad download changes nothing");
+        assert!(check("http://example.com/manifest.json", &key, "0.1.0").is_err(), "plain http");
+    }
+}

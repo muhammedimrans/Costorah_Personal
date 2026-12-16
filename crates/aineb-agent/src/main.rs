@@ -11,6 +11,7 @@ mod rules;
 mod service;
 mod spend;
 mod state;
+mod update;
 
 use serde_json::Value;
 use std::net::TcpListener;
@@ -39,6 +40,8 @@ USAGE:
                                           connect this laptop to your Costorah account (approve it on the web)
   aineb-agent logout                      disconnect it again (local protection stays on)
   aineb-agent cloud status|sync           the connection, and fetch rules set on the web now
+  aineb-agent update [--check]            install the newest signed release (or only say whether there is one)
+  aineb-agent version                     this version
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
   aineb-agent hook cursor EVENT           (run by Cursor)
   aineb-agent mcp run --name N -- CMD...  (run by your agent instead of the MCP server)
@@ -91,7 +94,27 @@ fn main() {
             let l = TcpListener::bind(&listen).unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));
             eprintln!("costorah agent listening on {listen}, state in {}", dir.display());
             service::spawn_cloud(svc.clone());
+            service::spawn_updates(svc.clone());
             service::serve(svc, l);
+        }
+        ["version"] | ["--version"] => println!("aineb-agent {} ({})", env!("CARGO_PKG_VERSION"), update::target()),
+        ["update"] | ["update", "--check"] => {
+            let only_check = a.len() == 2;
+            let Some(k) = update::built_in_key() else { die("this build has no release key, so it cannot check updates; build it again or install a release") };
+            let key = update::parse_key(k).unwrap_or_else(|e| die(&e));
+            let url = std::env::var("COSTORAH_UPDATE_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| state::Config::load(&state::state_dir()).update_url);
+            match update::check(&url, &key, env!("CARGO_PKG_VERSION")).unwrap_or_else(|e| die(&e)) {
+                None => println!("aineb-agent {} is the newest version.", env!("CARGO_PKG_VERSION")),
+                Some(m) if only_check => println!("Version {} is out (you have {}). Run `aineb-agent update`.", m.version, env!("CARGO_PKG_VERSION")),
+                Some(m) => {
+                    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_else(|e| die(&e.to_string()));
+                    if let Some(how) = update::managed_by(&exe) {
+                        die(&format!("version {} is out; this copy is managed by {how}", m.version));
+                    }
+                    update::install(&m, &exe).unwrap_or_else(|e| die(&e));
+                    println!("Installed version {}. Restart the service (`aineb-agent service install` does it, or log out and in).", m.version);
+                }
+            }
         }
         ["install", "claude-code"] => {
             // create keys and token now, so the hook works as soon as the service starts
