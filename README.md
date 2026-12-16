@@ -38,6 +38,26 @@ Put a `rules.json` in the state folder to add rules. `deny` and `ask` add restri
 ] }
 ```
 
+## Cursor and MCP servers
+
+```sh
+aineb-agent install cursor      # adds hooks to ~/.cursor/hooks.json (backup kept)
+aineb-agent mcp wrap            # route MCP servers in Claude Code, Cursor and Claude Desktop through Costorah
+aineb-agent mcp pins            # tools seen and pinned per server
+aineb-agent mcp approve SERVER TOOL   # accept a tool whose description changed
+aineb-agent dashboard           # open the local dashboard
+```
+
+## Spending limits
+
+Put a `limits.json` in the state folder:
+
+```json
+{ "limits": [ { "tool": "mcp__stripe__*", "per_call": 50, "per_day": 200, "currency": "USD" } ] }
+```
+
+Payments within the limits go through; above them, or when the amount can't be read, Costorah asks you.
+
 ## What it does
 
 | Worry | What Costorah does |

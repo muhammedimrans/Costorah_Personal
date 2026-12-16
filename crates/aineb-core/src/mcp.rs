@@ -94,6 +94,10 @@ pub struct McpRoute {
     /// hide tools whose descriptions carry hidden characters or planted instructions
     #[serde(default = "d_true")]
     pub hide_poisoned: bool,
+    /// PERSONAL: every tool the server offers may be listed (pinning and poisoned-tool hiding still apply). The
+    /// corporate gateway lists only tools named in `tools`; a person wrapping their own MCP servers has no such list.
+    #[serde(default)]
+    pub allow_all_tools: bool,
     /// RFC 8707 / MCP: the resource URI this server is known by. When set, the token's audience must equal it.
     #[serde(default)]
     pub resource: Option<String>,
@@ -264,7 +268,7 @@ pub struct ListReport {
 /// Decide what happens to one tool definition seen in a tools/list response.
 fn judge_tool(route: &str, cfg: &McpRoute, pins: &PinStore, t: &Value, rep: &mut ListReport) -> bool {
     let Some(name) = t.get("name").and_then(Value::as_str) else { return false };
-    if !cfg.tools.iter().any(|r| r.name == name) {
+    if !cfg.allow_all_tools && !cfg.tools.iter().any(|r| r.name == name) {
         rep.hidden_not_allowed.push(name.into());
         return false;
     }

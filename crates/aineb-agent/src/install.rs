@@ -97,6 +97,66 @@ pub fn uninstall_claude_code(settings: &Path) -> Result<(), String> {
     write_settings(settings, &without_hooks(v))
 }
 
+// ---------------------------------------------------------------- Cursor
+
+pub fn cursor_hooks_path() -> PathBuf {
+    state::home().join(".cursor/hooks.json")
+}
+
+const CURSOR_EVENTS: &[(&str, &str, bool)] = &[
+    ("beforeShellExecution", "shell", true),
+    ("beforeMCPExecution", "mcp", true),
+    ("beforeReadFile", "read", true),
+    ("afterShellExecution", "shell-after", false),
+    ("afterMCPExecution", "mcp-after", false),
+];
+
+fn ours_cursor(h: &Value) -> bool {
+    h["command"].as_str().map(|c| c.contains(" hook cursor ")).unwrap_or(false)
+}
+
+/// Cursor's hooks.json with our hooks added (pure). `failClosed` makes a crashed or timed-out hook block.
+pub fn with_cursor_hooks(mut v: Value, exe: &str) -> Value {
+    if !v.is_object() {
+        v = json!({});
+    }
+    let v2 = without_cursor_hooks(v);
+    let mut v = v2;
+    let o = v.as_object_mut().unwrap();
+    o.entry("version").or_insert(json!(1));
+    let hooks = o.entry("hooks").or_insert_with(|| json!({}));
+    for (ev, arg, before) in CURSOR_EVENTS {
+        let mut h = json!({ "command": format!("{} hook cursor {arg}", shell_quote(exe)) });
+        if *before {
+            h["failClosed"] = json!(true);
+        }
+        hooks.as_object_mut().unwrap().entry(*ev).or_insert_with(|| json!([])).as_array_mut().unwrap().push(h);
+    }
+    v
+}
+
+pub fn without_cursor_hooks(mut v: Value) -> Value {
+    if let Some(hooks) = v.get_mut("hooks").and_then(|h| h.as_object_mut()) {
+        for (_, arr) in hooks.iter_mut() {
+            if let Some(a) = arr.as_array_mut() {
+                a.retain(|h| !ours_cursor(h));
+            }
+        }
+        hooks.retain(|_, a| !a.as_array().map(|x| x.is_empty()).unwrap_or(false));
+    }
+    v
+}
+
+pub fn install_cursor(p: &Path, exe: &str) -> Result<(), String> {
+    let v = read_settings(p)?;
+    write_settings(p, &with_cursor_hooks(v, exe))
+}
+
+pub fn uninstall_cursor(p: &Path) -> Result<(), String> {
+    let v = read_settings(p)?;
+    write_settings(p, &without_cursor_hooks(v))
+}
+
 /// Write the login service file and return (path, the command that starts it).
 pub fn service_file(exe: &str) -> Result<(PathBuf, String), String> {
     if cfg!(target_os = "macos") {
@@ -156,6 +216,17 @@ mod tests {
         let back = without_hooks(once);
         assert_eq!(back, orig);
         assert_eq!(without_hooks(with_hooks(json!({}), "/x")), json!({}));
+    }
+
+    #[test]
+    fn cursor_merge() {
+        let orig = json!({ "version": 1, "hooks": { "afterFileEdit": [{ "command": "./format.sh" }] } });
+        let once = with_cursor_hooks(orig.clone(), "/opt/aineb-agent");
+        assert_eq!(once, with_cursor_hooks(once.clone(), "/opt/aineb-agent"));
+        assert_eq!(once["hooks"]["beforeShellExecution"][0]["command"], "/opt/aineb-agent hook cursor shell");
+        assert_eq!(once["hooks"]["beforeShellExecution"][0]["failClosed"], true);
+        assert_eq!(once["hooks"]["afterFileEdit"][0]["command"], "./format.sh");
+        assert_eq!(without_cursor_hooks(once), orig);
     }
 
     #[test]
