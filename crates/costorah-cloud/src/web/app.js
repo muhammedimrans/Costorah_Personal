@@ -108,6 +108,36 @@ async function refresh() {
   loadApprovals();
   const u = await api("GET", "/v1/usage");
   $("usage").textContent = u.devices + " devices (" + u.devices_active_7d + " seen this week), " + u.passkeys + " passkeys.";
+  loadBilling();
+}
+
+const PLAN_NAMES = { free: "Free", pro: "Pro", power: "Power", unlimited: "Self-hosted" };
+
+async function loadBilling() {
+  let b;
+  try { b = await api("GET", "/v1/billing"); } catch (_) { return; }
+  if (!b.enabled) {
+    $("plan").textContent = "This server has no billing set up, so every feature is on.";
+    $("plan-buttons").hidden = true;
+    return;
+  }
+  let t = (PLAN_NAMES[b.plan] || b.plan) + " plan: " + b.devices.used + " of " + b.devices.limit + " laptops";
+  t += b.phone ? ", phone approvals on." : ". Phone approvals come with Pro.";
+  if (b.status === "past_due") t += " Your last payment did not go through; Stripe will try again.";
+  if (b.until && b.plan !== "free") t += " Renews or ends " + new Date(b.until * 1000).toLocaleDateString() + ".";
+  if (b.test_mode) t += " (Test mode: no real charges.)";
+  $("plan").textContent = t;
+  $("plan-buttons").hidden = false;
+  $("buy-pro").hidden = b.plan !== "free";
+  $("buy-power").hidden = b.plan !== "free";
+  $("manage-billing").hidden = !b.can_manage;
+}
+
+async function goTo(path, body) {
+  try {
+    const r = await api("POST", path, body);
+    if (typeof r.url === "string" && r.url.startsWith("https://")) location.assign(r.url);
+  } catch (e) { say(e.message, true); }
 }
 
 function renderDevices(list) {
@@ -324,6 +354,11 @@ document.addEventListener("DOMContentLoaded", () => {
   $("kill-on").addEventListener("click", killOn);
   $("kill-off").addEventListener("click", killOff);
   $("push-on").addEventListener("click", enablePush);
+  $("buy-pro").addEventListener("click", () => goTo("/v1/billing/checkout", { plan: "pro" }));
+  $("buy-power").addEventListener("click", () => goTo("/v1/billing/checkout", { plan: "power" }));
+  $("manage-billing").addEventListener("click", () => goTo("/v1/billing/portal", {}));
+  const billing = new URLSearchParams(location.search).get("billing");
+  if (billing === "done") say("Thanks. Your plan changes as soon as Stripe confirms the payment.");
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   setInterval(() => { if (document.visibilityState === "visible") loadApprovals(); }, 3000);
   document.addEventListener("visibilitychange", loadApprovals);

@@ -58,6 +58,16 @@ Put a `limits.json` in the state folder:
 
 Payments within the limits go through; above them, or when the amount can't be read, Costorah asks you.
 
+## Install a release
+
+```sh
+curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh
+```
+
+The script checks the release signature (with OpenSSL 1.1.1+) and the binary's SHA-256, and puts `aineb-agent` in
+`~/.local/bin`. A Homebrew formula and a `.deb` are attached to each release too. `aineb-agent update` installs newer
+signed releases; with `"auto_update": true` in `config.json` the service does it on its own and restarts.
+
 ## Costorah Cloud (optional)
 
 Everything above works without an account. With one, you can manage your laptops and set rules and spending limits
@@ -91,6 +101,11 @@ It listens on `127.0.0.1:8787` (`COSTORAH_CLOUD_LISTEN`); put any TLS reverse pr
 default to `costorah-cloud.db` and `costorah-cloud.key` (`COSTORAH_CLOUD_DB`, `COSTORAH_CLOUD_KEY`). Without
 `COSTORAH_MAIL`, sign-up codes are printed to the log. Push notifications go only to browser push services
 (Google, Mozilla, Microsoft, Apple); add others with `COSTORAH_PUSH_HOSTS`.
+
+Billing is off unless you set `COSTORAH_STRIPE_SECRET`, `COSTORAH_STRIPE_WEBHOOK_SECRET`, `COSTORAH_STRIPE_PRICE_PRO`
+and `COSTORAH_STRIPE_PRICE_POWER`; then accounts start on Free and upgrade through Stripe Checkout. Point the Stripe
+webhook at `/v1/stripe/webhook` (events: `checkout.session.completed`, `customer.subscription.*`). Only test keys are
+accepted unless `COSTORAH_STRIPE_LIVE=yes`.
 
 ## What it does
 

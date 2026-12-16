@@ -148,11 +148,17 @@ pub struct Config {
     pub phone_approvals: bool,
     /// how long a call waits for the phone (seconds; the hook gives the service 45 s in all)
     pub phone_wait_secs: u64,
+    /// look for a signed update once a day and note it in the log (needs a build with a release key)
+    pub update_check: bool,
+    /// also install it and restart (off by default; never for a Homebrew or .deb install)
+    pub auto_update: bool,
+    /// where to look (default: the latest GitHub release)
+    pub update_url: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "pass".into(), cloud_sync_secs: 60, phone_approvals: true, phone_wait_secs: 20 }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "pass".into(), cloud_sync_secs: 60, phone_approvals: true, phone_wait_secs: 20, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
     }
 }
 

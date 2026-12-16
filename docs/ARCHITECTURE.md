@@ -92,8 +92,9 @@ devices, agents, rules, spending limits, approvals inbox, kill switch, billing.
 
 ### 6. Billing (hosted)
 
-Stripe Checkout and customer portal; Razorpay for UPI if needed. Limits are enforced by the cloud and cached on the
-device. A lapsed payment downgrades features; it never switches protection off.
+Stripe Checkout and customer portal (built in Phase 5, `crates/costorah-cloud/src/billing.rs`); Razorpay for UPI if
+needed. The cloud enforces the plan's laptop count and phone approvals. A lapsed payment downgrades features; it never
+switches protection off, and the remote kill switch is never behind a plan.
 
 ## How a tool call is decided (built)
 
@@ -107,7 +108,7 @@ device. A lapsed payment downgrades features; it never switches protection off.
 3. The taint engine (`aineb-core`): after a session has read untrusted content (web pages, MCP output, anything with
    planted instructions), irreversible and money actions need an OK; after it has also seen secrets, anything outbound
    needs an OK. Taint never goes down within a session, and survives a service restart.
-4. "Ask" is answered in the agent's own permission prompt until phone approvals exist (Phase 4).
+4. "Ask": the phone is asked first when the laptop is connected and a passkey can approve (Phase 4); otherwise, or with no answer in time, the agent's own permission prompt asks.
 5. Every decision and every completed call is written to the audit chain; `aineb-agent audit verify` checks it.
 
 When Costorah has no objection, the hook prints nothing, so the agent's own permission prompts stay in charge (unless
@@ -126,5 +127,5 @@ not inspected.
 |---|---|
 | `crates/aineb-core` | Decision engine copied from the corporate Costorah AINEB code (changes marked `PERSONAL:`) |
 | `crates/aineb-agent` | Laptop service, hook program, installer, CLI |
-| `crates/costorah-cloud` | Accounts, passkeys, device login, signed policy sync, and the web app it serves (Phase 3); phone approvals, Web Push and the remote kill switch (Phase 4) |
+| `crates/costorah-cloud` | Accounts, passkeys, device login, signed policy sync, and the web app it serves (Phase 3); phone approvals, Web Push and the remote kill switch (Phase 4); plans and Stripe billing (Phase 5) |
 | `docs/` | This file, [PLAN.md](PLAN.md) |

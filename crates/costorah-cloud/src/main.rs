@@ -9,6 +9,10 @@
 //!   COSTORAH_CLOUD_KEY      the cloud's Ed25519 signing key, created with mode 0600 if missing (default ./costorah-cloud.key)
 //!   COSTORAH_MAIL           stderr (default) or command:/usr/sbin/sendmail -t
 //!   COSTORAH_MAIL_FROM      From address of sign-up e-mails (default Costorah <no-reply@HOST>)
+//!   COSTORAH_STRIPE_SECRET  Stripe secret key; without it billing is off and every account has every feature
+//!   COSTORAH_STRIPE_WEBHOOK_SECRET, COSTORAH_STRIPE_PRICE_PRO, COSTORAH_STRIPE_PRICE_POWER
+//!                           webhook signing secret (whsec_...) and the Stripe price ids of the two paid plans
+//!   COSTORAH_STRIPE_LIVE    yes to accept a live key (test keys only otherwise)
 
 use costorah_cloud::{mail, router, AppState, Config};
 use std::sync::Arc;
@@ -31,7 +35,13 @@ async fn main() {
         mail_from: env("COSTORAH_MAIL_FROM").unwrap_or_else(|| format!("Costorah <no-reply@{host}>")),
     };
     let mailer = mail::from_env(env("COSTORAH_MAIL").as_deref()).unwrap_or_else(|e| die(&e));
-    let st = Arc::new(AppState::new(cfg, mailer).unwrap_or_else(|e| die(&e)).with_pusher(costorah_cloud::push::Pusher::from_env(env("COSTORAH_PUSH_HOSTS").as_deref())));
+    let stripe = costorah_cloud::billing::Stripe::from_env(&env).unwrap_or_else(|e| die(&e));
+    if let Some(s) = &stripe {
+        eprintln!("costorah-cloud: billing on ({} mode)", if s.live { "LIVE" } else { "test" });
+    }
+    let st = Arc::new(
+        AppState::new(cfg, mailer).unwrap_or_else(|e| die(&e)).with_pusher(costorah_cloud::push::Pusher::from_env(env("COSTORAH_PUSH_HOSTS").as_deref())).with_billing(stripe),
+    );
     let listen = env("COSTORAH_CLOUD_LISTEN").unwrap_or_else(|| "127.0.0.1:8787".into());
     let l = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));
     let fp = aineb_core::cloudproto::fingerprint(&st.server_pubkey());

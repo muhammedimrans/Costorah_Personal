@@ -660,3 +660,40 @@ pub fn serve(svc: Arc<Service>, listener: TcpListener) {
         });
     }
 }
+
+/// Phase 5: look for a signed update once a day. Notes it in the log; installs it only with `auto_update` on, then
+/// exits so the login service (launchd, systemd) starts the new binary.
+pub fn spawn_updates(svc: Arc<Service>) {
+    let Some(k) = crate::update::built_in_key() else { return };
+    if !svc.cfg.update_check {
+        return;
+    }
+    let Ok(key) = crate::update::parse_key(k) else { return };
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(120));
+        let mut noted = String::new();
+        loop {
+            match crate::update::check(&svc.cfg.update_url, &key, env!("CARGO_PKG_VERSION")) {
+                Ok(Some(m)) if m.version != noted => {
+                    noted = m.version.clone();
+                    svc.audit_plain("costorah", "update", "available", &format!("version {} is out (run `aineb-agent update`)", m.version));
+                    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+                    if let (true, Some(exe)) = (svc.cfg.auto_update, exe) {
+                        if crate::update::managed_by(&exe).is_none() {
+                            match crate::update::install(&m, &exe) {
+                                Ok(_) => {
+                                    svc.audit_plain("costorah", "update", "installed", &format!("version {}; restarting", m.version));
+                                    std::process::exit(75);
+                                }
+                                Err(e) => svc.audit_plain("costorah", "update", "error", &e),
+                            }
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("costorah: update check: {e}"),
+            }
+            std::thread::sleep(Duration::from_secs(86400));
+        }
+    });
+}

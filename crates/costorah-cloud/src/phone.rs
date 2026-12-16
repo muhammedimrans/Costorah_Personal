@@ -118,6 +118,7 @@ async fn device_approval_new(State(st): St, method: Method, uri: Uri, headers: H
     let exp = t + r.expires_in.clamp(10, APPROVAL_MAX_SECS);
     {
         let c = st.db.lock().unwrap();
+        billing::check_phone(&st, &c, &d.account)?;
         let pending: i64 = c.query_row("SELECT COUNT(*) FROM approvals WHERE device_id=?1 AND status='pending' AND expires_at>?2", params![d.id, t], |r| r.get(0)).map_err(internal)?;
         if pending >= MAX_PENDING_PER_DEVICE {
             return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "too many requests are already waiting for your phone".into()));
@@ -356,6 +357,7 @@ async fn push_subscribe(State(st): St, headers: HeaderMap, Json(r): Json<SubReq>
         return Err(bad("this browser's push service is not supported yet"));
     }
     let c = st.db.lock().unwrap();
+    billing::check_phone(&st, &c, &account)?;
     let n: i64 = c.query_row("SELECT COUNT(*) FROM push_subs WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     if n >= 10 {
         c.execute("DELETE FROM push_subs WHERE endpoint IN (SELECT endpoint FROM push_subs WHERE account_id=?1 ORDER BY created_at LIMIT 1)", [&account]).map_err(internal)?;
