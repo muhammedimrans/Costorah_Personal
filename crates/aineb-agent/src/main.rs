@@ -3,6 +3,7 @@
 mod auditstore;
 mod hook;
 mod install;
+mod keystore;
 mod policy;
 mod rules;
 mod service;
@@ -139,6 +140,9 @@ fn main() {
         _ => die(&format!("unknown command\n\n{USAGE}")),
     }
 }
+
+#[cfg(test)]
+mod attack_tests;
 
 #[cfg(test)]
 mod tests {
