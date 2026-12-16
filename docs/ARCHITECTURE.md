@@ -126,6 +126,5 @@ not inspected.
 |---|---|
 | `crates/aineb-core` | Decision engine copied from the corporate Costorah AINEB code (changes marked `PERSONAL:`) |
 | `crates/aineb-agent` | Laptop service, hook program, installer, CLI |
-| `cloud/` (Phase 3) | Hosted API |
-| `web/` (Phase 3) | Web app and phone approvals (PWA) |
+| `crates/costorah-cloud` | Accounts, passkeys, device login, signed policy sync, and the web app it serves (Phase 3) |
 | `docs/` | This file, [PLAN.md](PLAN.md) |

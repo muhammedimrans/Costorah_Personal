@@ -68,7 +68,11 @@ pub struct Service {
     killed: AtomicBool,
     token: String,
     rules: RuleFile,
+    /// rules set on the web, synced and signature-checked by `cloud::sync`
+    cloud_rules: RuleFile,
     pub spend: Spend,
+    /// last cloud sync: (when, error)
+    pub cloud_state: Mutex<(u64, Option<String>)>,
     /// when each stored session last changed (for dropping old ones from sessions.json)
     touched: Mutex<HashMap<[u8; 32], u64>>,
 }
@@ -115,8 +119,22 @@ impl Service {
         let killed = kill_path(&dir).exists();
         let protected = Protected { state_dir: dir.to_string_lossy().into_owned() };
         let rules = RuleFile::new(&dir);
+        let cloud_rules = RuleFile::at(dir.join("cloud-rules.json"), "web rule");
         let spend = Spend::new(&dir);
-        let svc = Service { dir, cfg, engine, store: Mutex::new(store), protected, killed: AtomicBool::new(killed), token: keys.token, rules, spend, touched: Mutex::new(HashMap::new()) };
+        let svc = Service {
+            dir,
+            cfg,
+            engine,
+            store: Mutex::new(store),
+            protected,
+            killed: AtomicBool::new(killed),
+            token: keys.token,
+            rules,
+            cloud_rules,
+            spend,
+            cloud_state: Mutex::new((0, None)),
+            touched: Mutex::new(HashMap::new()),
+        };
         let restored = svc.load_sessions();
         svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {}, {restored} tainted sessions restored)", if killed { "ON" } else { "off" }));
         if let (_, Some(e)) = svc.rules.current() {
@@ -239,7 +257,12 @@ impl Service {
         let sess = session_key(agent, session_id);
         let mut a = policy::assess(tool, &tool_input, &self.protected);
         let (user_rules, _) = self.rules.current();
-        if let Some(r) = rules::evaluate(&user_rules, tool, &policy::subject(tool, &tool_input)) {
+        let (web_rules, _) = self.cloud_rules.current();
+        let subject = policy::subject(tool, &tool_input);
+        // the person's local rules and the rules they set on the web: the stricter answer wins
+        let rank = |a: rules::Action| a as u8;
+        let picked = [rules::evaluate(&user_rules, tool, &subject), rules::evaluate(&web_rules, tool, &subject)].into_iter().flatten().max_by_key(|r| rank(r.action));
+        if let Some(r) = picked {
             let before = a.verdict;
             a.verdict = rules::combine(before, Some(r.action));
             if a.verdict > before {
@@ -365,7 +388,49 @@ impl Service {
             "auto_allow": self.cfg.auto_allow,
             "user_rules": self.rules.current().0.len(),
             "rules_error": self.rules.current().1,
+            "cloud": self.cloud_status(),
         })
+    }
+
+    fn cloud_status(&self) -> Value {
+        match crate::cloud::load(&self.dir) {
+            None => Value::Null,
+            Some(e) => {
+                let st = self.cloud_state.lock().unwrap();
+                json!({ "server": e.server, "email": e.email, "device_id": e.device_id, "policy_version": e.policy_version,
+                    "web_rules": self.cloud_rules.current().0.len(), "last_sync": st.0, "last_error": st.1 })
+            }
+        }
+    }
+
+    /// One round of cloud work: heartbeat and policy sync. Records what happened in the audit log when the policy
+    /// changes or the cloud reports a problem.
+    pub fn cloud_tick(&self) {
+        if crate::cloud::load(&self.dir).is_none() {
+            return;
+        }
+        let keys = match Keys::load_or_create(&self.dir) {
+            Ok(k) => k,
+            Err(e) => {
+                *self.cloud_state.lock().unwrap() = (now(), Some(e));
+                return;
+            }
+        };
+        let res = crate::cloud::heartbeat(&self.dir, &keys).and_then(|_| crate::cloud::sync(&self.dir, &keys));
+        let prev_err = self.cloud_state.lock().unwrap().1.clone();
+        match res {
+            Ok(crate::cloud::Synced::Applied(v)) => {
+                self.audit_plain("cloud", "policy", "applied", &format!("rules and limits from the web, version {v}"));
+                *self.cloud_state.lock().unwrap() = (now(), None);
+            }
+            Ok(_) => *self.cloud_state.lock().unwrap() = (now(), None),
+            Err(e) => {
+                if prev_err.as_deref() != Some(e.as_str()) {
+                    self.audit_plain("cloud", "sync", "error", &e);
+                }
+                *self.cloud_state.lock().unwrap() = (now(), Some(e));
+            }
+        }
     }
 
     pub fn recent(&self, n: usize) -> Value {
@@ -485,6 +550,15 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         return false;
     }
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Background cloud sync while the service runs (only does anything once `aineb-agent login` has run).
+pub fn spawn_cloud(svc: Arc<Service>) {
+    let every = Duration::from_secs(svc.cfg.cloud_sync_secs.max(10));
+    std::thread::spawn(move || loop {
+        svc.cloud_tick();
+        std::thread::sleep(every);
+    });
 }
 
 pub fn serve(svc: Arc<Service>, listener: TcpListener) {

@@ -8,6 +8,7 @@
 pub mod audit;
 pub mod canary;
 pub mod clf;
+pub mod cloudproto;
 pub mod dlp;
 pub mod engine;
 pub mod httpx;

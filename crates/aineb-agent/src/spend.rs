@@ -111,19 +111,31 @@ struct SpendFile {
 
 pub struct Spend {
     limits_path: PathBuf,
+    /// limits set on the web (Costorah Cloud), written by `cloud::sync`
+    cloud_path: PathBuf,
     spend_path: PathBuf,
     lock: Mutex<()>,
 }
 
 impl Spend {
     pub fn new(dir: &Path) -> Spend {
-        Spend { limits_path: dir.join("limits.json"), spend_path: dir.join("spend.json"), lock: Mutex::new(()) }
+        Spend { limits_path: dir.join("limits.json"), cloud_path: dir.join("cloud-limits.json"), spend_path: dir.join("spend.json"), lock: Mutex::new(()) }
     }
-    pub fn limits(&self) -> Result<Vec<Limit>, String> {
-        match std::fs::read_to_string(&self.limits_path) {
-            Ok(t) => serde_json::from_str::<LimitsFile>(&t).map(|f| f.limits).map_err(|e| format!("limits.json: {e}")),
+    fn read(p: &Path) -> Result<Vec<Limit>, String> {
+        match std::fs::read_to_string(p) {
+            Ok(t) => serde_json::from_str::<LimitsFile>(&t).map(|f| f.limits).map_err(|e| format!("{}: {e}", p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())),
             Err(_) => Ok(vec![]),
         }
+    }
+    /// The local limits and the ones set on the web. For one tool, the first matching limit of each applies, and a
+    /// payment must be within all of them.
+    fn sources(&self) -> Result<[Vec<Limit>; 2], String> {
+        Ok([Self::read(&self.limits_path)?, Self::read(&self.cloud_path)?])
+    }
+    pub fn limits(&self) -> Result<Vec<Limit>, String> {
+        let [mut a, b] = self.sources()?;
+        a.extend(b);
+        Ok(a)
     }
     fn load(&self) -> SpendFile {
         let f: SpendFile = std::fs::read(&self.spend_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -138,27 +150,34 @@ impl Spend {
     }
 
     pub fn check(&self, tool: &str, input: &Value) -> Check {
-        let limits = match self.limits() {
+        let sources = match self.sources() {
             Ok(l) => l,
             Err(e) => return Check::UnknownAmount(format!("your spending limits file is broken ({e})")),
         };
-        let Some(l) = limits.iter().find(|l| l.matches(tool)) else { return Check::NoLimit };
-        let Some(a) = amount(input, l.minor_units) else {
-            return Check::UnknownAmount("Costorah could not read how much this call spends".into());
-        };
-        let spent = self.spent_today(&l.currency);
-        if a > l.per_call {
-            return Check::Over(format!("spends {a:.2} {}, over your limit of {:.2} per payment", l.currency, l.per_call));
+        let mut best: Option<(f64, Check)> = None;
+        for l in sources.iter().filter_map(|s| s.iter().find(|l| l.matches(tool))) {
+            let Some(a) = amount(input, l.minor_units) else {
+                return Check::UnknownAmount("Costorah could not read how much this call spends".into());
+            };
+            let spent = self.spent_today(&l.currency);
+            if a > l.per_call {
+                return Check::Over(format!("spends {a:.2} {}, over your limit of {:.2} per payment", l.currency, l.per_call));
+            }
+            if spent + a > l.per_day {
+                return Check::Over(format!("would bring today's spending to {:.2} {}, over your daily limit of {:.2}", spent + a, l.currency, l.per_day));
+            }
+            let room = l.per_day - spent - a;
+            if best.as_ref().map(|(r, _)| room < *r).unwrap_or(true) {
+                best = Some((room, Check::Within { amount: a, currency: l.currency.clone(), spent_today: spent, per_day: l.per_day }));
+            }
         }
-        if spent + a > l.per_day {
-            return Check::Over(format!("would bring today's spending to {:.2} {}, over your daily limit of {:.2}", spent + a, l.currency, l.per_day));
-        }
-        Check::Within { amount: a, currency: l.currency.clone(), spent_today: spent, per_day: l.per_day }
+        best.map(|(_, c)| c).unwrap_or(Check::NoLimit)
     }
 
     /// A money call ran: add it to today's total. Returns (amount, currency) when it was counted.
     pub fn record(&self, tool: &str, input: &Value) -> Option<(f64, String)> {
         let limits = self.limits().ok()?;
+        // counted once, against the first matching limit (local before web)
         let l = limits.iter().find(|l| l.matches(tool))?;
         let a = amount(input, l.minor_units)?;
         let _g = self.lock.lock().unwrap();
@@ -201,5 +220,22 @@ mod tests {
             Check::Over(r) => assert!(r.contains("daily"), "{r}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn web_limits_apply_together_with_local_ones() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Spend::new(d.path());
+        let pay = |c: u64| json!({ "amount": c });
+        std::fs::write(d.path().join("cloud-limits.json"), r#"{"limits":[{"tool":"mcp__stripe__*","per_call":3,"per_day":10,"minor_units":true}]}"#).unwrap();
+        assert!(matches!(s.check("mcp__stripe__pay", &pay(250)), Check::Within { .. }));
+        assert!(matches!(s.check("mcp__stripe__pay", &pay(400)), Check::Over(_)));
+        // a looser local limit does not lift the web one
+        std::fs::write(d.path().join("limits.json"), r#"{"limits":[{"tool":"mcp__stripe__*","per_call":50,"per_day":100,"minor_units":true}]}"#).unwrap();
+        assert!(matches!(s.check("mcp__stripe__pay", &pay(400)), Check::Over(_)));
+        // a stricter local one applies too
+        std::fs::write(d.path().join("limits.json"), r#"{"limits":[{"tool":"mcp__stripe__*","per_call":1,"per_day":100,"minor_units":true}]}"#).unwrap();
+        assert!(matches!(s.check("mcp__stripe__pay", &pay(250)), Check::Over(_)));
+        assert_eq!(s.limits().unwrap().len(), 2);
     }
 }

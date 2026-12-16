@@ -26,9 +26,9 @@ use std::time::SystemTime;
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
-    Allow,
-    Ask,
-    Deny,
+    Allow = 0,
+    Ask = 1,
+    Deny = 2,
 }
 
 #[derive(Deserialize)]
@@ -70,16 +70,21 @@ impl Rule {
 /// Parse a rules file. A rule with a bad pattern is an error for the whole file, so a typo never silently turns a
 /// "deny" into nothing.
 pub fn parse(text: &str) -> Result<Vec<Rule>, String> {
-    let f: RawFile = serde_json::from_str(text).map_err(|e| format!("rules.json: {e}"))?;
+    parse_as(text, "rule")
+}
+
+/// Parse rules whose default reasons read "your {label} N" (`rule` for rules.json, `web rule` for the cloud's).
+pub fn parse_as(text: &str, label: &str) -> Result<Vec<Rule>, String> {
+    let f: RawFile = serde_json::from_str(text).map_err(|e| format!("rules: {e}"))?;
     f.rules
         .into_iter()
         .enumerate()
         .map(|(i, r)| {
             let pattern = match &r.pattern {
-                Some(p) => Some(Regex::new(p).map_err(|e| format!("rules.json rule {}: bad match pattern: {e}", i + 1))?),
+                Some(p) => Some(Regex::new(p).map_err(|e| format!("{label} {}: bad match pattern: {e}", i + 1))?),
                 None => None,
             };
-            let reason = r.reason.unwrap_or_else(|| format!("your rule {} ({} {})", i + 1, r.tool, r.pattern.as_deref().unwrap_or("*")));
+            let reason = r.reason.unwrap_or_else(|| format!("your {label} {} ({} {})", i + 1, r.tool, r.pattern.as_deref().unwrap_or("*")));
             Ok(Rule { tool: r.tool, pattern, action: r.action, reason })
         })
         .collect()
@@ -113,15 +118,19 @@ pub fn combine(builtin: Verdict, user: Option<Action>) -> Verdict {
     }
 }
 
-/// `rules.json`, reloaded when the file changes.
+/// `rules.json` (or the cloud's `cloud-rules.json`), reloaded when the file changes.
 pub struct RuleFile {
     path: PathBuf,
+    label: &'static str,
     state: Mutex<(Option<SystemTime>, std::sync::Arc<Vec<Rule>>, Option<String>)>,
 }
 
 impl RuleFile {
     pub fn new(dir: &Path) -> RuleFile {
-        RuleFile { path: dir.join("rules.json"), state: Mutex::new((None, std::sync::Arc::new(vec![]), None)) }
+        RuleFile::at(dir.join("rules.json"), "rule")
+    }
+    pub fn at(path: PathBuf, label: &'static str) -> RuleFile {
+        RuleFile { path, label, state: Mutex::new((None, std::sync::Arc::new(vec![]), None)) }
     }
     /// The current rules, and the load error if the file is broken (then the previous good rules stay in force).
     pub fn current(&self) -> (std::sync::Arc<Vec<Rule>>, Option<String>) {
@@ -130,7 +139,7 @@ impl RuleFile {
         if mtime != st.0 {
             st.0 = mtime;
             match std::fs::read_to_string(&self.path) {
-                Ok(t) => match parse(&t) {
+                Ok(t) => match parse_as(&t, self.label) {
                     Ok(r) => {
                         st.1 = std::sync::Arc::new(r);
                         st.2 = None;
