@@ -2,7 +2,7 @@
 //!
 //! Field names checked against https://code.claude.com/docs/en/hooks (2026-12-16):
 //!   input (stdin):  session_id, transcript_path, cwd, permission_mode, hook_event_name, tool_name, tool_input,
-//!                   tool_use_id (PostToolUse adds the tool's output; we read `tool_response`, see service.rs)
+//!                   tool_use_id; PostToolUse adds `tool_response` (the tool's output) and `duration_ms`
 //!   output (stdout, exit 0): {"hookSpecificOutput": {"hookEventName": "PreToolUse",
 //!                   "permissionDecision": "allow"|"deny"|"ask", "permissionDecisionReason": "..."}}
 //!   A "deny" holds in every permission mode, bypassPermissions included. An "allow" skips Claude Code's own
@@ -57,6 +57,14 @@ pub fn claude_output(decision: &str, reason: &str) -> Option<Value> {
     }}))
 }
 
+/// Claude Code's PostToolUse output that adds a note to the tool result. None = print nothing.
+pub fn post_output(context: &str) -> Option<Value> {
+    if context.is_empty() {
+        return None;
+    }
+    Some(json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": context } }))
+}
+
 fn unreachable_answer(cfg: &Config, why: &str) -> Option<Value> {
     match cfg.fail_mode {
         FailMode::Ask => claude_output("ask", &format!("Costorah is not running ({why}), so this needs your OK. Start it with `aineb-agent serve`.")),
@@ -79,9 +87,17 @@ pub fn run(agent: &str, event: &str) {
     };
     let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &input, Duration::from_secs(20)));
     if event == "post" {
-        // PostToolUse cannot un-run a tool; nothing to print. Failures are logged to stderr only.
-        if let Err(e) = result {
-            eprintln!("costorah: could not record tool output: {e}");
+        // PostToolUse cannot un-run a tool. When the output looked like a prompt injection, add a warning to what
+        // the agent sees (`additionalContext`). Failures are logged to stderr only.
+        match result {
+            Ok((200, body)) => {
+                let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                if let Some(c) = post_output(v["context"].as_str().unwrap_or("")) {
+                    println!("{c}");
+                }
+            }
+            Ok((code, _)) => eprintln!("costorah: could not record tool output: HTTP {code}"),
+            Err(e) => eprintln!("costorah: could not record tool output: {e}"),
         }
         return;
     }

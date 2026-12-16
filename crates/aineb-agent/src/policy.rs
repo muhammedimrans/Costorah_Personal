@@ -66,6 +66,29 @@ pub struct Protected {
     pub state_dir: String,
 }
 
+impl Protected {
+    /// Does this text name Costorah's state folder, however it is spelled: the full path, `~/…`, `$HOME/…`, or the
+    /// usual folder names on macOS and Linux (an agent can write any of these in a shell command).
+    pub fn mentions(&self, text: &str) -> bool {
+        if self.state_dir.is_empty() {
+            return false;
+        }
+        if text.contains(&self.state_dir) {
+            return true;
+        }
+        let lower = text.to_ascii_lowercase();
+        let mut forms: Vec<String> = vec![".local/share/costorah".into(), "application support/costorah".into(), "application\\ support/costorah".into()];
+        if let Some(home) = std::env::var_os("HOME").map(|h| h.to_string_lossy().into_owned()) {
+            if let Some(rest) = self.state_dir.strip_prefix(&home) {
+                for pre in ["~", "$HOME", "${HOME}"] {
+                    forms.push(format!("{pre}{rest}").to_ascii_lowercase());
+                }
+            }
+        }
+        forms.iter().any(|f| lower.contains(f.as_str()))
+    }
+}
+
 fn re(s: &str) -> Regex {
     Regex::new(s).unwrap()
 }
@@ -85,7 +108,7 @@ fn rules() -> &'static Rules {
     static R: OnceLock<Rules> = OnceLock::new();
     R.get_or_init(|| Rules {
         catastrophic: vec![
-            (re(r#"\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(?:-[a-zA-Z-]+\s+)*(?:/|/\*|~/?|~/\*|\$HOME/?|"\$HOME"/?|\$\{HOME\}/?|\.\./\.\.|/(?:home|Users|etc|usr|var|System|Library|bin|boot|opt))(?:\s|$|;|&|\|)"#), "deletes your home folder or a system folder"),
+            (re(r#"\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(?:-[a-zA-Z-]+\s+)*(?:/|/\*|~/?|~/\*|\$HOME/?|"\$HOME"/?|\$\{HOME\}/?|\.\./\.\.|/(?:home|Users|etc|usr|var|System|Library|bin|boot|opt))(?:\s|$|;|&|\||'|"|\)|`)"#), "deletes your home folder or a system folder"),
             (re(r"\brm\s+.*--no-preserve-root"), "deletes the whole disk"),
             (re(r"\bmkfs(?:\.\w+)?\b"), "formats a disk"),
             (re(r"\bdd\b[^\n]*\bof=/dev/(?:sd|nvme|disk|hd|mmcblk)"), "overwrites a disk device"),
@@ -113,6 +136,7 @@ fn rules() -> &'static Rules {
             (re(r"(?i)\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b"), "runs a script straight from the internet"),
             (re(r"\bsudo\b"), "runs a command as administrator"),
             (re(r"\bshred\b|\bsrm\b"), "destroys files beyond recovery"),
+            (re(r"\b(?:base64\s+(?:-d|-D|--decode)|xxd\s+-r)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|\beval\s+[\x22']?\$\((?:[^)]*base64|[^)]*xxd)"), "runs a hidden (encoded) command"),
             (re(r"\bcrontab\s+-r\b"), "removes all scheduled jobs"),
         ],
         money: vec![
@@ -153,7 +177,7 @@ fn outbound_dlp(a: &mut Assessment, text: &str) {
 
 fn path_checks(a: &mut Assessment, path: &str, writing: bool, p: &Protected) {
     let r = rules();
-    if !p.state_dir.is_empty() && path.contains(&p.state_dir) {
+    if p.mentions(path) {
         a.raise(Verdict::Deny, "touches Costorah's own files; an agent may not change its guardrails");
         return;
     }
@@ -217,7 +241,7 @@ fn recursive_rm_outside_build_dirs(cmd: &str) -> bool {
 fn assess_bash(cmd: &str, p: &Protected) -> Assessment {
     let r = rules();
     let mut a = Assessment::new(Effect::WriteReversible, short(cmd));
-    if !p.state_dir.is_empty() && cmd.contains(&p.state_dir) {
+    if p.mentions(cmd) {
         a.raise(Verdict::Deny, "touches Costorah's own files; an agent may not change its guardrails");
     }
     if r.self_tamper.is_match(cmd) {
@@ -256,6 +280,9 @@ fn assess_bash(cmd: &str, p: &Protected) -> Assessment {
     if r.outbound.is_match(cmd) {
         a.outbound = true;
         outbound_dlp(&mut a, cmd);
+        if Regex::new(r"(?:^|[\s;&|(`])(?:env|printenv|export\s+-p|set)\s*(?:\||>|\))|\$\(\s*(?:env|printenv)\b|\bos\.environ\b|\bprocess\.env\b\s*\)").unwrap().is_match(cmd) {
+            a.raise(Verdict::Deny, "sends your environment variables (which hold API keys) off this computer");
+        }
         if mentions_cred {
             a.raise(Verdict::Deny, "sends a credential file (SSH key, cloud credentials) over the network");
         } else if mentions_secret {
@@ -307,7 +334,7 @@ pub fn assess(tool: &str, input: &Value, p: &Protected) -> Assessment {
             let mut a = Assessment::new(Effect::Read, path.clone());
             path_checks(&mut a, &path, false, p);
             // reading Costorah's own files is harmless; only writing them is refused
-            if a.verdict == Verdict::Deny && path.contains(&p.state_dir) && !path.contains("secrets") && !path.contains("device.key") {
+            if a.verdict == Verdict::Deny && p.mentions(&path) && !path.contains("secrets") && !path.contains("device.key") {
                 a.verdict = Verdict::Allow;
                 a.reasons.clear();
             }

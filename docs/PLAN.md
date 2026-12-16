@@ -58,9 +58,10 @@ corporate product).
 - [x] Session taint kept across restarts (`sessions.json`)
 - [x] User rules file (`rules.json`: allow, ask, deny by tool and pattern)
 - [x] Policy corpus test (everyday commands must not be asked about; dangerous ones must be)
-- [ ] Live Claude Code tests on macOS and Linux
-- [ ] Attack suite against the laptop service
-- [ ] Device key in the macOS Keychain / Linux Secret Service
+- [x] Attack suite (`attack_tests.rs`): injections (hidden, encoded, in local files), trifecta, exfiltration, guardrail tampering, obfuscated destruction, audit tampering; known gaps kept as ignored tests
+- [x] Device key in the macOS Keychain / Linux Secret Service, file fallback
+- [x] PostToolUse field confirmed (`tool_response`); injection warning added to what the agent sees (`additionalContext`)
+- [ ] Live Claude Code run on macOS and Linux: `scripts/live-test.sh` is ready; it needs a machine where `claude` is signed in
 
 ## Plans and pricing (placeholders)
 

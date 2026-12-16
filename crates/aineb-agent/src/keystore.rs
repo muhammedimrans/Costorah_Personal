@@ -1,0 +1,148 @@
+//! Where the device key lives.
+//!
+//!   macOS: the login Keychain (`security` command), service `com.costorah.device-key`
+//!   Linux: the Secret Service (GNOME Keyring, KWallet) through `secret-tool`, when it is installed and a desktop
+//!          session bus is running
+//!   otherwise, or with COSTORAH_KEYSTORE=file: `device.key` in the state folder (mode 0600)
+//!
+//! `device.key.ref` in the state folder records which store holds the key, so a key that later goes missing from the
+//! Keychain is reported instead of silently replaced (a new key would no longer verify the old audit checkpoints).
+//!
+//! Note: `security add-generic-password -w` takes the secret as an argument, so it is visible to other processes of
+//! the same user for the moment the command runs, once, when the key is created.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+const SERVICE: &str = "com.costorah.device-key";
+const ACCOUNT: &str = "costorah";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    File,
+    Keychain,
+    SecretService,
+}
+
+impl Backend {
+    fn name(self) -> &'static str {
+        match self {
+            Backend::File => "file",
+            Backend::Keychain => "keychain",
+            Backend::SecretService => "secret-service",
+        }
+    }
+    fn parse(s: &str) -> Option<Backend> {
+        match s.trim() {
+            "file" => Some(Backend::File),
+            "keychain" => Some(Backend::Keychain),
+            "secret-service" => Some(Backend::SecretService),
+            _ => None,
+        }
+    }
+}
+
+fn have(cmd: &str) -> bool {
+    Command::new("sh").arg("-c").arg(format!("command -v {cmd} >/dev/null 2>&1")).status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// The store to use for a NEW key.
+pub fn preferred() -> Backend {
+    // tests never touch the real Keychain: `security add-generic-password -U` would overwrite a developer's own key
+    if cfg!(test) {
+        return Backend::File;
+    }
+    if let Some(b) = std::env::var("COSTORAH_KEYSTORE").ok().and_then(|v| Backend::parse(&v)) {
+        return b;
+    }
+    if cfg!(target_os = "macos") && have("security") {
+        return Backend::Keychain;
+    }
+    if cfg!(target_os = "linux") && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() && have("secret-tool") {
+        return Backend::SecretService;
+    }
+    Backend::File
+}
+
+fn read_store(b: Backend, dir: &Path) -> Result<Option<String>, String> {
+    let out = match b {
+        Backend::File => return Ok(std::fs::read(dir.join("device.key")).ok().map(|k| aineb_core::canary::hex(&k))),
+        Backend::Keychain => Command::new("security").args(["find-generic-password", "-a", ACCOUNT, "-s", SERVICE, "-w"]).output(),
+        Backend::SecretService => Command::new("secret-tool").args(["lookup", "service", SERVICE, "account", ACCOUNT]).output(),
+    }
+    .map_err(|e| format!("{}: {e}", b.name()))?;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Ok((out.status.success() && v.len() == 64).then_some(v))
+}
+
+fn write_store(b: Backend, dir: &Path, seed_hex: &str, seed: &[u8; 32]) -> Result<(), String> {
+    match b {
+        Backend::File => crate::state::write_private(&dir.join("device.key"), seed).map_err(|e| e.to_string()),
+        Backend::Keychain => {
+            let st = Command::new("security")
+                .args(["add-generic-password", "-U", "-a", ACCOUNT, "-s", SERVICE, "-l", "Costorah device key", "-w", seed_hex])
+                .status()
+                .map_err(|e| e.to_string())?;
+            st.success().then_some(()).ok_or_else(|| "could not save the device key to the Keychain".into())
+        }
+        Backend::SecretService => {
+            let mut c = Command::new("secret-tool")
+                .args(["store", "--label=Costorah device key", "service", SERVICE, "account", ACCOUNT])
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            c.stdin.take().unwrap().write_all(seed_hex.as_bytes()).map_err(|e| e.to_string())?;
+            let st = c.wait().map_err(|e| e.to_string())?;
+            st.success().then_some(()).ok_or_else(|| "could not save the device key to the Secret Service".into())
+        }
+    }
+}
+
+/// Load the device key seed, creating it in the preferred store on first run.
+pub fn load_or_create(dir: &Path) -> Result<([u8; 32], Backend), String> {
+    let ref_path = dir.join("device.key.ref");
+    let recorded = std::fs::read_to_string(&ref_path).ok().and_then(|s| Backend::parse(&s));
+    // installs from before the key store existed have device.key and no ref: keep using the file
+    let backend = recorded.unwrap_or_else(|| if dir.join("device.key").exists() { Backend::File } else { preferred() });
+    if let Some(hex) = read_store(backend, dir)? {
+        let seed = crate::state::unhex32(&hex).ok_or("device key is malformed")?;
+        return Ok((seed, backend));
+    }
+    if recorded.is_some() {
+        return Err(format!(
+            "the device key is missing from the {} store; Costorah will not make a new one silently because old audit checkpoints would no longer verify. Remove {} to start over with a new key.",
+            backend.name(),
+            ref_path.display()
+        ));
+    }
+    let mut seed = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut seed);
+    let hex = aineb_core::canary::hex(&seed);
+    let backend = match write_store(backend, dir, &hex, &seed) {
+        Ok(()) => backend,
+        Err(e) => {
+            eprintln!("costorah: {e}; keeping the device key in a private file instead");
+            write_store(Backend::File, dir, &hex, &seed)?;
+            Backend::File
+        }
+    };
+    crate::state::write_private(&ref_path, backend.name().as_bytes()).map_err(|e| e.to_string())?;
+    Ok((seed, backend))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_store_round_trip_and_missing_key_is_reported() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = load_or_create(d.path()).unwrap();
+        assert_eq!(b, Backend::File);
+        assert_eq!(load_or_create(d.path()).unwrap().0, a);
+        std::fs::remove_file(d.path().join("device.key")).unwrap();
+        let e = load_or_create(d.path()).unwrap_err();
+        assert!(e.contains("missing"), "{e}");
+    }
+}

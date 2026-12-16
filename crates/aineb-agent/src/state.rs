@@ -5,7 +5,8 @@
 //!   override: COSTORAH_HOME
 //!
 //! Directory mode 0700, files 0600. Files:
-//!   device.key       Ed25519 seed: signs audit checkpoints (later: enrolls this device with the cloud account)
+//!   device.key       Ed25519 seed, when not in the Keychain / Secret Service (see keystore.rs); signs audit
+//!                    checkpoints and enrolls this device with the cloud account
 //!   secrets.json     HMAC key for audit details, canary and honeypot keys, the local API token
 //!   audit.jsonl      the audit chain, one record per line, with its plain-language detail
 //!   checkpoints.jsonl signed checkpoints over the chain
@@ -98,16 +99,8 @@ pub struct Keys {
 impl Keys {
     pub fn load_or_create(dir: &Path) -> Result<Keys, String> {
         ensure_dir(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-        let dk = dir.join("device.key");
-        let device = match fs::read(&dk) {
-            Ok(b) if b.len() == 32 => SigningKey::from_bytes(&b.try_into().unwrap()),
-            Ok(_) => return Err(format!("{} is not a 32-byte key", dk.display())),
-            Err(_) => {
-                let seed = rand32();
-                write_private(&dk, &seed).map_err(|e| e.to_string())?;
-                SigningKey::from_bytes(&seed)
-            }
-        };
+        let (seed, _) = crate::keystore::load_or_create(dir)?;
+        let device = SigningKey::from_bytes(&seed);
         let sp = dir.join("secrets.json");
         let sec: SecretsFile = match fs::read(&sp) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", sp.display()))?,
