@@ -5,6 +5,7 @@
 //!   COSTORAH_CLOUD_ORIGIN   public origin of the web app, e.g. https://app.example.com (required; http only for localhost)
 //!   COSTORAH_CLOUD_LISTEN   address to listen on (default 127.0.0.1:8787)
 //!   COSTORAH_CLOUD_DB       SQLite file (default ./costorah-cloud.db)
+//!   COSTORAH_PUSH_HOSTS     extra Web Push hosts to allow, comma-separated (browser push services are allowed already)
 //!   COSTORAH_CLOUD_KEY      the cloud's Ed25519 signing key, created with mode 0600 if missing (default ./costorah-cloud.key)
 //!   COSTORAH_MAIL           stderr (default) or command:/usr/sbin/sendmail -t
 //!   COSTORAH_MAIL_FROM      From address of sign-up e-mails (default Costorah <no-reply@HOST>)
@@ -30,7 +31,7 @@ async fn main() {
         mail_from: env("COSTORAH_MAIL_FROM").unwrap_or_else(|| format!("Costorah <no-reply@{host}>")),
     };
     let mailer = mail::from_env(env("COSTORAH_MAIL").as_deref()).unwrap_or_else(|e| die(&e));
-    let st = Arc::new(AppState::new(cfg, mailer).unwrap_or_else(|e| die(&e)));
+    let st = Arc::new(AppState::new(cfg, mailer).unwrap_or_else(|e| die(&e)).with_pusher(costorah_cloud::push::Pusher::from_env(env("COSTORAH_PUSH_HOSTS").as_deref())));
     let listen = env("COSTORAH_CLOUD_LISTEN").unwrap_or_else(|| "127.0.0.1:8787".into());
     let l = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));
     let fp = aineb_core::cloudproto::fingerprint(&st.server_pubkey());

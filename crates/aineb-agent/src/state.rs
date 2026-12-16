@@ -144,11 +144,15 @@ pub struct Config {
     pub mcp_ask: String,
     /// how often the service syncs with Costorah Cloud once `aineb-agent login` has run (seconds, minimum 10)
     pub cloud_sync_secs: u64,
+    /// once connected and a passkey can approve: ask the phone before falling back to the agent's own prompt
+    pub phone_approvals: bool,
+    /// how long a call waits for the phone (seconds; the hook gives the service 45 s in all)
+    pub phone_wait_secs: u64,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "pass".into(), cloud_sync_secs: 60 }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "pass".into(), cloud_sync_secs: 60, phone_approvals: true, phone_wait_secs: 20 }
     }
 }
 

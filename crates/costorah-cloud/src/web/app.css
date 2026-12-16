@@ -20,3 +20,7 @@ ul { padding-left: 0; list-style: none; }
 li { padding: .5rem 0; border-bottom: 1px solid var(--bd); display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
 li .grow { flex: 1; }
 code { font-size: 90%; }
+button.danger { background: #dc2626; }
+.req { flex-direction: column; align-items: stretch; }
+.req code { display: block; white-space: pre-wrap; word-break: break-all; background: var(--bg); padding: .5rem; border-radius: .5rem; }
+details { margin: .75rem 0; }

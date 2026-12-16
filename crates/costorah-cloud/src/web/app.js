@@ -105,6 +105,7 @@ async function refresh() {
   $("rules").value = JSON.stringify(pol.rules || [], null, 2);
   $("limits").value = JSON.stringify(pol.limits || [], null, 2);
   $("policy-version").textContent = "version " + pol.version;
+  loadApprovals();
   const u = await api("GET", "/v1/usage");
   $("usage").textContent = u.devices + " devices (" + u.devices_active_7d + " seen this week), " + u.passkeys + " passkeys.";
 }
@@ -209,7 +210,123 @@ async function addPasskey() {
   } catch (e) { say(e.message, true); }
 }
 
+// ---------- phone control (Phase 4) ----------
+
+let approvals = null;
+
+async function sha256(parts) {
+  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(parts.join("\n")));
+}
+
+// Sign `challenge` with one of the account's passkeys. The passkey must check the person (PIN, face, fingerprint).
+async function passkeySign(challenge, rpId, credentials) {
+  const c = await navigator.credentials.get({ publicKey: {
+    challenge, rpId, userVerification: "required", timeout: 60000,
+    allowCredentials: credentials.map((id) => ({ type: "public-key", id: b64u.dec(id) })),
+  } });
+  return { cred_id: b64u.enc(c.rawId), authenticator_data: b64u.enc(c.response.authenticatorData),
+    client_data_json: b64u.enc(c.response.clientDataJSON), signature: b64u.enc(c.response.signature) };
+}
+
+function ago(t) {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+  return s < 90 ? s + " s ago" : Math.round(s / 60) + " min ago";
+}
+
+function renderApprovals(v) {
+  const ul = $("pending");
+  ul.replaceChildren();
+  $("no-approver").hidden = v.can_approve;
+  if (!v.pending.length) { const li = document.createElement("li"); li.textContent = "Nothing is waiting."; ul.append(li); }
+  for (const p of v.pending) {
+    const li = document.createElement("li");
+    li.className = "req";
+    const head = document.createElement("strong");
+    head.textContent = p.device + " wants to run " + p.tool + " (" + ago(p.created_at) + ")";
+    const what = document.createElement("code");
+    what.textContent = p.summary;
+    const row = document.createElement("div");
+    row.className = "row";
+    const ok = document.createElement("button"); ok.textContent = "Approve with passkey"; ok.disabled = !v.can_approve;
+    ok.onclick = () => answer(p, "approve");
+    const no = document.createElement("button"); no.className = "secondary"; no.textContent = "Deny";
+    no.onclick = () => answer(p, "deny");
+    row.append(ok, no);
+    li.append(head, what, row);
+    ul.append(li);
+  }
+  const h = $("history");
+  h.replaceChildren();
+  for (const p of v.history) {
+    const li = document.createElement("li");
+    li.textContent = new Date(p.created_at * 1000).toLocaleString() + " · " + p.device + " · " + p.tool + " · " + p.status;
+    h.append(li);
+  }
+  const on = v.kill && v.kill.on;
+  $("kill-on").hidden = !!on;
+  $("kill-off").hidden = !on;
+  $("kill-state").textContent = on ? "Agents are stopped on all your devices." : "";
+}
+
+async function loadApprovals() {
+  if (!me || $("home").hidden) return;
+  try { approvals = await api("GET", "/v1/approvals"); renderApprovals(approvals); } catch (_) {}
+}
+
+async function answer(p, decision) {
+  say("");
+  try {
+    let assertion;
+    if (decision === "approve") {
+      const ch = await sha256(["costorah-approval-v1", p.device_id, p.id, p.action_hash, "approve"]);
+      assertion = await passkeySign(ch, approvals.rp_id, approvals.credentials);
+    }
+    await api("POST", "/v1/approvals/" + encodeURIComponent(p.id), { decision, assertion });
+    say(decision === "approve" ? "Approved. The agent goes ahead." : "Denied. The agent was told no.");
+  } catch (e) { say(e.message, true); }
+  loadApprovals();
+}
+
+async function killOn() {
+  if (!confirm("Stop every AI agent on all your devices now? Turning them back on needs your passkey.")) return;
+  try { await api("POST", "/v1/kill", { on: true }); say("Stopping agents on all your devices."); } catch (e) { say(e.message, true); }
+  loadApprovals();
+}
+
+async function killOff() {
+  try {
+    const k = await api("GET", "/v1/kill");
+    const ch = await sha256(["costorah-kill-off-v1", k.account, String(k.next_seq)]);
+    const assertion = await passkeySign(ch, k.rp_id, k.credentials);
+    await api("POST", "/v1/kill", { on: false, assertion });
+    say("Agents may run again on all your devices.");
+  } catch (e) { say(e.message, true); }
+  loadApprovals();
+}
+
+async function enablePush() {
+  say("");
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    say("This browser can't receive notifications here. On an iPhone, add Costorah to your home screen and open it from there.", true);
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.register("/sw.js");
+    if ((await Notification.requestPermission()) !== "granted") { say("Notifications are turned off for this site.", true); return; }
+    const { key } = await api("GET", "/v1/push/key");
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u.dec(key) });
+    await api("POST", "/v1/push/subscribe", { endpoint: sub.endpoint });
+    say("Notifications are on for this device.");
+  } catch (e) { say(e.message, true); }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  $("kill-on").addEventListener("click", killOn);
+  $("kill-off").addEventListener("click", killOff);
+  $("push-on").addEventListener("click", enablePush);
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  setInterval(() => { if (document.visibilityState === "visible") loadApprovals(); }, 3000);
+  document.addEventListener("visibilitychange", loadApprovals);
   $("signin-form").addEventListener("submit", signIn);
   $("signup").addEventListener("click", signUpEmail);
   $("code-form").addEventListener("submit", signUpCode);

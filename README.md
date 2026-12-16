@@ -73,6 +73,13 @@ aineb-agent logout
 terminal, then approve. Rules set on the web are signed by the cloud and checked on the laptop; they add to your local
 rules and cannot lift a built-in block. Your commands, files and audit log stay on the laptop.
 
+**Phone approvals and remote kill.** Open `/approve` on your phone, sign in with a passkey and tap "Get notifications on
+this device" (on iPhone, add the page to your Home Screen first). When an agent wants something that needs your OK, your
+phone gets a notification; approving asks for your passkey, and the laptop checks that signature itself. If you don't
+answer within 20 seconds (`phone_wait_secs` in `config.json`), the agent's own prompt asks as before. The red button
+stops every connected agent within seconds; turning them back on needs your passkey. The cloud keeps only the request
+summary, a hash of the action and your answer, for 30 days.
+
 To run the cloud yourself (one binary, SQLite):
 
 ```sh
@@ -82,7 +89,8 @@ COSTORAH_CLOUD_ORIGIN=https://cloud.example.com COSTORAH_MAIL="command:/usr/sbin
 
 It listens on `127.0.0.1:8787` (`COSTORAH_CLOUD_LISTEN`); put any TLS reverse proxy in front. Database and signing key
 default to `costorah-cloud.db` and `costorah-cloud.key` (`COSTORAH_CLOUD_DB`, `COSTORAH_CLOUD_KEY`). Without
-`COSTORAH_MAIL`, sign-up codes are printed to the log.
+`COSTORAH_MAIL`, sign-up codes are printed to the log. Push notifications go only to browser push services
+(Google, Mozilla, Microsoft, Apple); add others with `COSTORAH_PUSH_HOSTS`.
 
 ## What it does
 

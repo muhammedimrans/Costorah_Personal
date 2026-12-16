@@ -119,7 +119,8 @@ fn run_cursor(event: &str, input: &[u8]) {
     };
     let path = if pre { "/v1/cursor/pre-tool-use" } else { "/v1/cursor/post-tool-use" };
     let body = serde_json::to_vec(&norm).unwrap();
-    let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &body, Duration::from_secs(20)));
+    // long enough for a phone approval (config phone_wait_secs, at most 30 s) and the round trips around it
+    let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &body, Duration::from_secs(45)));
     if !pre {
         if let Err(e) = result {
             eprintln!("costorah: could not record tool output: {e}");
@@ -156,7 +157,9 @@ pub fn run(agent: &str, event: &str) {
             return;
         }
     };
-    let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &input, Duration::from_secs(20)));
+    // pre: long enough for a phone approval (config phone_wait_secs, at most 30 s) and the round trips around it
+    let wait = Duration::from_secs(if event == "pre" { 45 } else { 20 });
+    let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &input, wait));
     if event == "post" {
         // PostToolUse cannot un-run a tool. When the output looked like a prompt injection, add a warning to what
         // the agent sees (`additionalContext`). Failures are logged to stderr only.
