@@ -137,11 +137,14 @@ pub struct Config {
     pub auto_allow: bool,
     /// treat output of every MCP tool as untrusted (may carry prompt injection). Default true.
     pub mcp_untrusted: bool,
+    /// what the MCP proxy does with a call that needs the person's OK: "pass" (default; the agent's own prompt or
+    /// hook asks) or "deny" (for agents without a prompt of their own)
+    pub mcp_ask: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "pass".into() }
     }
 }
 

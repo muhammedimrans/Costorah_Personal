@@ -72,8 +72,79 @@ fn unreachable_answer(cfg: &Config, why: &str) -> Option<Value> {
     }
 }
 
+/// Cursor hooks (`~/.cursor/hooks.json`, format checked against Cursor's hooks docs 2026-12-16):
+///   beforeShellExecution {command, cwd}             -> Bash
+///   beforeMCPExecution   {tool_name, tool_input, mcp_server_name} -> mcp__<server>__<tool>
+///   beforeReadFile       {file_path, content}       -> Read (no "ask" here: Costorah's ask becomes deny)
+///   afterShellExecution  {command, output?}          -> recorded (GUESS: output field name not confirmed)
+///   afterMCPExecution    {tool_name, tool_input, mcp_server_name, result_json} -> recorded
+/// common: conversation_id (our session), generation_id, hook_event_name.
+/// Output: {"permission": "allow"|"deny"|"ask", "user_message", "agent_message"}. Exit 2 = deny.
+pub fn cursor_normalize(event: &str, v: &Value) -> Option<(bool, Value)> {
+    let sid = v["conversation_id"].as_str().unwrap_or("");
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let mcp_name = || format!("mcp__{}__{}", s("mcp_server_name"), s("tool_name"));
+    let (pre, tool, input, resp) = match event {
+        "shell" => (true, "Bash".to_string(), json!({ "command": s("command") }), Value::Null),
+        "mcp" => (true, mcp_name(), v["tool_input"].clone(), Value::Null),
+        "read" => (true, "Read".to_string(), json!({ "file_path": s("file_path") }), Value::Null),
+        "shell-after" => (false, "Bash".to_string(), json!({ "command": s("command") }), v.get("output").or(v.get("stdout")).cloned().unwrap_or(Value::Null)),
+        "mcp-after" => (false, mcp_name(), v["tool_input"].clone(), v.get("result_json").cloned().unwrap_or(Value::Null)),
+        _ => return None,
+    };
+    Some((pre, json!({ "session_id": sid, "tool_name": tool, "tool_input": input, "tool_response": resp })))
+}
+
+pub fn cursor_output(event: &str, decision: &str, reason: &str) -> Value {
+    let p = match decision {
+        "deny" => "deny",
+        "ask" if event == "read" => "deny", // beforeReadFile has no "ask"
+        "ask" => "ask",
+        _ => "allow", // GUESS: Cursor's schema needs a permission; "allow" here does not skip Cursor's own approvals
+    };
+    let mut o = json!({ "permission": p });
+    if !reason.is_empty() {
+        o["user_message"] = json!(reason);
+        o["agent_message"] = json!(reason);
+    }
+    o
+}
+
+fn run_cursor(event: &str, input: &[u8]) {
+    let cfg = Config::load(&state::state_dir());
+    let v: Value = serde_json::from_slice(input).unwrap_or(Value::Null);
+    let Some((pre, norm)) = cursor_normalize(event, &v) else {
+        eprintln!("unknown cursor hook {event}");
+        return;
+    };
+    let path = if pre { "/v1/cursor/pre-tool-use" } else { "/v1/cursor/post-tool-use" };
+    let body = serde_json::to_vec(&norm).unwrap();
+    let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &body, Duration::from_secs(20)));
+    if !pre {
+        if let Err(e) = result {
+            eprintln!("costorah: could not record tool output: {e}");
+        }
+        println!("{{}}");
+        return;
+    }
+    let (d, r) = match result {
+        Ok((200, b)) => match serde_json::from_slice::<Value>(&b) {
+            Ok(x) => (x["decision"].as_str().unwrap_or("ask").to_string(), x["reason"].as_str().unwrap_or("").to_string()),
+            Err(_) => ("ask".into(), "Costorah gave a bad answer".into()),
+        },
+        Ok((c, _)) => (if cfg.fail_mode == FailMode::Deny { "deny" } else { "ask" }.into(), format!("Costorah is not running (HTTP {c})")),
+        Err(e) => (if cfg.fail_mode == FailMode::Deny { "deny" } else { "ask" }.into(), format!("Costorah is not running ({e}), so this needs your OK")),
+    };
+    println!("{}", cursor_output(event, &d, &r));
+}
+
 /// Run the hook: read stdin, ask the service, print the answer. Always exits 0.
 pub fn run(agent: &str, event: &str) {
+    if agent == "cursor" {
+        let mut input = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut input);
+        return run_cursor(event, &input);
+    }
     let mut input = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut input);
     let cfg = Config::load(&state::state_dir());

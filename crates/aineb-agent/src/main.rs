@@ -4,9 +4,11 @@ mod auditstore;
 mod hook;
 mod install;
 mod keystore;
+mod mcpproxy;
 mod policy;
 mod rules;
 mod service;
+mod spend;
 mod state;
 
 use serde_json::Value;
@@ -25,7 +27,16 @@ USAGE:
   aineb-agent kill [--off]                kill switch: refuse every tool call (or turn it off)
   aineb-agent log [N]                     the last N things your agents did (default 20)
   aineb-agent audit verify                check the audit chain, every record and every signature
+  aineb-agent install cursor              add Costorah's hooks to ~/.cursor/hooks.json
+  aineb-agent uninstall cursor            remove them again
+  aineb-agent mcp wrap                    run every stdio MCP server (Claude Code, Claude Desktop, Cursor) through Costorah
+  aineb-agent mcp unwrap                  undo that
+  aineb-agent mcp pins                    tools pinned per MCP server, and changed ones waiting for you
+  aineb-agent mcp approve SERVER TOOL     trust a tool whose definition changed
+  aineb-agent dashboard                   open the local dashboard in your browser
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
+  aineb-agent hook cursor EVENT           (run by Cursor)
+  aineb-agent mcp run --name N -- CMD...  (run by your agent instead of the MCP server)
 
 State lives in ~/Library/Application Support/Costorah (macOS) or ~/.local/share/costorah (Linux); set COSTORAH_HOME to move it.";
 
@@ -88,6 +99,64 @@ fn main() {
             let p = install::claude_settings_path();
             install::uninstall_claude_code(&p).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah hooks from {}.", p.display());
+        }
+        ["install", "cursor"] => {
+            state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
+            let p = install::cursor_hooks_path();
+            install::install_cursor(&p, &exe()).unwrap_or_else(|e| die(&e));
+            println!("Added Costorah hooks to {} (backup next to it). Restart Cursor.", p.display());
+        }
+        ["uninstall", "cursor"] => {
+            let p = install::cursor_hooks_path();
+            install::uninstall_cursor(&p).unwrap_or_else(|e| die(&e));
+            println!("Removed Costorah hooks from {}.", p.display());
+        }
+        ["mcp", "run", "--name", name, "--", cmd, rest @ ..] => {
+            let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+            std::process::exit(mcpproxy::run(name, cmd, &rest));
+        }
+        ["mcp", "wrap"] | ["mcp", "unwrap"] => {
+            let wrap = a[1] == "wrap";
+            let mut any = false;
+            for p in mcpproxy::config_files() {
+                match mcpproxy::rewrite_file(&p, &exe(), wrap) {
+                    Ok(n) if !n.is_empty() => {
+                        any = true;
+                        println!("{} {}: {}", if wrap { "Wrapped" } else { "Restored" }, p.display(), n.join(", "));
+                    }
+                    Ok(_) => {}
+                    Err(e) => eprintln!("{e}"),
+                }
+            }
+            if !any {
+                println!("No stdio MCP servers to {} were found.", a[1]);
+            } else {
+                println!("Restart your agents so they start the servers again. HTTP MCP servers are not wrapped yet.");
+            }
+        }
+        ["mcp", "pins"] => {
+            let pins = aineb_core::mcp::PinStore::open(Some(mcpproxy::pins_path())).unwrap_or_else(|e| die(&e));
+            println!("{}", serde_json::to_string_pretty(&pins.snapshot()).unwrap());
+        }
+        ["mcp", "approve", server, tool] => {
+            let pins = aineb_core::mcp::PinStore::open(Some(mcpproxy::pins_path())).unwrap_or_else(|e| die(&e));
+            match pins.state(server, tool) {
+                Some(aineb_core::mcp::PinState::Changed(_, new)) if pins.approve(server, tool, &new) => {
+                    println!("Approved the new definition of {tool} on {server}.");
+                    let _ = call("POST", "/v1/mcp/event", serde_json::json!({ "server": server, "what": "approve", "decision": "approved", "detail": format!("{tool} new definition {}", &new[..12]) }).to_string().as_bytes());
+                }
+                Some(aineb_core::mcp::PinState::Pinned(_)) => println!("{tool} on {server} is already trusted."),
+                _ => die(&format!("no changed tool {tool} on {server}; see `aineb-agent mcp pins`")),
+            }
+        }
+        ["dashboard"] => {
+            let cfg = state::Config::load(&state::state_dir());
+            let tok = hook::read_token().unwrap_or_else(|e| die(&e));
+            let url = format!("http://{}/#t={tok}", cfg.listen);
+            let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+            if std::process::Command::new(opener).arg(&url).status().map(|s| !s.success()).unwrap_or(true) {
+                println!("Open this address in your browser (it holds your local key, so do not share it):\n  {url}");
+            }
         }
         ["service", "install"] => {
             let (p, cmd) = install::service_file(&exe()).unwrap_or_else(|e| die(&e));
@@ -238,6 +307,53 @@ mod tests {
         // and never lifts taint
         s.post_tool_use("claude-code", &json!({ "session_id": "a", "tool_name": "WebFetch", "tool_input": {}, "tool_response": "x" }));
         assert!(matches!(pre(&s, "a", "Bash", json!({ "command": "npm publish" })), service::Answer::Ask(_)));
+    }
+
+    #[test]
+    fn spending_limits_let_small_payments_through() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        let pay = |c: u64| json!({ "amount": c, "currency": "usd" });
+        // no limits set: every payment asks
+        assert!(matches!(pre(&s, "p", "mcp__stripe__create_payment", pay(300)), service::Answer::Ask(_)));
+        std::fs::write(d.path().join("limits.json"), r#"{"limits":[{"tool":"mcp__stripe__*","per_call":5,"per_day":8,"minor_units":true}]}"#).unwrap();
+        assert_eq!(pre(&s, "p", "mcp__stripe__create_payment", pay(300)), service::Answer::NoObjection);
+        s.post_tool_use("claude-code", &json!({ "session_id": "p", "tool_name": "mcp__stripe__create_payment", "tool_input": pay(300), "tool_response": {} }));
+        s.post_tool_use("claude-code", &json!({ "session_id": "p", "tool_name": "mcp__stripe__create_payment", "tool_input": pay(300), "tool_response": {} }));
+        match pre(&s, "p", "mcp__stripe__create_payment", pay(300)) {
+            service::Answer::Ask(r) => assert!(r.contains("daily limit"), "{r}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(pre(&s, "q", "mcp__stripe__create_payment", pay(900)), service::Answer::Ask(_)));
+        // a hijacked session asks for every payment, within limits or not
+        s.post_tool_use("claude-code", &json!({ "session_id": "h", "tool_name": "WebFetch", "tool_input": {}, "tool_response": "x" }));
+        assert!(matches!(pre(&s, "h", "mcp__stripe__create_payment", pay(100)), service::Answer::Ask(_)));
+    }
+
+    #[test]
+    fn cursor_hook_mapping() {
+        let (pre, v) = hook::cursor_normalize("shell", &json!({ "conversation_id": "c1", "command": "rm -rf ~", "cwd": "/x" })).unwrap();
+        assert!(pre);
+        assert_eq!(v["tool_name"], "Bash");
+        assert_eq!(v["session_id"], "c1");
+        let (_, m) = hook::cursor_normalize("mcp", &json!({ "conversation_id": "c1", "tool_name": "send_email", "mcp_server_name": "gmail", "tool_input": {} })).unwrap();
+        assert_eq!(m["tool_name"], "mcp__gmail__send_email");
+        assert_eq!(hook::cursor_output("read", "ask", "why")["permission"], "deny");
+        assert_eq!(hook::cursor_output("shell", "none", "")["permission"], "allow");
+        assert_eq!(hook::cursor_output("shell", "deny", "no")["agent_message"], "no");
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        assert!(matches!(s.pre_tool_use("cursor", &v), service::Answer::Deny(_)));
+    }
+
+    #[test]
+    fn dashboard_rule_from_the_page() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        assert_eq!(s.add_rule(&json!({ "tool": "Bash", "match": "^git push --force origin feature", "action": "allow" })).unwrap(), 1);
+        assert_eq!(pre(&s, "r", "Bash", json!({ "command": "git push --force origin feature/x" })), service::Answer::NoObjection);
+        assert!(s.add_rule(&json!({ "tool": "Bash", "match": "(", "action": "deny" })).is_err(), "a broken rule is refused");
+        assert!(service::DASHBOARD.contains("x-costorah-token"));
     }
 
     #[test]

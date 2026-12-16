@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'">
+<title>Costorah</title>
+<style>
+  :root { color-scheme: light dark; --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --line:#e7e5e4; --card:#fff; --accent:#2563eb; --bad:#dc2626; --warn:#d97706; --good:#16a34a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1c1917; --fg:#f5f5f4; --muted:#a8a29e; --line:#44403c; --card:#292524; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0; } h2 { font-size:15px; margin:0 0 8px; }
+  main { max-width:1100px; margin:0 auto; padding:16px 24px; display:grid; gap:16px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .card b { display:block; font-size:20px; }
+  .muted { color:var(--muted); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-weight:600; color:var(--muted); font-size:12px; }
+  td.detail { font-family: ui-monospace, Menlo, monospace; font-size:12px; word-break:break-all; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; border:1px solid var(--line); }
+  .deny { color:var(--bad); border-color:var(--bad); } .ask { color:var(--warn); border-color:var(--warn); } .allow { color:var(--good); border-color:var(--good); }
+  button { font:inherit; padding:4px 10px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button.kill { background:var(--bad); color:#fff; border-color:var(--bad); font-weight:600; }
+  button.kill.on { background:var(--good); border-color:var(--good); }
+  #err { color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Costorah <span class="muted" style="font-weight:400">· what your agents did</span></h1>
+  <button id="kill" class="kill">Stop all agents</button>
+</header>
+<main>
+  <div id="err"></div>
+  <div class="cards">
+    <div class="card"><span class="muted">Kill switch</span><b id="c-kill">…</b></div>
+    <div class="card"><span class="muted">Records in the signed log</span><b id="c-audit">…</b></div>
+    <div class="card"><span class="muted">Sessions under watch (tainted)</span><b id="c-sess">…</b></div>
+    <div class="card"><span class="muted">Spent today (USD)</span><b id="c-spend">…</b></div>
+  </div>
+  <section>
+    <h2>Recent activity</h2>
+    <table><thead><tr><th>When</th><th>Session</th><th>Decision</th><th>What</th><th></th></tr></thead><tbody id="log"></tbody></table>
+  </section>
+  <section>
+    <h2>Your rules</h2>
+    <table><thead><tr><th>Tool</th><th>Match</th><th>Action</th><th>Reason</th></tr></thead><tbody id="rules"></tbody></table>
+  </section>
+</main>
+<script>
+(function () {
+  var m = location.hash.match(/t=([0-9a-f]{64})/);
+  if (m) { sessionStorage.setItem('costorah-token', m[1]); history.replaceState(null, '', location.pathname); }
+  var token = sessionStorage.getItem('costorah-token');
+  var $ = function (id) { return document.getElementById(id); };
+  function api(method, path, body) {
+    return fetch(path, { method: method, headers: { 'x-costorah-token': token || '', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); });
+  }
+  function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+  function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 60 ? Math.floor(s) + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago'; }
+  function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function parse(detail) {
+    var parts = detail.split(' ');
+    if (/^[0-9a-f]{64}$/.test(parts[0])) parts.shift();
+    var tool = parts.shift() || '';
+    var target = parts.join(' ').split(' | ')[0].split(' [')[0];
+    return { tool: tool, target: target };
+  }
+  function kind(d) { return /deny|sink/.test(d) ? 'deny' : /required|rejected|tainted/.test(d) ? 'ask' : 'allow'; }
+  var killed = false;
+  function refresh() {
+    if (!token) { $('err').textContent = 'Open this page with `aineb-agent dashboard` so it gets your local key.'; return; }
+    api('GET', '/v1/status').then(function (s) {
+      killed = s.kill_switch;
+      $('c-kill').textContent = killed ? 'ON: all tool calls refused' : 'off';
+      $('kill').textContent = killed ? 'Let agents run again' : 'Stop all agents';
+      $('kill').className = 'kill' + (killed ? ' on' : '');
+      $('c-audit').textContent = s.audit_records;
+      $('c-sess').textContent = s.sessions_with_state;
+      $('err').textContent = s.rules_error ? 'Your rules file has an error: ' + s.rules_error : '';
+    }).catch(function (e) { $('err').textContent = 'Costorah is not reachable: ' + e.message; });
+    api('GET', '/v1/limits').then(function (l) { $('c-spend').textContent = l.spent_today_usd.toFixed(2); }).catch(function () {});
+    api('GET', '/v1/audit?n=100').then(function (rows) {
+      var tb = $('log'); tb.textContent = '';
+      rows.reverse().forEach(function (r) {
+        var tr = el('tr');
+        tr.appendChild(el('td', ago(r.ts), 'muted'));
+        tr.appendChild(el('td', r.session, 'muted'));
+        var td = el('td'); td.appendChild(el('span', r.what + ' ' + r.decision, 'pill ' + kind(r.decision))); tr.appendChild(td);
+        var p = parse(r.detail);
+        tr.appendChild(el('td', r.detail.replace(/^[0-9a-f]{64} /, ''), 'detail'));
+        var act = el('td');
+        if ((r.what === 'action' || r.what === 'stepup') && p.tool && p.target) {
+          [['allow', 'Always allow'], ['ask', 'Always ask'], ['deny', 'Always block']].forEach(function (a) {
+            var b = el('button', a[1]);
+            b.onclick = function () {
+              if (!confirm(a[1] + ' "' + p.tool + ' ' + p.target + '"?')) return;
+              api('POST', '/v1/rules', { tool: p.tool, match: '^' + esc(p.target), action: a[0], reason: 'set from the dashboard' }).then(refresh).catch(function (e) { alert(e.message); });
+            };
+            act.appendChild(b);
+          });
+        }
+        tr.appendChild(act);
+        tb.appendChild(tr);
+      });
+    }).catch(function () {});
+    api('GET', '/v1/rules').then(function (f) {
+      var tb = $('rules'); tb.textContent = '';
+      (f.rules || []).forEach(function (r) {
+        var tr = el('tr');
+        tr.appendChild(el('td', r.tool, 'detail')); tr.appendChild(el('td', r.match || '(any)', 'detail'));
+        var td = el('td'); td.appendChild(el('span', r.action, 'pill ' + r.action)); tr.appendChild(td);
+        tr.appendChild(el('td', r.reason || '', 'muted'));
+        tb.appendChild(tr);
+      });
+      if (!(f.rules || []).length) { var tr = el('tr'); var td = el('td', 'No rules of your own yet. Use the buttons next to an activity row.', 'muted'); td.colSpan = 4; tr.appendChild(td); tb.appendChild(tr); }
+    }).catch(function () {});
+  }
+  $('kill').onclick = function () {
+    var on = !killed;
+    if (on && !confirm('Stop every agent tool call now?')) return;
+    api('POST', '/v1/kill', { on: on }).then(refresh).catch(function (e) { alert(e.message); });
+  };
+  refresh();
+  setInterval(refresh, 3000);
+})();
+</script>
+</body>
+</html>

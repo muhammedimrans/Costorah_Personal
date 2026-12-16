@@ -63,6 +63,15 @@ corporate product).
 - [x] PostToolUse field confirmed (`tool_response`); injection warning added to what the agent sees (`additionalContext`)
 - [ ] Live Claude Code run on macOS and Linux: `scripts/live-test.sh` is ready; it needs a machine where `claude` is signed in
 
+### Phase 2 progress
+
+- [x] MCP proxy (`aineb-agent mcp run`, `mcp wrap|unwrap`): tool pinning on first use, poisoned and changed tools hidden and refused, arguments checked by the same policy, injection warning added to results; covers Claude Code, Cursor and Claude Desktop MCP configs
+- [x] Cursor hooks (`install cursor`): shell, MCP and file-read checks, results scanned
+- [x] Local dashboard (`aineb-agent dashboard`): status, recent activity with one-click rules, kill switch
+- [x] Spending limits (`limits.json`: per call and per day, per tool)
+- [x] End-to-end test of the real binary with a fake MCP server (`tests/mcp_proxy.rs`)
+- [ ] Cursor hook output for "no objection" is a guess (`allow`); confirm on a real Cursor install
+
 ## Plans and pricing (placeholders)
 
 | Plan | Price | Devices | Adds |

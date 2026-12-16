@@ -14,6 +14,7 @@
 use crate::auditstore::{self, Store};
 use crate::policy::{self, Protected, Verdict};
 use crate::rules::{self, RuleFile};
+use crate::spend::{self, Spend};
 use crate::state::{kill_path, Config, Keys};
 use aineb_core::engine::{Action, Engine};
 use aineb_core::httpx::{read_request, write_response, Limits, Request};
@@ -29,6 +30,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_CONNS: usize = 32;
+
+/// Agents with a hook route (`/v1/<agent>/pre-tool-use`). `mcp-proxy` is the MCP wrapper.
+pub const KNOWN_AGENTS: &[&str] = &["claude-code", "cursor", "mcp-proxy", "sdk"];
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -64,6 +68,7 @@ pub struct Service {
     killed: AtomicBool,
     token: String,
     rules: RuleFile,
+    pub spend: Spend,
     /// when each stored session last changed (for dropping old ones from sessions.json)
     touched: Mutex<HashMap<[u8; 32], u64>>,
 }
@@ -110,7 +115,8 @@ impl Service {
         let killed = kill_path(&dir).exists();
         let protected = Protected { state_dir: dir.to_string_lossy().into_owned() };
         let rules = RuleFile::new(&dir);
-        let svc = Service { dir, cfg, engine, store: Mutex::new(store), protected, killed: AtomicBool::new(killed), token: keys.token, rules, touched: Mutex::new(HashMap::new()) };
+        let spend = Spend::new(&dir);
+        let svc = Service { dir, cfg, engine, store: Mutex::new(store), protected, killed: AtomicBool::new(killed), token: keys.token, rules, spend, touched: Mutex::new(HashMap::new()) };
         let restored = svc.load_sessions();
         svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {}, {restored} tainted sessions restored)", if killed { "ON" } else { "off" }));
         if let (_, Some(e)) = svc.rules.current() {
@@ -185,6 +191,28 @@ impl Service {
         }
     }
 
+    /// The person added a rule from the dashboard. Appends to rules.json after checking it parses.
+    pub fn add_rule(&self, rule: &Value) -> Result<usize, String> {
+        let p = self.dir.join("rules.json");
+        let mut file: Value = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({ "rules": [] }));
+        let arr = file.get_mut("rules").and_then(|r| r.as_array_mut()).ok_or("rules.json has no rules list")?;
+        let clean = json!({
+            "tool": rule["tool"].as_str().ok_or("tool is required")?,
+            "match": rule.get("match").cloned().unwrap_or(Value::Null),
+            "action": rule["action"].as_str().ok_or("action is required")?,
+            "reason": rule.get("reason").cloned().unwrap_or(Value::Null),
+        });
+        let mut clean = clean;
+        clean.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        arr.push(clean.clone());
+        let n = arr.len();
+        let text = serde_json::to_string_pretty(&file).unwrap();
+        rules::parse(&text)?;
+        crate::state::write_private(&p, text.as_bytes()).map_err(|e| e.to_string())?;
+        self.audit_plain("person", "rule.add", clean["action"].as_str().unwrap_or(""), &clean.to_string());
+        Ok(n)
+    }
+
     pub fn killed(&self) -> bool {
         self.killed.load(SeqCst)
     }
@@ -218,6 +246,25 @@ impl Service {
                 a.reasons.push(format!("matches {}", r.reason));
             } else if a.verdict < before {
                 a.reasons.clear();
+            }
+        }
+        // spending limits: within the person's limits, a payment needs no prompt; over them, or unreadable, it does
+        if a.effect == aineb_core::taint::Effect::Money {
+            match self.spend.check(tool, &tool_input) {
+                spend::Check::Within { amount, currency, spent_today, per_day } => {
+                    a.reasons.retain(|r| !(r.contains("spend money") || r.contains("payment API")));
+                    if a.reasons.is_empty() && a.verdict == Verdict::Ask {
+                        a.verdict = Verdict::Allow;
+                    }
+                    a.target = format!("{} [{amount:.2} {currency}, {spent_today:.2} of {per_day:.2} spent today]", a.target);
+                }
+                spend::Check::Over(r) | spend::Check::UnknownAmount(r) => {
+                    if a.verdict < Verdict::Ask {
+                        a.verdict = Verdict::Ask;
+                    }
+                    a.reasons.push(r);
+                }
+                spend::Check::NoLimit => {}
             }
         }
         let detail = format!("{tool} {}", a.target);
@@ -283,6 +330,11 @@ impl Service {
         let secrets = aineb_core::dlp::scan_secrets(&text, false).iter().any(|h| h.severity == aineb_core::dlp::Severity::High);
         let a = policy::assess(tool, &tool_input, &self.protected);
         let sensitive = secrets || a.sensitive_read;
+        if a.effect == aineb_core::taint::Effect::Money {
+            if let Some((amt, cur)) = self.spend.record(tool, &tool_input) {
+                self.audit_plain(&sess_label(&sess), "spent", "recorded", &format!("{tool} {amt:.2} {cur} (today: {:.2} {cur})", self.spend.spent_today(&cur)));
+            }
+        }
         if untrusted || sensitive {
             self.engine.on_tool_response(sess, untrusted, sensitive, now());
             self.save_sessions(sess);
@@ -329,13 +381,42 @@ impl Service {
         }
         let path = req.target.split('?').next().unwrap_or("");
         let body = || serde_json::from_slice::<Value>(&req.body).map_err(|_| (400, json!({ "error": "body must be JSON" })));
+        let agent_route = |suffix: &str| {
+            path.strip_prefix("/v1/").and_then(|p| p.strip_suffix(suffix)).filter(|a| KNOWN_AGENTS.contains(a))
+        };
+        if req.method == "POST" {
+            if let Some(agent) = agent_route("/pre-tool-use") {
+                return match body() {
+                    Ok(v) => (200, self.pre_tool_use(agent, &v).to_json()),
+                    Err(e) => e,
+                };
+            }
+            if let Some(agent) = agent_route("/post-tool-use") {
+                return match body() {
+                    Ok(v) => (200, self.post_tool_use(agent, &v)),
+                    Err(e) => e,
+                };
+            }
+        }
         match (req.method.as_str(), path) {
-            ("POST", "/v1/claude-code/pre-tool-use") => match body() {
-                Ok(v) => (200, self.pre_tool_use("claude-code", &v).to_json()),
+            ("POST", "/v1/rules") => match body() {
+                Ok(v) => match self.add_rule(&v) {
+                    Ok(n) => (200, json!({ "rules": n })),
+                    Err(e) => (400, json!({ "error": e })),
+                },
                 Err(e) => e,
             },
-            ("POST", "/v1/claude-code/post-tool-use") => match body() {
-                Ok(v) => (200, self.post_tool_use("claude-code", &v)),
+            ("GET", "/v1/rules") => (200, std::fs::read(self.dir.join("rules.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({ "rules": [] }))),
+            ("GET", "/v1/limits") => (200, json!({
+                "limits": std::fs::read(self.dir.join("limits.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| v["limits"].clone()).unwrap_or(json!([])),
+                "spent_today_usd": self.spend.spent_today("USD"),
+            })),
+            ("POST", "/v1/mcp/event") => match body() {
+                Ok(v) => {
+                    let what = v["what"].as_str().unwrap_or("event");
+                    self.audit_plain(&format!("mcp:{}", v["server"].as_str().unwrap_or("?")), &format!("mcp.{what}"), v["decision"].as_str().unwrap_or("noted"), v["detail"].as_str().unwrap_or(""));
+                    (200, json!({ "ok": true }))
+                }
                 Err(e) => e,
             },
             ("GET", "/v1/status") => (200, self.status()),
@@ -366,14 +447,38 @@ impl Service {
         };
         let mut r = BufReader::new(s);
         let lim = Limits { max_body: 4 << 20, ..Limits::default() };
-        let (code, v) = match read_request(&mut r, &lim) {
-            Ok(req) => self.route(&req),
-            Err(e) => (400, json!({ "error": format!("{e:?}") })),
+        let req = match read_request(&mut r, &lim) {
+            Ok(req) => req,
+            Err(e) => {
+                let body = serde_json::to_vec(&json!({ "error": format!("{e:?}") })).unwrap();
+                let _ = write_response(&mut w, 400, &[("content-type".into(), "application/json".into())], &body, false);
+                return;
+            }
         };
+        // DNS rebinding: a web page on evil.example resolved to 127.0.0.1 still sends Host: evil.example
+        let host = req.headers.iter().find(|(k, _)| k == "host").map(|(_, v)| v.as_str()).unwrap_or("");
+        let host_name = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+        if !matches!(host_name, "127.0.0.1" | "localhost" | "[::1]") {
+            let _ = write_response(&mut w, 421, &[("content-type".into(), "text/plain".into())], b"wrong host", false);
+            return;
+        }
+        if req.method == "GET" && (req.target == "/" || req.target.starts_with("/?")) {
+            let headers = [
+                ("content-type".to_string(), "text/html; charset=utf-8".to_string()),
+                ("x-frame-options".to_string(), "DENY".to_string()),
+                ("cache-control".to_string(), "no-store".to_string()),
+            ];
+            let _ = write_response(&mut w, 200, &headers, DASHBOARD.as_bytes(), false);
+            return;
+        }
+        let (code, v) = self.route(&req);
         let body = serde_json::to_vec(&v).unwrap();
         let _ = write_response(&mut w, code, &[("content-type".into(), "application/json".into())], &body, false);
     }
 }
+
+/// The local dashboard: one static page; it holds no data and reads everything through the token-protected API.
+pub const DASHBOARD: &str = include_str!("dashboard.html");
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() || a.is_empty() {
