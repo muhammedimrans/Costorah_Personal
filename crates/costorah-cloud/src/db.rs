@@ -8,6 +8,11 @@
 //!   ceremonies     in-flight passkey ceremonies (server-side state, 5 minutes)
 //!   device_codes   pending `aineb-agent login` requests (RFC 8628 device grant), 10 minutes
 //!   nonces         recently used request nonces of signed device requests (replay guard), 10 minutes
+//!   approvals      phone approval requests: tool, a short summary, the action's hash and the answer, 30 days
+//!   kill_state     the remote kill switch, signed
+//!   push_subs      Web Push addresses of the person's phones
+//!   stripe_events  ids of Stripe webhook events already handled, 30 days (accounts also hold the plan and the
+//!                  Stripe customer and subscription ids; card details never reach this server)
 //!
 //! No prompt, file, tool input or output, or audit record is ever stored here.
 
@@ -112,6 +117,11 @@ CREATE TABLE IF NOT EXISTS push_subs (
   created_at    INTEGER NOT NULL,
   failures      INTEGER NOT NULL DEFAULT 0
 );
+-- Phase 5: Stripe webhook events already handled (Stripe retries)
+CREATE TABLE IF NOT EXISTS stripe_events (
+  id            TEXT PRIMARY KEY,
+  received_at   INTEGER NOT NULL
+);
 "#;
 
 /// Approval summaries are kept this long, for the history on the web.
@@ -123,6 +133,10 @@ pub fn open(path: &str) -> Result<Connection, String> {
     c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
     // Phase 4 column on a Phase 3 database (fails harmlessly when it is already there)
     let _ = c.execute_batch("ALTER TABLE passkeys ADD COLUMN approver_json TEXT;");
+    // Phase 5 columns
+    for col in ["plan TEXT NOT NULL DEFAULT 'free'", "plan_status TEXT", "plan_until INTEGER", "stripe_customer TEXT", "stripe_sub TEXT"] {
+        let _ = c.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {col};"));
+    }
     #[cfg(unix)]
     if path != ":memory:" {
         use std::os::unix::fs::PermissionsExt;
@@ -138,4 +152,5 @@ pub fn sweep(c: &Connection, now: i64) {
     }
     let _ = c.execute("UPDATE approvals SET status='expired' WHERE status='pending' AND expires_at < ?1", [now]);
     let _ = c.execute("DELETE FROM approvals WHERE created_at < ?1", [now - APPROVAL_KEEP_SECS]);
+    let _ = c.execute("DELETE FROM stripe_events WHERE received_at < ?1", [now - 30 * 86400]);
 }

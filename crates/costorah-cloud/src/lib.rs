@@ -32,6 +32,7 @@
 //! | POST | /v1/device/heartbeat | signed device request | last seen, paused? |
 //! | GET  | /v1/server-key | anyone | the cloud's Ed25519 public key |
 
+pub mod billing;
 pub mod db;
 pub mod mail;
 pub mod phone;
@@ -111,6 +112,8 @@ pub struct AppState {
     pub events: tokio::sync::watch::Sender<u64>,
     pub vapid: p256::ecdsa::SigningKey,
     pub pusher: push::Pusher,
+    /// Phase 5: Stripe billing; None puts every account on the unlimited plan (self-hosted)
+    pub billing: Option<billing::Stripe>,
 }
 
 pub fn load_or_create_key(p: &std::path::Path) -> Result<SigningKey, String> {
@@ -152,11 +155,16 @@ impl AppState {
         let db = db::open(&cfg.db_path)?;
         let vapid = push::vapid_key(&server_key.to_bytes());
         let (events, _) = tokio::sync::watch::channel(0u64);
-        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None) })
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None })
     }
 
     pub fn with_pusher(mut self, p: push::Pusher) -> AppState {
         self.pusher = p;
+        self
+    }
+
+    pub fn with_billing(mut self, b: Option<billing::Stripe>) -> AppState {
+        self.billing = b;
         self
     }
 
@@ -813,6 +821,15 @@ async fn device_approve(State(st): St, headers: HeaderMap, Json(r): Json<Approve
     let account = session_write(&st, &headers)?;
     let code = normalize_user_code(&r.user_code);
     let c = st.db.lock().unwrap();
+    if r.approve {
+        // a laptop that is already on this account (logging in again) needs no room
+        let again: bool = c
+            .query_row("SELECT EXISTS(SELECT 1 FROM device_codes d JOIN devices v ON v.pubkey=d.pubkey WHERE d.user_code=?1 AND v.account_id=?2)", params![code, account], |r| r.get(0))
+            .map_err(internal)?;
+        if !again {
+            billing::check_device_room(&st, &c, &account)?;
+        }
+    }
     let status = if r.approve { "approved" } else { "denied" };
     let n = c
         .execute("UPDATE device_codes SET status=?1, account_id=?2 WHERE user_code=?3 AND status='pending' AND expires_at>?4", params![status, account, code, now()])
@@ -875,6 +892,9 @@ async fn device_token(State(st): St, Json(r): Json<TokenReq>) -> R<Json<Value>> 
                 }
                 Some(_) => return Err(oauth_err("access_denied")),
                 None => {
+                    if billing::check_device_room(&st, &c, &account).is_err() {
+                        return Err(oauth_err("access_denied"));
+                    }
                     let id = format!("dev_{}", b64(&rand_bytes::<12>()));
                     c.execute("INSERT INTO devices (id, account_id, pubkey, name, platform, created_at, last_seen) VALUES (?1,?2,?3,?4,?5,?6,?6)", params![id, account, pk, name, platform, t])
                         .map_err(internal)?;
@@ -997,6 +1017,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/manifest.webmanifest", get(web::manifest))
         .route("/icon.svg", get(web::icon))
         .merge(phone::routes())
+        .merge(billing::routes())
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .layer(axum::middleware::from_fn(security_headers))
         .with_state(st)

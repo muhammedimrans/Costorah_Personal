@@ -30,6 +30,13 @@ impl T {
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
+    pub fn with_billing(stripe: costorah_cloud::billing::Stripe) -> T {
+        let mailer = Mailer::memory();
+        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+        let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_billing(Some(stripe)));
+        T { app: router(st.clone()), st, mailer, cookie: None }
+    }
+
     pub async fn req(&mut self, method: &str, path: &str, body: Option<Value>, extra: &[(&str, String)]) -> (StatusCode, Value) {
         let mut b = Request::builder().method(method).uri(path).header("origin", ORIGIN);
         if let Some(c) = &self.cookie {
@@ -457,4 +464,137 @@ async fn phone_pages_are_served() {
     }
     assert!(t.get("/v1/push/key").await.1["key"].as_str().unwrap().len() > 80);
     assert_eq!(t.get("/v1/approvals").await.0, StatusCode::UNAUTHORIZED);
+}
+
+/// A stand-in for the Stripe API on a local port: records each form it gets and answers with a page address.
+async fn fake_stripe() -> (String, Arc<std::sync::Mutex<Vec<(String, String)>>>) {
+    use axum::routing::post;
+    let seen = Arc::new(std::sync::Mutex::new(vec![]));
+    let s1 = seen.clone();
+    let s2 = seen.clone();
+    let app = axum::Router::new()
+        .route("/v1/checkout/sessions", post(move |body: String| async move {
+            s1.lock().unwrap().push(("checkout".into(), body));
+            axum::Json(json!({ "id": "cs_test_1", "url": "https://checkout.stripe.com/c/pay/cs_test_1" }))
+        }))
+        .route("/v1/billing_portal/sessions", post(move |body: String| async move {
+            s2.lock().unwrap().push(("portal".into(), body));
+            axum::Json(json!({ "url": "https://billing.stripe.com/p/session/test_1" }))
+        }));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (format!("http://{addr}"), seen)
+}
+
+const WHSEC: &str = "whsec_test_secret";
+
+async fn hook(t: &mut T, ev: Value) -> (StatusCode, Value) {
+    let body = ev.to_string();
+    let sig = costorah_cloud::billing::sign_webhook(WHSEC, body.as_bytes(), costorah_cloud::now());
+    let saved = t.cookie.take();
+    let res = t.app.clone().oneshot(Request::builder().method("POST").uri("/v1/stripe/webhook").header("stripe-signature", sig).header("content-type", "application/json").body(Body::from(body)).unwrap()).await.unwrap();
+    t.cookie = saved;
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plans_checkout_and_webhooks() {
+    let (api, seen) = fake_stripe().await;
+    let stripe = costorah_cloud::billing::Stripe { secret: "sk_test_x".into(), webhook_secret: WHSEC.into(), price_pro: "price_pro".into(), price_power: "price_power".into(), api, live: false };
+    let mut t = T::with_billing(stripe);
+    let mut a = soft();
+    t.signup("khan@example.com", &mut a).await;
+    let account = t.st.account_for_test("khan@example.com").unwrap();
+
+    let (s, b) = t.get("/v1/billing").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!((b["enabled"].as_bool(), b["plan"].as_str(), b["devices"]["limit"].as_i64(), b["phone"].as_bool()), (Some(true), Some("free"), Some(1), Some(false)));
+
+    // Free: one laptop, no phone approvals
+    let k1 = SigningKey::from_bytes(&[11u8; 32]);
+    let d1 = t.enroll(&k1, "laptop one").await;
+    let dev1 = d1["device_id"].as_str().unwrap().to_string();
+    let k2 = SigningKey::from_bytes(&[12u8; 32]);
+    let pk2 = b64(&k2.verifying_key().to_bytes());
+    let (_, code) = t.post("/v1/device/code", json!({ "public_key": pk2, "name": "two", "platform": "linux", "proof": cloudproto::sign_b64(&k2, &cloudproto::code_message(&pk2, "two", "linux")) })).await;
+    let (s, v) = t.post("/v1/device/approve", json!({ "user_code": code["user_code"], "approve": true })).await;
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("1 laptop"));
+    let ask = json!({ "id": "req_billing_test_000001", "tool": "Bash", "summary": "Bash: git push --force", "action_hash": "ab".repeat(32), "expires_in": 30 });
+    let (s, _) = t.signed(&k1, &dev1, "POST", "/v1/device/approvals", Some(ask.clone()), &"b1".repeat(16)).await;
+    assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "phone approvals are a Pro feature");
+    // stopping agents is never behind a plan
+    let (s, _) = t.post("/v1/kill", json!({ "on": true })).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // checkout: a page on Stripe, for this account and plan
+    assert_eq!(t.post("/v1/billing/checkout", json!({ "plan": "free" })).await.0, StatusCode::BAD_REQUEST);
+    let (s, v) = t.post("/v1/billing/checkout", json!({ "plan": "pro" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v["url"].as_str().unwrap().starts_with("https://checkout.stripe.com/"));
+    let form = seen.lock().unwrap().last().unwrap().1.clone();
+    assert!(form.contains("price_pro") && form.contains(&account) && form.contains("mode=subscription") && form.contains("customer_email=khan%40example.com"), "{form}");
+    assert_eq!(t.post("/v1/billing/portal", json!({})).await.0, StatusCode::BAD_REQUEST, "nothing to manage yet");
+
+    // webhooks: forged ones are refused
+    let done = json!({ "id": "evt_1", "type": "checkout.session.completed", "livemode": false,
+        "data": { "object": { "client_reference_id": account, "customer": "cus_1", "subscription": "sub_1", "metadata": { "plan": "pro", "account": account } } } });
+    let bad = t.app.clone().oneshot(Request::builder().method("POST").uri("/v1/stripe/webhook").header("stripe-signature", "t=1,v1=00").body(Body::from(done.to_string())).unwrap()).await.unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let mut live = done.clone();
+    live["id"] = json!("evt_live");
+    live["livemode"] = json!(true);
+    assert_eq!(hook(&mut t, live).await.0, StatusCode::BAD_REQUEST, "live event on a test server");
+    let (s, v) = hook(&mut t, done.clone()).await;
+    assert_eq!((s, v["handled"].as_bool()), (StatusCode::OK, Some(true)));
+    assert_eq!(hook(&mut t, done).await.1["duplicate"], true);
+    let (_, b) = t.get("/v1/billing").await;
+    assert_eq!((b["plan"].as_str(), b["devices"]["limit"].as_i64(), b["can_manage"].as_bool()), (Some("pro"), Some(3), Some(true)));
+
+    // Pro: the second laptop and phone approvals work
+    let (s, _) = t.post("/v1/device/approve", json!({ "user_code": code["user_code"], "approve": true })).await;
+    assert_eq!(s, StatusCode::OK);
+    let dc = code["device_code"].as_str().unwrap().to_string();
+    let (s, v) = t.post("/v1/device/token", json!({ "device_code": dc, "proof": cloudproto::sign_b64(&k2, &cloudproto::token_message(&dc)) })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, _) = t.signed(&k1, &dev1, "POST", "/v1/device/approvals", Some(ask), &"b2".repeat(16)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(t.post("/v1/billing/checkout", json!({ "plan": "power" })).await.0, StatusCode::CONFLICT, "one subscription per account");
+    let (s, v) = t.post("/v1/billing/portal", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(seen.lock().unwrap().last().unwrap().1.contains("customer=cus_1"));
+
+    // a failed payment keeps the plan while Stripe retries; cancelling goes back to Free
+    let upd = |id: &str, status: &str, price: &str| json!({ "id": id, "type": "customer.subscription.updated", "livemode": false,
+        "data": { "object": { "id": "sub_1", "customer": "cus_1", "status": status, "current_period_end": 1900000000,
+            "items": { "data": [{ "price": { "id": price } }] } } } });
+    assert_eq!(hook(&mut t, upd("evt_2", "past_due", "price_power")).await.1["handled"], true);
+    let (_, b) = t.get("/v1/billing").await;
+    assert_eq!((b["plan"].as_str(), b["status"].as_str(), b["until"].as_i64()), (Some("power"), Some("past_due"), Some(1900000000)));
+    let del = json!({ "id": "evt_3", "type": "customer.subscription.deleted", "livemode": false,
+        "data": { "object": { "id": "sub_1", "customer": "cus_1", "status": "canceled", "items": { "data": [{ "price": { "id": "price_power" } }] } } } });
+    assert_eq!(hook(&mut t, del).await.1["handled"], true);
+    let (_, b) = t.get("/v1/billing").await;
+    assert_eq!((b["plan"].as_str(), b["devices"]["used"].as_i64()), (Some("free"), Some(2)));
+    // laptops already joined keep working after a downgrade
+    let (s, _) = t.signed(&k1, &dev1, "GET", "/v1/device/policy", None, &"b3".repeat(16)).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn without_billing_everything_is_on() {
+    let mut t = T::new();
+    let mut a = soft();
+    t.signup("k@example.com", &mut a).await;
+    let (_, b) = t.get("/v1/billing").await;
+    assert_eq!((b["enabled"].as_bool(), b["plan"].as_str(), b["phone"].as_bool()), (Some(false), Some("unlimited"), Some(true)));
+    assert!(b["devices"]["limit"].is_null());
+    assert_eq!(t.post("/v1/billing/checkout", json!({ "plan": "pro" })).await.0, StatusCode::NOT_FOUND);
+    let k1 = SigningKey::from_bytes(&[21u8; 32]);
+    let k2 = SigningKey::from_bytes(&[22u8; 32]);
+    t.enroll(&k1, "one").await;
+    t.enroll(&k2, "two").await;
 }
