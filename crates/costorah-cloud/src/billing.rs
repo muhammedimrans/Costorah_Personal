@@ -60,7 +60,8 @@ pub struct Stripe {
     pub secret: String,
     pub webhook_secret: String,
     pub price_pro: String,
-    pub price_power: String,
+    /// optional: without it only Free and Pro are offered (the launch plan, guessed)
+    pub price_power: Option<String>,
     /// `https://api.stripe.com` (a local fake in tests)
     pub api: String,
     pub live: bool,
@@ -82,7 +83,7 @@ impl Stripe {
             secret,
             webhook_secret: need("COSTORAH_STRIPE_WEBHOOK_SECRET")?,
             price_pro: need("COSTORAH_STRIPE_PRICE_PRO")?,
-            price_power: need("COSTORAH_STRIPE_PRICE_POWER")?,
+            price_power: env("COSTORAH_STRIPE_PRICE_POWER"),
             api: env("COSTORAH_STRIPE_API").unwrap_or_else(|| "https://api.stripe.com".into()),
             live: env("COSTORAH_STRIPE_LIVE").as_deref() == Some("yes"),
         };
@@ -104,15 +105,20 @@ impl Stripe {
     fn price(&self, p: Plan) -> Option<&str> {
         match p {
             Plan::Pro => Some(&self.price_pro),
-            Plan::Power => Some(&self.price_power),
+            Plan::Power => self.price_power.as_deref(),
             _ => None,
         }
+    }
+
+    /// The paid plans someone can buy here.
+    pub fn offered(&self) -> Vec<&'static str> {
+        [Plan::Pro, Plan::Power].into_iter().filter(|p| self.price(*p).is_some()).map(|p| p.name()).collect()
     }
 
     fn plan_for_price(&self, price: &str) -> Option<Plan> {
         if price == self.price_pro {
             Some(Plan::Pro)
-        } else if price == self.price_power {
+        } else if Some(price) == self.price_power.as_deref() {
             Some(Plan::Power)
         } else {
             None
@@ -182,6 +188,7 @@ async fn billing_get(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
         "devices": { "used": used, "limit": plan.devices() },
         "phone": plan.phone(),
         "can_manage": customer.is_some(),
+        "offered": st.billing.as_ref().map(|b| b.offered()).unwrap_or_default(),
     })))
 }
 
@@ -194,7 +201,7 @@ async fn checkout(State(st): St, headers: HeaderMap, Json(r): Json<CheckoutReq>)
     let account = session_write(&st, &headers)?;
     let stripe = st.billing.clone().ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "billing is not set up on this server".into()))?;
     let plan = Plan::parse(&r.plan).filter(|p| p.phone()).ok_or_else(|| bad("plan must be pro or power"))?;
-    let price = stripe.price(plan).unwrap_or_default().to_string();
+    let price = stripe.price(plan).ok_or_else(|| bad("that plan is not offered here"))?.to_string();
     let (email, customer, sub): (String, Option<String>, Option<String>) = {
         let c = st.db.lock().unwrap();
         c.query_row("SELECT email, stripe_customer, stripe_sub FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(internal)?
@@ -373,7 +380,7 @@ mod tests {
 
     #[test]
     fn only_test_keys_unless_live() {
-        let mut s = Stripe { secret: "sk_live_x".into(), webhook_secret: "whsec_x".into(), price_pro: "p1".into(), price_power: "p2".into(), api: String::new(), live: false };
+        let mut s = Stripe { secret: "sk_live_x".into(), webhook_secret: "whsec_x".into(), price_pro: "p1".into(), price_power: Some("p2".into()), api: String::new(), live: false };
         assert!(s.check().is_err());
         s.live = true;
         assert!(s.check().is_ok());

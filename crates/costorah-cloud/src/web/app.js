@@ -129,7 +129,8 @@ async function loadBilling() {
   $("plan").textContent = t;
   $("plan-buttons").hidden = false;
   $("buy-pro").hidden = b.plan !== "free";
-  $("buy-power").hidden = b.plan !== "free";
+  $("buy-power").hidden = b.plan !== "free" || !(b.offered || []).includes("power");
+  $("buy-pro").hidden = $("buy-pro").hidden || !(b.offered || []).includes("pro");
   $("manage-billing").hidden = !b.can_manage;
 }
 
@@ -173,12 +174,25 @@ async function signIn(ev) {
   } catch (e) { say(e.message, true); }
 }
 
+function inviteCode() {
+  const v = $("invite").value.trim();
+  return v ? v : undefined;
+}
+
+async function loadSignupMode() {
+  try {
+    const m = await api("GET", "/v1/signup/mode");
+    $("invite-row").hidden = m.mode !== "invite";
+    $("signup").hidden = m.mode === "closed";
+  } catch (e) { /* older server: plain sign-up */ }
+}
+
 async function signUpEmail() {
   say("");
   const email = $("email").value;
   if (!$("email").reportValidity()) return;
   try {
-    await api("POST", "/v1/signup/email", { email });
+    await api("POST", "/v1/signup/email", { email, invite: inviteCode() });
     $("code-email").textContent = email;
     $("signin-form").hidden = true;
     $("code-form").hidden = false;
@@ -190,7 +204,7 @@ async function signUpCode(ev) {
   ev.preventDefault();
   say("");
   try {
-    const s = await api("POST", "/v1/signup/verify", { email: $("email").value, code: $("code").value });
+    const s = await api("POST", "/v1/signup/verify", { email: $("email").value, code: $("code").value, invite: inviteCode() });
     const cred = await navigator.credentials.create(creationOptions(s.options));
     await api("POST", "/v1/signup/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
     say("Account created.");
@@ -362,6 +376,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   setInterval(() => { if (document.visibilityState === "visible") loadApprovals(); }, 3000);
   document.addEventListener("visibilitychange", loadApprovals);
+  const inv = new URLSearchParams(location.search).get("invite");
+  if (inv) $("invite").value = inv;
+  loadSignupMode();
   $("signin-form").addEventListener("submit", signIn);
   $("signup").addEventListener("click", signUpEmail);
   $("code-form").addEventListener("submit", signUpCode);

@@ -21,6 +21,7 @@
     <p>Your prompts, files and logs stay on your computer. Your account holds only your e-mail, your passkeys and the names and keys of your devices.</p>
     <form id="signin-form">
       <label>E-mail <input id="email" type="email" autocomplete="username webauthn" required></label>
+      <label id="invite-row" hidden>Invite code (for a new account) <input id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="CST-XXXX-XXXX-XXXX"></label>
       <div class="row"><button type="submit">Sign in with passkey</button><button type="button" id="signup">Create account</button></div>
     </form>
     <form id="code-form" hidden>

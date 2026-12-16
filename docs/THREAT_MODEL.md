@@ -74,6 +74,8 @@ compromised phone or passkey provider.
 | Account takeover by e-mail alone | sign-in needs a passkey; e-mail codes only start sign-up, are hashed, limited and expire in 15 minutes |
 | Lost every passkey | **open**: no account recovery yet |
 | Sign-in reveals which e-mails have accounts | **open** (accepted for now) |
+| Invite codes guessed or reused | 60 random bits, stored as SHA-256, limited uses and expiry, checked before any e-mail is sent and used up only after the e-mail is proven (`private_beta_needs_an_invite`) |
+| Beta feedback leaks commands | `aineb-agent report` holds counts, tool names and program names only, and Costorah never sends it (`patterns_keep_no_arguments`) |
 
 ### Billing
 

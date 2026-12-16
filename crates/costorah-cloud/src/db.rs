@@ -11,6 +11,7 @@
 //!   approvals      phone approval requests: tool, a short summary, the action's hash and the answer, 30 days
 //!   kill_state     the remote kill switch, signed
 //!   push_subs      Web Push addresses of the person's phones
+//!   invites        beta invite codes, hashed, with uses left and an expiry (Phase 6)
 //!   stripe_events  ids of Stripe webhook events already handled, 30 days (accounts also hold the plan and the
 //!                  Stripe customer and subscription ids; card details never reach this server)
 //!
@@ -131,6 +132,9 @@ pub fn open(path: &str) -> Result<Connection, String> {
     let c = if path == ":memory:" { Connection::open_in_memory() } else { Connection::open(path) }.map_err(|e| format!("open {path}: {e}"))?;
     c.execute_batch("PRAGMA journal_mode = WAL;").ok();
     c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
+    c.execute_batch(crate::beta::SCHEMA).map_err(|e| format!("schema: {e}"))?;
+    // the server and `costorah-cloud invite ...` may use the file at the same time
+    let _ = c.busy_timeout(std::time::Duration::from_secs(5));
     // Phase 4 column on a Phase 3 database (fails harmlessly when it is already there)
     let _ = c.execute_batch("ALTER TABLE passkeys ADD COLUMN approver_json TEXT;");
     // Phase 5 columns
@@ -153,4 +157,5 @@ pub fn sweep(c: &Connection, now: i64) {
     let _ = c.execute("UPDATE approvals SET status='expired' WHERE status='pending' AND expires_at < ?1", [now]);
     let _ = c.execute("DELETE FROM approvals WHERE created_at < ?1", [now - APPROVAL_KEEP_SECS]);
     let _ = c.execute("DELETE FROM stripe_events WHERE received_at < ?1", [now - 30 * 86400]);
+    let _ = c.execute("DELETE FROM invites WHERE expires_at < ?1", [now - 90 * 86400]);
 }

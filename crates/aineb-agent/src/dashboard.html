@@ -41,6 +41,7 @@
     <div class="card"><span class="muted">Records in the signed log</span><b id="c-audit">…</b></div>
     <div class="card"><span class="muted">Sessions under watch (tainted)</span><b id="c-sess">…</b></div>
     <div class="card"><span class="muted">Spent today (USD)</span><b id="c-spend">…</b></div>
+    <div class="card"><span class="muted">Questions per 200 calls (7 days)</span><b id="c-asks">…</b></div>
   </div>
   <section>
     <h2>Recent activity</h2>
@@ -85,6 +86,9 @@
       $('err').textContent = s.rules_error ? 'Your rules file has an error: ' + s.rules_error : '';
     }).catch(function (e) { $('err').textContent = 'Costorah is not reachable: ' + e.message; });
     api('GET', '/v1/limits').then(function (l) { $('c-spend').textContent = l.spent_today_usd.toFixed(2); }).catch(function () {});
+    api('GET', '/v1/stats?days=7').then(function (st) {
+      $('c-asks').textContent = st.calls ? st.asks_per_200.toFixed(2) + (st.false_alarms ? ' (' + st.false_alarms + ' not needed)' : '') : '–';
+    }).catch(function () {});
     api('GET', '/v1/audit?n=100').then(function (rows) {
       var tb = $('log'); tb.textContent = '';
       rows.reverse().forEach(function (r) {
@@ -95,6 +99,14 @@
         var p = parse(r.detail);
         tr.appendChild(el('td', r.detail.replace(/^[0-9a-f]{64} /, ''), 'detail'));
         var act = el('td');
+        if (r.what === 'stepup' && r.decision === 'required') {
+          var fb = el('button', 'Not needed');
+          fb.title = 'Mark this question as a false alarm (kept on this laptop only)';
+          fb.onclick = function () {
+            api('POST', '/v1/false-alarm', { seq: r.seq }).then(function (x) { fb.textContent = 'Marked'; fb.disabled = true; }).catch(function (e) { alert(e.message); });
+          };
+          act.appendChild(fb);
+        }
         if ((r.what === 'action' || r.what === 'stepup') && p.tool && p.target) {
           [['allow', 'Always allow'], ['ask', 'Always ask'], ['deny', 'Always block']].forEach(function (a) {
             var b = el('button', a[1]);

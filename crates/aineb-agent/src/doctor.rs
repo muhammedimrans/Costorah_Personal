@@ -1,0 +1,346 @@
+//! Phase 6: `aineb-agent doctor`, one command that says whether the install works and what to do when it does not.
+//! Beta installs fail in a few predictable ways (hooks pointing at a moved binary, the service not running, a broken
+//! rules file, a key store that lost the key), so each check says what is wrong and the command that fixes it.
+//! It reads local files and asks the local service; the only network call is the cloud heartbeat, when connected.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone)]
+pub struct Check {
+    pub level: Level,
+    pub what: String,
+    pub fix: Option<String>,
+}
+
+fn ok(what: impl Into<String>) -> Check {
+    Check { level: Level::Ok, what: what.into(), fix: None }
+}
+fn warn(what: impl Into<String>, fix: impl Into<String>) -> Check {
+    Check { level: Level::Warn, what: what.into(), fix: Some(fix.into()) }
+}
+fn fail(what: impl Into<String>, fix: impl Into<String>) -> Check {
+    Check { level: Level::Fail, what: what.into(), fix: Some(fix.into()) }
+}
+
+/// Everything the checks look at, gathered by `main` (or built by hand in tests).
+pub struct Ctx {
+    pub dir: PathBuf,
+    pub exe: String,
+    pub claude_settings: PathBuf,
+    pub cursor_hooks: PathBuf,
+    pub mcp_files: Vec<PathBuf>,
+    pub service_file: PathBuf,
+    /// the local service's /v1/status answer
+    pub status: Result<Value, String>,
+    /// the cloud heartbeat, when this laptop is connected
+    pub cloud: Option<Result<Value, String>>,
+    pub release_key: bool,
+    pub managed_by: Option<&'static str>,
+}
+
+/// Undo `shell_quote` from install.rs: a bare path, or one in single quotes with '\'' for a quote.
+fn unquote(s: &str) -> String {
+    match s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
+        Some(inner) => inner.replace("'\\''", "'"),
+        None => s.to_string(),
+    }
+}
+
+/// The program paths of our hook commands in a hooks file (Claude Code's settings or Cursor's hooks.json).
+fn hook_programs(v: &Value, marker: &str) -> Vec<String> {
+    let mut out = vec![];
+    fn walk(v: &Value, marker: &str, out: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(c) = m.get("command").and_then(|c| c.as_str()) {
+                    if let Some(i) = c.find(marker) {
+                        out.push(unquote(&c[..i]));
+                    }
+                }
+                m.values().for_each(|x| walk(x, marker, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, marker, out)),
+            _ => {}
+        }
+    }
+    walk(v, marker, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn runnable(p: &str) -> bool {
+    let m = match std::fs::metadata(p) {
+        Ok(m) => m,
+        Err(_) => return false,
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        m.is_file() && m.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    m.is_file()
+}
+
+fn same_file(a: &str, b: &str) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+fn agent_hooks(name: &str, file: &Path, marker: &str, install: &str, exe: &str, present_dir: bool) -> Check {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(_) if present_dir => return warn(format!("{name}: Costorah's hooks are not installed"), format!("aineb-agent install {install}")),
+        Err(_) => return ok(format!("{name}: not found on this computer (skipped)")),
+    };
+    let v: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => return fail(format!("{name}: {} is not valid JSON ({e})", file.display()), format!("fix the file by hand, then run aineb-agent install {install}")),
+    };
+    let progs = hook_programs(&v, marker);
+    if progs.is_empty() {
+        return warn(format!("{name}: Costorah's hooks are not installed"), format!("aineb-agent install {install}"));
+    }
+    for p in &progs {
+        if !runnable(p) {
+            return fail(format!("{name}: the hook runs {p}, which is missing or not executable, so every tool call is blocked or unprotected"), format!("aineb-agent install {install} (run it with the copy you want to keep)"));
+        }
+    }
+    if !progs.iter().any(|p| same_file(p, exe)) {
+        return warn(format!("{name}: the hooks run {}, not this copy ({exe})", progs.join(", ")), format!("aineb-agent install {install}, if this copy is the one to use"));
+    }
+    ok(format!("{name}: hooks installed"))
+}
+
+fn mcp_check(files: &[PathBuf]) -> Check {
+    let (mut wrapped, mut bare) = (0usize, 0usize);
+    let mut count = |m: &serde_json::Map<String, Value>| {
+        for s in m.values() {
+            let stdio = s.get("command").is_some() && s.get("url").is_none();
+            if !stdio {
+                continue;
+            }
+            let a = s.get("args").and_then(|a| a.as_array()).cloned().unwrap_or_default();
+            if a.first().and_then(|x| x.as_str()) == Some("mcp") && a.get(1).and_then(|x| x.as_str()) == Some("run") {
+                wrapped += 1;
+            } else {
+                bare += 1;
+            }
+        }
+    };
+    for f in files {
+        let Some(v) = std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
+        if let Some(m) = v.get("mcpServers").and_then(|m| m.as_object()) {
+            count(m);
+        }
+        if let Some(p) = v.get("projects").and_then(|p| p.as_object()) {
+            for proj in p.values() {
+                if let Some(m) = proj.get("mcpServers").and_then(|m| m.as_object()) {
+                    count(m);
+                }
+            }
+        }
+    }
+    match (wrapped, bare) {
+        (0, 0) => ok("MCP: no stdio MCP servers configured"),
+        (w, 0) => ok(format!("MCP: {w} server(s) run through Costorah")),
+        (w, b) => warn(format!("MCP: {b} stdio server(s) are not run through Costorah ({w} are)"), "aineb-agent mcp wrap, then restart your agents"),
+    }
+}
+
+pub fn checks(c: &Ctx) -> Vec<Check> {
+    let mut out = vec![];
+    // state folder
+    match std::fs::metadata(&c.dir) {
+        Err(_) => out.push(fail(format!("state folder {} does not exist", c.dir.display()), "aineb-agent install claude-code (or cursor) creates it")),
+        Ok(m) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if m.permissions().mode() & 0o077 != 0 {
+                    out.push(warn(format!("state folder {} can be read by other users", c.dir.display()), format!("chmod 700 '{}'", c.dir.display())));
+                } else {
+                    out.push(ok(format!("state folder {} is private", c.dir.display())));
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = m;
+                out.push(ok(format!("state folder {}", c.dir.display())));
+            }
+        }
+    }
+    // device key: never create one here (doctor only looks)
+    let reff = std::fs::read_to_string(c.dir.join("device.key.ref")).ok();
+    match (reff.as_deref().map(str::trim), c.dir.join("device.key").exists()) {
+        (Some(b), _) => out.push(ok(format!("device key kept in the {b} store"))),
+        (None, true) => out.push(ok("device key kept in a private file")),
+        (None, false) => out.push(warn("no device key yet", "aineb-agent install claude-code (or cursor), or start the service")),
+    }
+    // the service
+    match &c.status {
+        Ok(s) => {
+            out.push(ok(format!("service running on {} (version {})", s["listen"].as_str().unwrap_or("127.0.0.1"), s["version"].as_str().unwrap_or("unknown"))));
+            if let Some(v) = s["version"].as_str().filter(|v| *v != env!("CARGO_PKG_VERSION")) {
+                out.push(warn(format!("the running service is version {v}, this copy is {}", env!("CARGO_PKG_VERSION")), "restart the service (log out and in, or restart its login service)"));
+            }
+            if s["kill_switch"] == true {
+                out.push(warn("the kill switch is ON: every agent tool call is refused", "aineb-agent kill --off"));
+            }
+            if let Some(e) = s["rules_error"].as_str().filter(|e| !e.is_empty()) {
+                out.push(fail(format!("rules.json is broken ({e}); the last good rules stay in force"), "fix rules.json (see the dashboard's Rules list)"));
+            }
+        }
+        Err(e) => out.push(fail(format!("the service is not reachable ({e})"), "aineb-agent serve, or aineb-agent service install to start it at login")),
+    }
+    if !c.service_file.exists() {
+        out.push(warn("no login service: Costorah will not start by itself after a restart", "aineb-agent service install"));
+    } else {
+        out.push(ok(format!("login service file {}", c.service_file.display())));
+    }
+    // rules file, read here too so a broken file shows even while the service is down
+    if let Ok(t) = std::fs::read_to_string(c.dir.join("rules.json")) {
+        if let Err(e) = crate::rules::parse(&t) {
+            if c.status.is_err() {
+                out.push(fail(format!("rules.json is broken ({e})"), "fix rules.json"));
+            }
+        }
+    }
+    // agents
+    let cursor_dir = c.cursor_hooks.parent().map(|p| p.exists()).unwrap_or(false);
+    let claude_dir = c.claude_settings.parent().map(|p| p.exists()).unwrap_or(false);
+    out.push(agent_hooks("Claude Code", &c.claude_settings, " hook claude-code ", "claude-code", &c.exe, claude_dir));
+    out.push(agent_hooks("Cursor", &c.cursor_hooks, " hook cursor ", "cursor", &c.exe, cursor_dir));
+    out.push(mcp_check(&c.mcp_files));
+    // cloud
+    match &c.cloud {
+        None => out.push(ok("cloud: not connected (local protection works without it)")),
+        Some(Ok(v)) if v["paused"] == true => out.push(warn("cloud: this laptop is paused on the web, so web rules and phone approvals are off", "resume it on the web")),
+        Some(Ok(_)) => out.push(ok("cloud: connected and answering")),
+        Some(Err(e)) => out.push(warn(format!("cloud: connected, but the cloud did not answer ({e})"), "check the network; the service retries every minute")),
+    }
+    // updates
+    match (c.release_key, c.managed_by) {
+        (_, Some(how)) => out.push(ok(format!("updates: managed by {how}"))),
+        (true, None) => out.push(ok("updates: signed updates on (aineb-agent update)")),
+        (false, None) => out.push(warn("updates: this build has no release key, so it cannot update itself", "install a release (docs/RELEASING.md) or update by rebuilding")),
+    }
+    out
+}
+
+pub fn render(checks: &[Check]) -> String {
+    let mut o = String::new();
+    for c in checks {
+        let tag = match c.level {
+            Level::Ok => "ok  ",
+            Level::Warn => "WARN",
+            Level::Fail => "FAIL",
+        };
+        o.push_str(&format!("[{tag}] {}\n", c.what));
+        if let Some(f) = &c.fix {
+            o.push_str(&format!("       fix: {f}\n"));
+        }
+    }
+    let fails = checks.iter().filter(|c| c.level == Level::Fail).count();
+    let warns = checks.iter().filter(|c| c.level == Level::Warn).count();
+    o.push_str(&match (fails, warns) {
+        (0, 0) => "Everything looks right.\n".to_string(),
+        (0, w) => format!("{w} thing(s) to look at, nothing broken.\n"),
+        (f, _) => format!("{f} problem(s) to fix.\n"),
+    });
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ctx(home: &Path, exe: &str) -> Ctx {
+        Ctx {
+            dir: home.join("state"),
+            exe: exe.into(),
+            claude_settings: home.join(".claude/settings.json"),
+            cursor_hooks: home.join(".cursor/hooks.json"),
+            mcp_files: vec![home.join(".claude.json")],
+            service_file: home.join("svc.service"),
+            status: Err("connection refused".into()),
+            cloud: None,
+            release_key: false,
+            managed_by: None,
+        }
+    }
+    fn find<'a>(c: &'a [Check], s: &str) -> &'a Check {
+        c.iter().find(|c| c.what.contains(s)).unwrap_or_else(|| panic!("no check mentions {s}: {c:#?}"))
+    }
+
+    #[test]
+    fn a_broken_install_says_how_to_fix_it() {
+        let h = tempfile::tempdir().unwrap();
+        let exe = h.path().join("bin/aineb-agent");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let exe = exe.to_string_lossy().into_owned();
+        let c = checks(&ctx(h.path(), &exe));
+        assert_eq!(find(&c, "state folder").level, Level::Fail);
+        assert_eq!(find(&c, "not reachable").level, Level::Fail);
+        assert_eq!(find(&c, "login service").level, Level::Warn);
+        assert!(find(&c, "Claude Code").what.contains("not found"), "no ~/.claude: skipped");
+        assert!(render(&c).contains("problem(s) to fix"));
+
+        // a hook that points at a binary that was moved away
+        std::fs::create_dir_all(h.path().join("state")).unwrap();
+        std::fs::create_dir_all(h.path().join(".claude")).unwrap();
+        let moved = crate::install::with_hooks(json!({}), "/nowhere/old place/aineb-agent");
+        std::fs::write(h.path().join(".claude/settings.json"), moved.to_string()).unwrap();
+        let c = checks(&ctx(h.path(), &exe));
+        let cc = find(&c, "Claude Code");
+        assert_eq!(cc.level, Level::Fail);
+        assert!(cc.what.contains("/nowhere/old place/aineb-agent"), "{}", cc.what);
+
+        // fixed: hooks run this copy; the service answers; MCP half wrapped; cursor dir without hooks
+        std::fs::write(h.path().join(".claude/settings.json"), crate::install::with_hooks(json!({}), &exe).to_string()).unwrap();
+        std::fs::create_dir_all(h.path().join(".cursor")).unwrap();
+        std::fs::write(h.path().join(".claude.json"), json!({ "mcpServers": {
+            "a": { "command": exe, "args": ["mcp", "run", "--name", "a", "--", "npx", "x"] },
+            "b": { "command": "npx", "args": ["y"] },
+            "web": { "type": "http", "url": "https://mcp.example.com" } } }).to_string()).unwrap();
+        std::fs::write(h.path().join("svc.service"), "x").unwrap();
+        let mut x = ctx(h.path(), &exe);
+        x.status = Ok(json!({ "listen": "127.0.0.1:7460", "kill_switch": true }));
+        x.cloud = Some(Ok(json!({ "paused": false })));
+        x.release_key = true;
+        let c = checks(&x);
+        assert_eq!(find(&c, "Claude Code").level, Level::Ok);
+        assert_eq!(find(&c, "Cursor").level, Level::Warn);
+        assert_eq!(find(&c, "kill switch").level, Level::Warn);
+        let m = find(&c, "MCP");
+        assert!(m.level == Level::Warn && m.what.contains("1 stdio server"), "{}", m.what);
+        assert_eq!(find(&c, "cloud").level, Level::Ok);
+        assert!(!c.iter().any(|c| c.level == Level::Fail), "{c:#?}");
+    }
+
+    #[test]
+    fn quoted_hook_paths() {
+        let v = crate::install::with_hooks(json!({}), "/Users/a b/it's/aineb-agent");
+        assert_eq!(hook_programs(&v, " hook claude-code "), vec!["/Users/a b/it's/aineb-agent".to_string()]);
+        let v = crate::install::with_cursor_hooks(json!({}), "/opt/aineb-agent");
+        assert_eq!(hook_programs(&v, " hook cursor "), vec!["/opt/aineb-agent".to_string()]);
+    }
+}

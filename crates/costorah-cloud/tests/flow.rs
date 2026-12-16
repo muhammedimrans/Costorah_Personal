@@ -503,7 +503,7 @@ async fn hook(t: &mut T, ev: Value) -> (StatusCode, Value) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plans_checkout_and_webhooks() {
     let (api, seen) = fake_stripe().await;
-    let stripe = costorah_cloud::billing::Stripe { secret: "sk_test_x".into(), webhook_secret: WHSEC.into(), price_pro: "price_pro".into(), price_power: "price_power".into(), api, live: false };
+    let stripe = costorah_cloud::billing::Stripe { secret: "sk_test_x".into(), webhook_secret: WHSEC.into(), price_pro: "price_pro".into(), price_power: Some("price_power".into()), api, live: false };
     let mut t = T::with_billing(stripe);
     let mut a = soft();
     t.signup("khan@example.com", &mut a).await;
@@ -597,4 +597,80 @@ async fn without_billing_everything_is_on() {
     let k2 = SigningKey::from_bytes(&[22u8; 32]);
     t.enroll(&k1, "one").await;
     t.enroll(&k2, "two").await;
+}
+
+fn beta_state(mode: costorah_cloud::beta::Signup) -> T {
+    let mailer = Mailer::memory();
+    let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+    let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_signup(mode));
+    T { app: router(st.clone()), st, mailer, cookie: None }
+}
+
+fn mailed_code(t: &T, email: &str) -> String {
+    let mail = t.mailer.last_to(email).unwrap();
+    mail.split_whitespace().find(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_digit())).unwrap().into()
+}
+
+#[tokio::test]
+async fn private_beta_needs_an_invite() {
+    use costorah_cloud::beta::{self, Signup};
+    let mut t = beta_state(Signup::Invite);
+    assert_eq!(t.get("/v1/signup/mode").await.1["mode"], "invite");
+    // no code, a wrong code: refused before any e-mail is sent
+    let (s, v) = t.post("/v1/signup/email", json!({ "email": "ana@example.com" })).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert!(v["error"].as_str().unwrap_or(&v.to_string()).contains("invite") || v.to_string().contains("invite"), "{v}");
+    assert_eq!(t.post("/v1/signup/email", json!({ "email": "ana@example.com", "invite": "CST-0000-0000-0000" })).await.0, StatusCode::FORBIDDEN);
+    assert!(t.mailer.last_to("ana@example.com").is_none());
+
+    let code = {
+        let c = t.st.db.lock().unwrap();
+        beta::create(&c, 1, 1, 7, "test", costorah_cloud::now()).unwrap().remove(0)
+    };
+    // the code works typed loosely; the use is spent only when the e-mail code is right
+    let loose = code.to_lowercase().replace('-', " ");
+    assert_eq!(t.post("/v1/signup/email", json!({ "email": "ana@example.com", "invite": loose })).await.0, StatusCode::OK);
+    let mail = mailed_code(&t, "ana@example.com");
+    assert_eq!(t.post("/v1/signup/verify", json!({ "email": "ana@example.com", "code": "000000", "invite": code })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.post("/v1/signup/verify", json!({ "email": "ana@example.com", "code": mail })).await.0, StatusCode::FORBIDDEN, "verify needs the invite too");
+    let (s, v) = t.post("/v1/signup/verify", json!({ "email": "ana@example.com", "code": mail, "invite": code })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let mut auth = soft();
+    let ccr = serde_json::from_value(v["options"].clone()).unwrap();
+    let cred = auth.do_registration(Url::parse(ORIGIN).unwrap(), ccr).unwrap();
+    assert_eq!(t.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred })).await.0, StatusCode::OK);
+
+    // the one use is gone: the next person needs another code
+    t.cookie = None;
+    let (s, _) = t.post("/v1/signup/email", json!({ "email": "bo@example.com", "invite": code })).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // signing in still works without any code
+    t.cookie = None;
+    assert_eq!(t.login("ana@example.com", &mut auth).await.0, StatusCode::OK);
+    let s = {
+        let c = t.st.db.lock().unwrap();
+        beta::stats(&c, costorah_cloud::now()).unwrap()
+    };
+    assert_eq!((s["accounts"].as_i64(), s["invites_used"].as_i64(), s["invites_active"].as_i64()), (Some(1), Some(1), Some(0)));
+    assert!(!s.to_string().contains("ana@"), "stats carry no addresses");
+
+    // closed: nobody new; open: no code needed
+    let mut t = beta_state(Signup::Closed);
+    assert_eq!(t.post("/v1/signup/email", json!({ "email": "cy@example.com" })).await.0, StatusCode::FORBIDDEN);
+    let mut t = beta_state(Signup::Open);
+    assert_eq!(t.get("/v1/signup/mode").await.1["mode"], "open");
+    t.signup("cy@example.com", &mut soft()).await;
+}
+
+#[tokio::test]
+async fn launch_can_sell_only_free_and_pro() {
+    let (api, _seen) = fake_stripe().await;
+    let stripe = costorah_cloud::billing::Stripe { secret: "sk_test_x".into(), webhook_secret: WHSEC.into(), price_pro: "price_pro".into(), price_power: None, api, live: false };
+    let mut t = T::with_billing(stripe);
+    assert_eq!(t.get("/v1/signup/mode").await.1["plans"], json!(["pro"]));
+    t.signup("dee@example.com", &mut soft()).await;
+    assert_eq!(t.get("/v1/billing").await.1["offered"], json!(["pro"]));
+    let (s, v) = t.post("/v1/billing/checkout", json!({ "plan": "power" })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(t.post("/v1/billing/checkout", json!({ "plan": "pro" })).await.0, StatusCode::OK);
 }
