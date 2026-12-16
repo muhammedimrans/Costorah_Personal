@@ -65,14 +65,7 @@
   function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
   function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 60 ? Math.floor(s) + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago'; }
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
-  function parse(detail) {
-    var parts = detail.split(' ');
-    if (/^[0-9a-f]{64}$/.test(parts[0])) parts.shift();
-    var tool = parts.shift() || '';
-    var target = parts.join(' ').split(' | ')[0].split(' [')[0];
-    return { tool: tool, target: target };
-  }
-  function kind(d) { return /deny|sink/.test(d) ? 'deny' : /required|rejected|tainted/.test(d) ? 'ask' : 'allow'; }
+  var labels = { allow: 'Always allow', ask: 'Always ask', deny: 'Always block' };
   var killed = false;
   function refresh() {
     if (!token) { $('err').textContent = 'Open this page with `aineb-agent dashboard` so it gets your local key.'; return; }
@@ -95,8 +88,7 @@
         var tr = el('tr');
         tr.appendChild(el('td', ago(r.ts), 'muted'));
         tr.appendChild(el('td', r.session, 'muted'));
-        var td = el('td'); td.appendChild(el('span', r.what + ' ' + r.decision, 'pill ' + kind(r.decision))); tr.appendChild(td);
-        var p = parse(r.detail);
+        var td = el('td'); td.appendChild(el('span', r.what + ' ' + r.decision, 'pill ' + r.kind)); tr.appendChild(td);
         tr.appendChild(el('td', r.detail.replace(/^[0-9a-f]{64} /, ''), 'detail'));
         var act = el('td');
         if (r.what === 'stepup' && r.decision === 'required') {
@@ -107,16 +99,15 @@
           };
           act.appendChild(fb);
         }
-        if ((r.what === 'action' || r.what === 'stepup') && p.tool && p.target) {
-          [['allow', 'Always allow'], ['ask', 'Always ask'], ['deny', 'Always block']].forEach(function (a) {
-            var b = el('button', a[1]);
-            b.onclick = function () {
-              if (!confirm(a[1] + ' "' + p.tool + ' ' + p.target + '"?')) return;
-              api('POST', '/v1/rules', { tool: p.tool, match: '^' + esc(p.target), action: a[0], reason: 'set from the dashboard' }).then(refresh).catch(function (e) { alert(e.message); });
-            };
-            act.appendChild(b);
-          });
-        }
+        // the server says which buttons make sense: a local "allow" cannot lift a block, so blocked rows get none
+        (r.rule_actions || []).forEach(function (a) {
+          var b = el('button', labels[a]);
+          b.onclick = function () {
+            if (!confirm(labels[a] + ' "' + r.tool + ' ' + r.target + '"?')) return;
+            api('POST', '/v1/rules', { tool: r.tool, match: '^' + esc(r.target), action: a, reason: 'set from the dashboard' }).then(refresh).catch(function (e) { alert(e.message); });
+          };
+          act.appendChild(b);
+        });
         tr.appendChild(act);
         tb.appendChild(tr);
       });

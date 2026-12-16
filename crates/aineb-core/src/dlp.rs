@@ -323,6 +323,42 @@ pub fn redact(s: &str, hits: &[Hit]) -> Option<String> {
     Some(o)
 }
 
+/// Cut every secret the scanner can place out of `text`, replacing each with `[REDACTED:<rule>]`, and look again
+/// until nothing is left. `entropy` also cuts the low-severity high-entropy guesses. None when a secret cannot be cut
+/// out safely (found only after decoding, or not on a character boundary): the caller must then withhold the text.
+pub fn redact_all(text: &str, entropy: bool) -> Option<String> {
+    let mut text = text.to_string();
+    // the scanner reports one match per rule per pass, so cut and look again until nothing is left
+    for _ in 0..16 {
+        let hits = scan_secrets(&text, entropy);
+        if hits.is_empty() {
+            return Some(text);
+        }
+        if hits.iter().any(|h| h.span.is_none()) {
+            return None; // found only after decoding: it cannot be cut out
+        }
+        let mut spans: Vec<(usize, usize, &str)> = hits.iter().filter_map(|h| h.span.map(|(a, b)| (a, b, h.rule))).collect();
+        spans.sort();
+        let mut out = String::new();
+        let mut at = 0;
+        for (a, b, rule) in spans {
+            if b <= at {
+                continue;
+            }
+            let a = a.max(at);
+            if !text.is_char_boundary(a) || !text.is_char_boundary(b) {
+                return None;
+            }
+            out.push_str(&text[at..a]);
+            out.push_str(&format!("[REDACTED:{rule}]"));
+            at = b;
+        }
+        out.push_str(&text[at..]);
+        text = out;
+    }
+    None
+}
+
 pub fn ids(h: &[Hit]) -> Vec<&'static str> {
     h.iter().map(|x| x.rule).collect()
 }

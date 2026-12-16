@@ -20,7 +20,7 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
 tempfile = "3"
-costorah-cloud = { path = "../costorah-cloud" }
+costorah-cloud = { path = "../costorah-cloud", features = ["test-helpers"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
 axum = "0.8"
 url = "2"

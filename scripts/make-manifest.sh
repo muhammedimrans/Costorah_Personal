@@ -5,13 +5,21 @@
 #
 # DIR holds the release binaries named aineb-agent-OS-ARCH (e.g. aineb-agent-linux-x86_64); BASE_URL is where they
 # will be downloaded from (e.g. https://github.com/OWNER/REPO/releases/download/v0.2.0).
+#
+# The manifest expires MANIFEST_DAYS days (default 90) after it is made: agents refuse it after that, so an old
+# signed manifest cannot be replayed to keep a laptop on an old version. Make a release, or sign the manifest again,
+# before it expires.
 set -euo pipefail
 ver="${1:?usage: make-manifest.sh VERSION BASE_URL DIR}"
 base="${2:?}"
 dir="${3:?}"
 case "$base" in https://*) ;; *) echo "BASE_URL must be https" >&2; exit 1 ;; esac
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-printf '{"v":1,"version":"%s","released_at":%s,"files":[' "${ver#v}" "$(date +%s)"
+days="${MANIFEST_DAYS:-90}"
+case "$days" in ''|*[!0-9]*) echo "MANIFEST_DAYS must be a whole number of days" >&2; exit 1 ;; esac
+[ "$days" -ge 1 ] || { echo "MANIFEST_DAYS must be at least 1" >&2; exit 1; }
+now=$(date +%s)
+printf '{"v":1,"version":"%s","released_at":%s,"expires_at":%s,"files":[' "${ver#v}" "$now" "$((now + days * 86400))"
 first=1
 for f in "$dir"/aineb-agent-*; do
   name=$(basename "$f")

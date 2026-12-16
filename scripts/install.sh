@@ -49,6 +49,10 @@ case "$RELEASE_PUBKEY" in
     fi ;;
 esac
 
+# an old signed manifest served again stops working once it expires (the agent's own updater checks the same)
+expires=$(tr -d '\n' < "$tmp/manifest.json" | sed -n 's/.*"expires_at":\([0-9][0-9]*\).*/\1/p')
+[ -n "$expires" ] || die "the release manifest has no expiry; not installing"
+[ "$(date +%s)" -lt "$expires" ] || die "the release manifest has expired (an old copy may have been served); not installing"
 entry=$(tr -d '\n' < "$tmp/manifest.json" | tr '{' '\n' | grep "\"target\":\"$target\"") || die "no release for $target yet"
 url=$(printf '%s' "$entry" | sed 's/.*"url":"\([^"]*\)".*/\1/')
 want=$(printf '%s' "$entry" | sed 's/.*"sha256":"\([0-9a-fA-F]*\)".*/\1/')

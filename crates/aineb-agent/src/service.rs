@@ -113,7 +113,8 @@ fn sess_label(k: &[u8; 32]) -> String {
 impl Service {
     pub fn open(dir: PathBuf, cfg: Config) -> Result<Service, String> {
         let keys = Keys::load_or_create(&dir)?;
-        let (store, log) = Store::open(&dir, keys.device.clone(), keys.mac_key)?;
+        let (store, mut log) = Store::open(&dir, keys.device.clone(), keys.mac_key)?;
+        log.set_redactor(redact_audit_detail); // L6: no tokens in the log on disk
         // no approver keys yet: approvals happen in the agent's own prompt until phone approvals (cloud) exist
         let engine = Engine::new(HashMap::new(), keys.canary_key, log, keys.honey_key, Box::new(|_| Vec::new()));
         let killed = kill_path(&dir).exists();
@@ -507,7 +508,7 @@ impl Service {
     pub fn recent(&self, n: usize) -> Value {
         let lines = auditstore::read_lines(&self.dir.join("audit.jsonl")).unwrap_or_default();
         let start = lines.len().saturating_sub(n);
-        Value::Array(lines[start..].iter().map(|l| json!({ "seq": l.seq, "ts": l.ts, "session": l.actor, "what": l.action, "decision": l.decision, "detail": l.detail })).collect())
+        Value::Array(lines[start..].iter().map(activity_row).collect())
     }
 
     fn route(&self, req: &Request) -> (u16, Value) {
@@ -636,6 +637,60 @@ impl Service {
     }
 }
 
+/// One audit record as the dashboard shows it. The server decides the pill colour (`kind`) and which "Always ..."
+/// buttons make sense (`rule_actions`), so the page only draws, and the rules are tested here.
+pub fn activity_row(l: &auditstore::Line) -> Value {
+    let (tool, target) = rule_subject(&l.detail);
+    json!({
+        "seq": l.seq, "ts": l.ts, "session": l.actor, "what": l.action, "decision": l.decision, "detail": l.detail,
+        "kind": decision_kind(&l.decision), "tool": tool, "target": target,
+        "rule_actions": rule_actions(&l.action, &l.decision, &tool, &target),
+    })
+}
+
+/// Pill colour for a decision: `deny` (red), `ask` (amber) or `allow` (green). Anything that was not plainly let
+/// through is never green: a phone that did not answer (`ask:phone-timeout`) left the question with the agent.
+pub fn decision_kind(decision: &str) -> &'static str {
+    let head = decision.split(':').next().unwrap_or("");
+    match head {
+        "deny" | "sink" | "quarantine" => "deny",
+        "ask" | "required" | "rejected" | "tainted" | "error" => "ask",
+        _ => "allow",
+    }
+}
+
+/// The tool and the target a dashboard rule would match, read from a record's detail ("Bash git push | why").
+/// Empty when the detail had a secret cut out of it: a rule written from redacted text would match nothing.
+pub fn rule_subject(detail: &str) -> (String, String) {
+    if detail.contains("[REDACTED:") || detail.contains("[details not kept") {
+        return (String::new(), String::new());
+    }
+    let mut parts = detail.split(' ').peekable();
+    if parts.peek().map(|p| p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or(false) {
+        parts.next();
+    }
+    let tool = parts.next().unwrap_or("").to_string();
+    let rest = parts.collect::<Vec<_>>().join(" ");
+    let target = rest.split(" | ").next().unwrap_or("").split(" [").next().unwrap_or("").to_string();
+    (tool, target)
+}
+
+/// Which "Always allow / ask / block" buttons a row gets. A local rule cannot lift a block made by the built-in
+/// rules, a web rule, the kill switch or a quarantined session (`rules::combine`, `rules::tighten`), so blocked rows
+/// get no "Always allow" or "Always ask". A row blocked by a rule is already blocked: it gets no buttons. A refusal
+/// by the kill switch or the session's state can still be turned into a lasting block.
+pub fn rule_actions(what: &str, decision: &str, tool: &str, target: &str) -> Vec<&'static str> {
+    if !(what == "action" || what == "stepup") || tool.is_empty() || target.is_empty() {
+        return vec![];
+    }
+    match decision {
+        "deny:rule" => vec![],
+        "deny:killswitch" | "deny" | "sink" => vec!["deny"],
+        // the person said no on the phone, or an approval failed: the built-in verdict was "ask", which a rule may set
+        _ => vec!["allow", "ask", "deny"],
+    }
+}
+
 /// The local dashboard: one static page; it holds no data and reads everything through the token-protected API.
 pub const DASHBOARD: &str = include_str!("dashboard.html");
 
@@ -707,8 +762,13 @@ pub fn spawn_updates(svc: Arc<Service>) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(120));
         let mut noted = String::new();
+        let mut last_err = String::new();
         loop {
-            match crate::update::check(&svc.cfg.update_url, &key, env!("CARGO_PKG_VERSION")) {
+            let res = crate::update::check(&svc.cfg.update_url, &key, env!("CARGO_PKG_VERSION"));
+            if res.is_ok() {
+                last_err.clear();
+            }
+            match res {
                 Ok(Some(m)) if m.version != noted => {
                     noted = m.version.clone();
                     svc.audit_plain("costorah", "update", "available", &format!("version {} is out (run `aineb-agent update`)", m.version));
@@ -726,7 +786,14 @@ pub fn spawn_updates(svc: Arc<Service>) {
                     }
                 }
                 Ok(_) => {}
-                Err(e) => eprintln!("costorah: update check: {e}"),
+                Err(e) => {
+                    eprintln!("costorah: update check: {e}");
+                    // an expired manifest may mean an old copy is being served (L9): say so once in the log
+                    if e != last_err {
+                        svc.audit_plain("costorah", "update", "error", &e);
+                        last_err = e;
+                    }
+                }
             }
             std::thread::sleep(Duration::from_secs(86400));
         }
@@ -736,35 +803,20 @@ pub fn spawn_updates(svc: Arc<Service>) {
 /// What leaves this laptop for the phone: the summary with every secret the scanner knows (including the low-severity
 /// high-entropy guesses) cut out. When a secret cannot be cut out safely, only the tool name is sent.
 pub fn redact_summary(summary: &str) -> String {
-    let withheld = || format!("{}: [details kept on your laptop because they contain a secret]", summary.split(':').next().unwrap_or("tool"));
-    let mut text = summary.to_string();
-    // the scanner reports one match per rule per pass, so cut and look again until nothing is left
-    for _ in 0..16 {
-        let hits = aineb_core::dlp::scan_secrets(&text, true);
-        if hits.is_empty() {
-            return text;
-        }
-        if hits.iter().any(|h| h.span.is_none()) {
-            return withheld(); // found only after decoding: it cannot be cut out
-        }
-        let mut spans: Vec<(usize, usize, &str)> = hits.iter().filter_map(|h| h.span.map(|(a, b)| (a, b, h.rule))).collect();
-        spans.sort();
-        let mut out = String::new();
-        let mut at = 0;
-        for (a, b, rule) in spans {
-            if b <= at {
-                continue;
-            }
-            let a = a.max(at);
-            if !text.is_char_boundary(a) || !text.is_char_boundary(b) {
-                return withheld();
-            }
-            out.push_str(&text[at..a]);
-            out.push_str(&format!("[REDACTED:{rule}]"));
-            at = b;
-        }
-        out.push_str(&text[at..]);
-        text = out;
+    aineb_core::dlp::redact_all(summary, true)
+        .unwrap_or_else(|| format!("{}: [details kept on your laptop because they contain a secret]", summary.split(':').next().unwrap_or("tool")))
+}
+
+/// L6: what goes into the local audit log. Tokens and keys the scanner recognises are cut out before the record is
+/// written (and before its HMAC is taken), so the log on disk never holds them. Only the high-confidence rules are
+/// used here: the high-entropy guesses would also cut git hashes and file checksums, which the log is there to show.
+/// When a secret cannot be cut out, only the first word (the tool name) is kept.
+pub fn redact_audit_detail(detail: &str) -> String {
+    let withheld = || format!("{} [details not kept: they contain a secret]", detail.split(' ').next().unwrap_or(""));
+    match aineb_core::dlp::redact_all(detail, false) {
+        // only the BEGIN line of a private key is recognised, so the key itself would stay: keep nothing
+        Some(t) if t.contains("[REDACTED:private_key_pem]") => withheld(),
+        Some(t) => t,
+        None => withheld(),
     }
-    withheld()
 }

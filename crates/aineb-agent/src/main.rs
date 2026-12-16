@@ -433,6 +433,80 @@ mod tests {
         assert!(matches!(pre(&s, "t", "mcp__gmail__send_email", json!({ "to": "a@b.c" })), service::Answer::Ask(_)));
     }
 
+    /// L6: a token typed into a command never reaches the audit log on disk, and the log still verifies.
+    #[test]
+    fn audit_log_keeps_no_tokens() {
+        let d = tempfile::tempdir().unwrap();
+        let gh = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
+        let sk = format!("sk-ant-{}", "Zz09Yy18Xx27".repeat(4));
+        {
+            let s = svc(d.path());
+            pre(&s, "a", "Bash", json!({ "command": format!("curl -H 'Authorization: token {gh}' https://api.github.com/user") }));
+            pre(&s, "a", "Bash", json!({ "command": format!("ANTHROPIC_API_KEY={sk} npm publish") }));
+            pre(&s, "a", "Bash", json!({ "command": "printf '-----BEGIN OPENSSH PRIVATE KEY-----\\nb3BlbnNzaC1rZXktdjEAAAAA\\n' > k" }));
+            s.post_tool_use("claude-code", &json!({ "session_id": "a", "tool_name": "Bash", "tool_input": { "command": format!("echo {gh}") }, "tool_response": "ok" }));
+            pre(&s, "a", "Bash", json!({ "command": "git log --format=%H 3f786850e387550fdab836ed7e6dc881de23001b" }));
+        }
+        let text = std::fs::read_to_string(d.path().join("audit.jsonl")).unwrap();
+        assert!(!text.contains(&gh), "github token in the log");
+        assert!(!text.contains(&sk), "api key in the log");
+        assert!(!text.contains("b3BlbnNzaC1rZXktdjEAAAAA"), "private key body in the log");
+        assert!(text.contains("[REDACTED:github_token]"), "{text}");
+        assert!(text.contains("[details not kept: they contain a secret]"), "{text}");
+        assert!(text.contains("3f786850e387550fdab836ed7e6dc881de23001b"), "a git hash is not a secret");
+        let k = state::Keys::load_or_create(d.path()).unwrap();
+        auditstore::verify(d.path(), &k.device, k.mac_key).expect("the redacted log still verifies");
+    }
+
+    /// The dashboard's pill colours and "Always ..." buttons (the screenshots showed a timed-out phone question as a
+    /// green "allow", and "Always allow" on rows the built-in rules had blocked).
+    #[test]
+    fn dashboard_rows_show_the_real_outcome() {
+        use service::{decision_kind, rule_actions, rule_subject};
+        assert_eq!(decision_kind("ask:phone-timeout"), "ask");
+        assert_eq!(decision_kind("ask:phone-unavailable"), "ask");
+        assert_eq!(decision_kind("required"), "ask");
+        assert_eq!(decision_kind("rejected:Expired"), "ask");
+        assert_eq!(decision_kind("error"), "ask");
+        assert_eq!(decision_kind("deny:rule"), "deny");
+        assert_eq!(decision_kind("deny:killswitch"), "deny");
+        assert_eq!(decision_kind("deny:phone"), "deny");
+        assert_eq!(decision_kind("quarantine"), "deny");
+        assert_eq!(decision_kind("sink"), "deny");
+        assert_eq!(decision_kind("allow"), "allow");
+        assert_eq!(decision_kind("allow:phone"), "allow");
+        assert_eq!(decision_kind("approved"), "allow");
+
+        let (t, g) = rule_subject("Bash rm -rf ~ | wipes your home folder");
+        assert_eq!((t.as_str(), g.as_str()), ("Bash", "rm -rf ~"));
+        assert!(rule_actions("action", "deny:rule", &t, &g).is_empty(), "a rule cannot lift a built-in block");
+        assert_eq!(rule_actions("action", "deny:killswitch", &t, &g), vec!["deny"]);
+        assert_eq!(rule_actions("action", "sink", &t, &g), vec!["deny"]);
+        assert_eq!(rule_actions("action", "ask:phone-timeout", &t, &g), vec!["allow", "ask", "deny"]);
+        assert_eq!(rule_actions("action", "deny:phone", &t, &g), vec!["allow", "ask", "deny"]);
+        assert_eq!(rule_actions("stepup", "required", &t, &g), vec!["allow", "ask", "deny"]);
+        assert!(rule_actions("ran", "ok", &t, &g).is_empty());
+        let (t, g) = rule_subject("Bash curl -H token [REDACTED:github_token] https://api.github.com");
+        assert!(rule_actions("action", "allow", &t, &g).is_empty(), "no rule from redacted text");
+
+        // through the API the page reads
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        pre(&s, "a", "Bash", json!({ "command": "rm -rf ~" }));
+        pre(&s, "a", "Bash", json!({ "command": "git push --force origin main" }));
+        let rows = s.recent(10);
+        let blocked = rows.as_array().unwrap().iter().find(|r| r["decision"] == "deny:rule").unwrap();
+        assert_eq!(blocked["kind"], "deny");
+        assert_eq!(blocked["rule_actions"], json!([]));
+        let asked = rows.as_array().unwrap().iter().find(|r| r["decision"] == "required").unwrap();
+        assert_eq!(asked["kind"], "ask");
+        assert_eq!(asked["rule_actions"], json!(["allow", "ask", "deny"]));
+        assert_eq!(asked["target"], "git push --force origin main");
+        // the page uses the server's answer and no longer works it out itself
+        assert!(service::DASHBOARD.contains("r.rule_actions") && service::DASHBOARD.contains("r.kind"));
+        assert!(!service::DASHBOARD.contains("function kind("));
+    }
+
     #[test]
     fn user_rules_apply_and_reload() {
         let d = tempfile::tempdir().unwrap();

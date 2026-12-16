@@ -19,6 +19,13 @@
    latest published release.
 5. Homebrew: copy `costorah.rb` into your tap repository (`homebrew-costorah`).
 
+## The manifest expires
+
+`manifest.json` carries a signed `expires_at`, 90 days after the release by default (`MANIFEST_DAYS` changes it).
+Agents and `install.sh` refuse a manifest past it, so an old signed manifest served again cannot hold a laptop on an
+old version unnoticed. If no new release is due before then, run the Release workflow again for the latest tag so
+its manifest is signed with a fresh expiry; otherwise built-in updates and new installs stop with "expired".
+
 ## Done by hand, not by the workflow
 
 - macOS signing and notarization need your Apple Developer ID: on a Mac, run `packaging/macos/build-pkg.sh` with

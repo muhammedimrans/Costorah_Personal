@@ -11,6 +11,12 @@ path = "src/lib.rs"
 name = "costorah-cloud"
 path = "src/main.rs"
 
+[features]
+# L11 (security audit): the `*_for_test` helpers on `State` write straight into the database (approve a device,
+# add a passkey, set a policy). They are built only for tests and for crates that ask for this feature in their
+# dev-dependencies, never into the server a release ships.
+test-helpers = []
+
 [dependencies]
 aineb-core = { path = "../aineb-core" }
 axum = "0.8"
@@ -30,6 +36,8 @@ p256 = { version = "0.13", features = ["ecdsa"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
+# the integration tests in tests/ use the test helpers
+costorah-cloud = { path = ".", features = ["test-helpers"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }

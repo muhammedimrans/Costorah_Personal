@@ -244,6 +244,7 @@ impl AppState {
 
     /// Test helper: approve a pending device code for an account with this e-mail, creating the account if needed.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn approve_device_for_test(&self, user_code: &str, email: &str) -> Result<(), String> {
         let c = self.db.lock().unwrap();
         let id: String = match c.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
@@ -264,6 +265,7 @@ impl AppState {
 
     /// Test helper: give an account a passkey public key that can sign approvals (a software passkey in tests).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn add_approver_for_test(&self, email: &str, k: &aineb_core::passkey::ApproverKey) -> Result<(), String> {
         let c = self.db.lock().unwrap();
         let account: String = c.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())?;
@@ -281,12 +283,14 @@ impl AppState {
 
     /// Test helper: the account id for an e-mail.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn account_for_test(&self, email: &str) -> Result<String, String> {
         self.db.lock().unwrap().query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())
     }
 
     /// Test helper: waiting approvals of an account as (id, device id, action hash).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn pending_approvals_for_test(&self, email: &str) -> Vec<(String, String, String)> {
         let c = self.db.lock().unwrap();
         let mut q = c.prepare("SELECT a.id, a.device_id, a.action_hash FROM approvals a JOIN accounts x ON x.id=a.account_id WHERE x.email=?1 AND a.status='pending'").unwrap();
@@ -295,6 +299,7 @@ impl AppState {
 
     /// Test helper: set an account's policy as if the person saved it on the web.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
     pub fn set_policy_for_test(&self, email: &str, policy: &Value) -> Result<i64, String> {
         let p = validate_policy(policy).map_err(|e| e.1)?;
         let c = self.db.lock().unwrap();
@@ -1156,4 +1161,34 @@ pub fn router(st: Arc<AppState>) -> Router {
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .layer(axum::middleware::from_fn_with_state(st.clone(), security_headers))
         .with_state(st)
+}
+
+#[cfg(test)]
+mod release_build_tests {
+    /// L11: every `*_for_test` helper is built only for tests or with the `test-helpers` feature, so the server a
+    /// release ships has no way to approve devices, add passkeys or set policies behind the web flows.
+    #[test]
+    fn test_helpers_stay_out_of_release_builds() {
+        let mut found = 0;
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files: Vec<_> = std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).collect();
+        files.sort();
+        for path in files {
+            let f = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, l) in lines.iter().enumerate() {
+                let t = l.trim_start();
+                if t.starts_with("pub fn ") && t.split('(').next().unwrap_or("").ends_with("_for_test") {
+                    found += 1;
+                    let gated = lines[..i].iter().rev().take_while(|p| p.trim_start().starts_with("#[") || p.trim_start().starts_with("///")).any(|p| p.contains(r#"cfg(any(test, feature = "test-helpers"))"#));
+                    assert!(gated, "{f}:{}: `{}` is built into release builds; gate it with #[cfg(any(test, feature = \"test-helpers\"))]", i + 1, t);
+                }
+            }
+        }
+        assert!(found >= 5, "the helpers moved: update this test ({found} found)");
+        let toml = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+        let deps = toml.split("[dev-dependencies]").next().unwrap();
+        assert!(!deps.contains(r#"features = ["test-helpers"]"#), "test-helpers must only be switched on for tests");
+    }
 }

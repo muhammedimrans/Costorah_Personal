@@ -6,9 +6,15 @@
 //! a build without it cannot update itself and says so.
 //!
 //! ```json
-//! { "v": 1, "version": "0.2.0", "released_at": 1767225600, "notes": "...",
+//! { "v": 1, "version": "0.2.0", "released_at": 1767225600, "expires_at": 1774992000, "notes": "...",
 //!   "files": [ { "target": "linux-x86_64", "url": "https://.../aineb-agent-linux-x86_64", "sha256": "…" } ] }
 //! ```
+//!
+//! `expires_at` (L9 in the security audit) is signed with the rest: a manifest past it is refused, so an old signed
+//! manifest served again (by a mirror, a proxy or anyone between the laptop and GitHub) cannot keep a laptop on an
+//! old version for longer than the manifest's lifetime without the person being told. A manifest without it is
+//! refused too. `scripts/make-manifest.sh` sets it `MANIFEST_DAYS` (default 90) after the release; a release must
+//! be made, or its manifest signed again, before then.
 //!
 //! The binary is downloaded over https, checked against the signed sha256, and put in place of the running one (the
 //! old one is kept as `aineb-agent.old`). A binary installed by Homebrew or a .deb package is left to that package
@@ -43,9 +49,29 @@ pub struct Manifest {
     pub version: String,
     #[serde(default)]
     pub released_at: i64,
+    /// unix seconds after which this manifest is no longer trusted (required)
+    pub expires_at: i64,
     #[serde(default)]
     pub notes: String,
     pub files: Vec<File>,
+}
+
+/// L9: refuse a manifest that has expired. A replayed old manifest stops working once its lifetime is over.
+pub fn fresh(m: &Manifest, now: i64) -> Result<(), String> {
+    if m.expires_at <= m.released_at {
+        return Err("the update manifest's expiry is not after its release time".into());
+    }
+    if now >= m.expires_at {
+        return Err(format!(
+            "the update manifest for version {} expired at {} (unix time); the update server may be sending an old copy, or no release has been signed since. Check {DEFAULT_URL} by hand",
+            m.version, m.expires_at
+        ));
+    }
+    Ok(())
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// This machine's name in a manifest, e.g. `linux-x86_64` or `macos-aarch64`.
@@ -103,8 +129,9 @@ fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(300)).user_agent(concat!("aineb-agent/", env!("CARGO_PKG_VERSION"))).build()
 }
 
+/// https only. Plain http to this machine is for tests and development builds; a release build refuses it (L9).
 fn allowed_url(u: &str) -> bool {
-    u.starts_with("https://") || u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:")
+    u.starts_with("https://") || (cfg!(debug_assertions) && (u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:")))
 }
 
 fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
@@ -126,9 +153,15 @@ fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
 
 /// What the update server offers, checked against `key`. None when this is the newest version.
 pub fn check(url: &str, key: &VerifyingKey, current: &str) -> Result<Option<Manifest>, String> {
+    check_at(url, key, current, now_unix())
+}
+
+/// `check` at a given time (unix seconds).
+pub fn check_at(url: &str, key: &VerifyingKey, current: &str, now: i64) -> Result<Option<Manifest>, String> {
     let m = fetch(url, MAX_MANIFEST)?;
     let sig = fetch(&format!("{url}.sig"), 1024)?;
     let m = verify(key, &m, &String::from_utf8_lossy(&sig))?;
+    fresh(&m, now)?;
     Ok(newer(&m.version, current).then_some(m))
 }
 
@@ -194,7 +227,7 @@ mod tests {
     #[test]
     fn only_the_release_key_counts() {
         let k = SigningKey::from_bytes(&[5u8; 32]);
-        let m = serde_json::json!({ "v": 1, "version": "9.9.9", "files": [] });
+        let m = serde_json::json!({ "v": 1, "version": "9.9.9", "released_at": 1, "expires_at": 2, "files": [] });
         let (b, s) = signed(&k, &m);
         // the key as the release script prints it: standard base64 with padding
         let std_b64 = {
@@ -237,6 +270,8 @@ mod tests {
         let sig = std::fs::read_to_string(d.path().join("manifest.json.sig")).unwrap();
         let man = verify(&parse_key(&pubkey).unwrap(), &m.stdout, &sig).unwrap();
         assert_eq!(man.version, "1.2.3");
+        assert_eq!(man.expires_at - man.released_at, 90 * 86400, "the release scripts set an expiry");
+        assert!(fresh(&man, now_unix()).is_ok());
         assert_eq!(man.files[0].target, target());
         assert_eq!(man.files[0].sha256, aineb_core::canary::hex(&Sha256::digest(b"binary")));
     }
@@ -258,15 +293,24 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
         let k = SigningKey::from_bytes(&[5u8; 32]);
-        let good = serde_json::json!({ "v": 1, "version": "9.0.0", "files": [
+        let now = now_unix();
+        let good = serde_json::json!({ "v": 1, "version": "9.0.0", "released_at": now - 10, "expires_at": now + 86400, "files": [
             { "target": target(), "url": format!("{base}/bin"), "sha256": aineb_core::canary::hex(&Sha256::digest(&new_bin)) } ] });
         let (mb, ms) = signed(&k, &good);
-        let bad = serde_json::json!({ "v": 1, "version": "9.0.1", "files": [
+        let bad = serde_json::json!({ "v": 1, "version": "9.0.1", "released_at": now - 10, "expires_at": now + 86400, "files": [
             { "target": target(), "url": format!("{base}/bin"), "sha256": "00".repeat(32) } ] });
         let (bb, bs) = signed(&k, &bad);
+        // L9: the same release, signed long ago, with a lifetime that has run out (a replay)
+        let stale = serde_json::json!({ "v": 1, "version": "9.0.0", "released_at": now - 200 * 86400, "expires_at": now - 110 * 86400, "files": [
+            { "target": target(), "url": format!("{base}/bin"), "sha256": aineb_core::canary::hex(&Sha256::digest(&new_bin)) } ] });
+        let (sb, ss) = signed(&k, &stale);
+        let no_expiry = serde_json::json!({ "v": 1, "version": "9.0.0", "files": [] });
+        let (nb, ns) = signed(&k, &no_expiry);
         let files: std::collections::HashMap<String, Vec<u8>> = [
             ("/manifest.json".to_string(), mb), ("/manifest.json.sig".to_string(), ms.into_bytes()),
             ("/bad.json".to_string(), bb), ("/bad.json.sig".to_string(), bs.into_bytes()), ("/bin".to_string(), new_bin.clone()),
+            ("/stale.json".to_string(), sb), ("/stale.json.sig".to_string(), ss.into_bytes()),
+            ("/noexp.json".to_string(), nb), ("/noexp.json.sig".to_string(), ns.into_bytes()),
         ].into_iter().collect();
         std::thread::spawn(move || {
             for s in l.incoming().flatten() {
@@ -290,5 +334,29 @@ mod tests {
         assert!(install(&m, &exe).unwrap_err().contains("checksum"));
         assert_eq!(std::fs::read(&exe).unwrap(), new_bin, "a bad download changes nothing");
         assert!(check("http://example.com/manifest.json", &key, "0.1.0").is_err(), "plain http");
+        let e = check(&format!("{base}/stale.json"), &key, "0.1.0").unwrap_err();
+        assert!(e.contains("expired"), "{e}");
+        assert!(check(&format!("{base}/noexp.json"), &key, "0.1.0").unwrap_err().contains("expires_at"), "no expiry, no update");
+        // the fresh manifest stops being trusted once its own lifetime is over
+        assert!(check_at(&format!("{base}/manifest.json"), &key, "0.1.0", now + 86400).unwrap_err().contains("expired"));
+    }
+
+    #[test]
+    fn manifests_expire() {
+        let m = |rel: i64, exp: i64| Manifest { v: 1, version: "1.0.0".into(), released_at: rel, expires_at: exp, notes: String::new(), files: vec![] };
+        assert!(fresh(&m(100, 200), 150).is_ok());
+        assert!(fresh(&m(100, 200), 200).is_err(), "expired at the second");
+        assert!(fresh(&m(100, 200), 10_000).is_err());
+        assert!(fresh(&m(200, 100), 150).is_err(), "expiry before release");
+    }
+
+    /// L9: plain http to this machine only in test and development builds; release builds want https.
+    #[test]
+    fn localhost_only_in_development_builds() {
+        assert_eq!(allowed_url("http://127.0.0.1:8080/manifest.json"), cfg!(debug_assertions));
+        assert_eq!(allowed_url("http://localhost:8080/manifest.json"), cfg!(debug_assertions));
+        assert!(allowed_url("https://github.com/x/manifest.json"));
+        assert!(!allowed_url("http://example.com/manifest.json"));
+        assert!(!allowed_url("http://127.0.0.1.evil.example/manifest.json"));
     }
 }
