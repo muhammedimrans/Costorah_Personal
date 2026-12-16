@@ -14,11 +14,13 @@
 //!   cloud-policy.json   the last signed policy, as received
 //!   cloud-rules.json    its rules, in the `rules.json` format
 //!   cloud-limits.json   its spending limits, in the `limits.json` format
+//!   cloud-approvers.json the account's passkey public keys, whose signatures approve a call from the phone (Phase 4)
 //!
 //! Nothing about prompts, files, tool calls or the audit log is ever sent.
 
 use crate::state::{self, Keys};
-use aineb_core::cloudproto::{self, b64, unb64, PolicyPayload, Signed};
+use aineb_core::cloudproto::{self, b64, unb64, KillPayload, PolicyPayload, Signed};
+use aineb_core::passkey::{self, ApproverKey, Assertion};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -37,6 +39,9 @@ pub struct Enrollment {
     pub policy_version: i64,
     #[serde(default)]
     pub enrolled_at: u64,
+    /// the last remote kill switch state applied (Phase 4)
+    #[serde(default)]
+    pub kill_seq: i64,
 }
 
 pub fn path(dir: &Path) -> std::path::PathBuf {
@@ -196,6 +201,7 @@ pub fn login(dir: &Path, o: &LoginOptions, say: &mut dyn FnMut(&str)) -> Result<
                 server_key: got_key,
                 policy_version: 0,
                 enrolled_at: crate::service::now(),
+                kill_seq: 0,
             };
             if e.device_id.is_empty() || e.account_id.is_empty() {
                 return Err("the cloud's answer was incomplete".into());
@@ -216,7 +222,7 @@ pub fn login(dir: &Path, o: &LoginOptions, say: &mut dyn FnMut(&str)) -> Result<
 /// Forget the enrolment and the synced rules. The laptop keeps all its local protection.
 pub fn logout(dir: &Path) -> Result<bool, String> {
     let had = path(dir).exists();
-    for f in ["cloud.json", "cloud-policy.json", "cloud-rules.json", "cloud-limits.json"] {
+    for f in ["cloud.json", "cloud-policy.json", "cloud-rules.json", "cloud-limits.json", "cloud-approvers.json"] {
         match std::fs::remove_file(dir.join(f)) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -256,6 +262,7 @@ pub fn apply_policy(dir: &Path, e: &mut Enrollment, sp: &Signed) -> Result<Synce
     serde_json::from_value::<Vec<crate::spend::Limit>>(limits["limits"].clone()).map_err(|err| format!("limits from the cloud: {err}"))?;
     state::write_private(&dir.join("cloud-limits.json"), limits.to_string().as_bytes()).map_err(|e| e.to_string())?;
     state::write_private(&dir.join("cloud-rules.json"), rules.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    state::write_private(&dir.join("cloud-approvers.json"), &serde_json::to_vec_pretty(&p.approvers).unwrap()).map_err(|e| e.to_string())?;
     state::write_private(&dir.join("cloud-policy.json"), &serde_json::to_vec_pretty(sp).unwrap()).map_err(|e| e.to_string())?;
     e.policy_version = p.version;
     save(dir, e)?;
@@ -283,6 +290,134 @@ pub fn heartbeat(dir: &Path, keys: &Keys) -> Result<Value, String> {
     Ok(v)
 }
 
+// ---------- Phase 4: phone approvals and the remote kill switch ----------
+
+/// The passkeys whose signatures this laptop accepts (from the last signed policy).
+pub fn approvers(dir: &Path) -> Vec<ApproverKey> {
+    std::fs::read(dir.join("cloud-approvers.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// (relying party id, web origin) of the cloud, for checking passkey assertions.
+pub fn rp(e: &Enrollment) -> (String, String) {
+    let u = url_host(&e.server);
+    (u, e.server.trim_end_matches('/').to_string())
+}
+
+fn url_host(server: &str) -> String {
+    let rest = server.split_once("://").map(|(_, r)| r).unwrap_or(server);
+    let hostport = rest.split('/').next().unwrap_or("");
+    match hostport.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or("").to_string(),
+        None => hostport.rsplit_once(':').map(|(h, _)| h).unwrap_or(hostport).to_string(),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Phone {
+    /// approved with this passkey (checked here)
+    Approved(String),
+    Denied,
+    /// nobody answered in time (the request was withdrawn)
+    NoAnswer,
+    /// phone approvals cannot be used now (why)
+    Off(String),
+}
+
+/// Ask the person's phone about one call and wait up to `wait` for the answer. The answer counts only if a passkey
+/// of the account signed this device, this request and this action hash.
+pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash_hex: &str, wait: Duration) -> Phone {
+    let Some(e) = load(dir) else { return Phone::Off("not connected".into()) };
+    let keyset = approvers(dir);
+    if keyset.is_empty() {
+        return Phone::Off("no passkey on the account can approve".into());
+    }
+    let mut b = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    let id = format!("req_{}", aineb_core::canary::hex(&b));
+    let body = json!({ "id": id, "tool": tool, "summary": summary, "action_hash": action_hash_hex, "expires_in": wait.as_secs() + 5 });
+    match signed(&e, keys, "POST", "/v1/device/approvals", Some(&body)) {
+        Ok((200, _)) => {}
+        Ok((_, v)) => return Phone::Off(format!("cloud: {}", err_text(&v))),
+        Err(err) => return Phone::Off(err),
+    }
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now()).as_secs().min(25);
+        let answer = signed(&e, keys, "GET", &format!("/v1/device/approvals/{id}?wait={left}"), None);
+        if let Ok((200, v)) = &answer {
+            match v["status"].as_str() {
+                Some("approved") => {
+                    let (rp_id, origin) = rp(&e);
+                    let checked = serde_json::from_value::<Assertion>(v["assertion"].clone())
+                        .map_err(|_| "no passkey signature".to_string())
+                        .and_then(|a| passkey::verify(&keyset, &rp_id, &origin, &passkey::approval_challenge(&e.device_id, &id, action_hash_hex, "approve"), &a));
+                    return match checked {
+                        Ok(cred) => Phone::Approved(cred),
+                        Err(why) => Phone::Off(format!("the approval from the cloud did not check out ({why})")),
+                    };
+                }
+                Some("denied") => return Phone::Denied,
+                Some("pending") => {}
+                _ => return Phone::NoAnswer,
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = signed(&e, keys, "POST", &format!("/v1/device/approvals/{id}/cancel"), Some(&json!({})));
+            return Phone::NoAnswer;
+        }
+        if answer.is_err() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Events {
+    /// the remote kill switch changed: Some(true) on, Some(false) off
+    pub kill: Option<bool>,
+    /// the account's policy is newer than the one applied here
+    pub policy_changed: bool,
+}
+
+/// Check a remote kill switch state against what this laptop trusts. "On" needs the cloud's signature; "off" also
+/// needs a passkey of the account over this exact state.
+pub fn check_kill(dir: &Path, e: &Enrollment, k: &Value) -> Result<(i64, bool), String> {
+    let sp: Signed = serde_json::from_value(k["signed"].clone()).map_err(|_| "kill signal is not signed")?;
+    let key = unb64(&e.server_key).ok_or("cloud.json: bad pinned key")?;
+    let p: KillPayload = serde_json::from_slice(&sp.open(&key, "kill")?).map_err(|err| format!("kill signal: {err}"))?;
+    if p.v != 1 || p.account != e.account_id {
+        return Err("kill signal for another account".into());
+    }
+    if p.seq <= e.kill_seq {
+        return Err(format!("old kill signal ({} after {})", p.seq, e.kill_seq));
+    }
+    if !p.on {
+        let a: Assertion = serde_json::from_value(k["assertion"].clone()).map_err(|_| "turning agents back on needs a passkey signature")?;
+        let (rp_id, origin) = rp(e);
+        passkey::verify(&approvers(dir), &rp_id, &origin, &passkey::kill_off_challenge(&e.account_id, p.seq), &a)?;
+    }
+    Ok((p.seq, p.on))
+}
+
+/// Wait up to `wait` for a kill switch or policy change. A kill signal that does not check out is reported as an
+/// error and not remembered (so a forged signal with a high number cannot make the laptop skip real ones later);
+/// the caller waits before asking again.
+pub fn events(dir: &Path, keys: &Keys, wait: u64) -> Result<Events, String> {
+    let mut e = load(dir).ok_or("not connected")?;
+    let (code, v) = signed(&e, keys, "GET", &format!("/v1/device/events?kill={}&policy={}&wait={wait}", e.kill_seq, e.policy_version), None)?;
+    if code != 200 {
+        return Err(format!("cloud: {}", err_text(&v)));
+    }
+    let mut out = Events { kill: None, policy_changed: v["policy_version"].as_i64().unwrap_or(0) > e.policy_version };
+    if v["kill"].is_object() && v["kill"]["seq"].as_i64().unwrap_or(0) > e.kill_seq {
+        let (seq, on) = check_kill(dir, &e, &v["kill"])?;
+        e.kill_seq = seq;
+        save(dir, &e)?;
+        out.kill = Some(on);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,10 +432,11 @@ mod tests {
             server_key: b64(&server_key.verifying_key().to_bytes()),
             policy_version: 0,
             enrolled_at: 0,
+            kill_seq: 0,
         }
     }
     fn policy(k: &SigningKey, version: i64, account: &str, rules: Value) -> Signed {
-        let p = PolicyPayload { v: 1, account: account.into(), device: "dev_1".into(), version, issued_at: 0, rules: rules.as_array().cloned().unwrap(), limits: vec![] };
+        let p = PolicyPayload { v: 1, account: account.into(), device: "dev_1".into(), version, issued_at: 0, rules: rules.as_array().cloned().unwrap(), limits: vec![], approvers: vec![] };
         Signed::new(k, "policy", &serde_json::to_vec(&p).unwrap())
     }
 
@@ -386,7 +522,109 @@ mod tests {
         assert_eq!(hit.action, crate::rules::Action::Deny);
         assert!(std::fs::read_to_string(d.path().join("cloud-limits.json")).unwrap().contains("stripe_charge"));
         assert_eq!(heartbeat(d.path(), &keys).unwrap()["paused"], false);
+
+        // Phase 4: a passkey on the account reaches this laptop inside the signed policy
+        let pk = aineb_core::passkey::TestPasskey::new(7);
+        st.add_approver_for_test("khan@example.com", &pk.key()).unwrap();
+        assert!(events(d.path(), &keys, 0).unwrap().policy_changed);
+        assert!(matches!(sync(d.path(), &keys).unwrap(), Synced::Applied(_)));
+        assert_eq!(approvers(d.path()).len(), 1);
+        let account = st.account_for_test("khan@example.com").unwrap();
+        let e = load(d.path()).unwrap();
+        let (rp_id, web) = rp(&e);
+        assert_eq!(rp_id, "localhost");
+
+        // a phone approval: the laptop waits, the phone signs this exact request, the laptop checks the signature
+        let ask = |dir: std::path::PathBuf, wait: u64| {
+            std::thread::spawn(move || {
+                let keys = Keys::load_or_create(&dir).unwrap();
+                ask_phone(&dir, &keys, "Bash", "Bash: terraform apply", &"ab".repeat(32), Duration::from_secs(wait))
+            })
+        };
+        fn pending(st: &costorah_cloud::AppState) -> (String, String, String) {
+            for _ in 0..100 {
+                if let Some(p) = st.pending_approvals_for_test("khan@example.com").pop() {
+                    return p;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("no request reached the cloud");
+        }
+        let t = ask(d.path().to_path_buf(), 20);
+        let (id, device, ah) = pending(&st);
+        assert_eq!(device, e.device_id);
+        let started = std::time::Instant::now();
+        let a = pk.sign(&rp_id, &web, &aineb_core::passkey::approval_challenge(&device, &id, &ah, "approve"), 0x05);
+        costorah_cloud::phone::decide(&st, &account, &id, "approve", Some(&a)).map_err(|e| e.1).unwrap();
+        assert!(matches!(t.join().unwrap(), Phone::Approved(_)));
+        assert!(started.elapsed() < Duration::from_secs(5), "the long poll answered at once");
+
+        // denied on the phone
+        let t = ask(d.path().to_path_buf(), 20);
+        let (id, _, _) = pending(&st);
+        costorah_cloud::phone::decide(&st, &account, &id, "deny", None).map_err(|e| e.1).unwrap();
+        assert_eq!(t.join().unwrap(), Phone::Denied);
+
+        // nobody answers: the request is withdrawn and the agent's own prompt asks
+        assert_eq!(ask(d.path().to_path_buf(), 1).join().unwrap(), Phone::NoAnswer);
+        assert!(st.pending_approvals_for_test("khan@example.com").is_empty(), "withdrawn");
+
+        // through the service: a call that needs a person's OK is approved on the phone and then allowed
+        let svc = crate::service::Service::open(d.path().to_path_buf(), crate::state::Config { phone_wait_secs: 20, ..Default::default() }).unwrap();
+        let st2 = st.clone();
+        let (acc2, rp2, web2) = (account.clone(), rp_id.clone(), web.clone());
+        let phone = std::thread::spawn(move || {
+            let (id, device, ah) = pending(&st2);
+            let pk = aineb_core::passkey::TestPasskey::new(7);
+            let a = pk.sign(&rp2, &web2, &aineb_core::passkey::approval_challenge(&device, &id, &ah, "approve"), 0x05);
+            costorah_cloud::phone::decide(&st2, &acc2, &id, "approve", Some(&a)).map_err(|e| e.1).unwrap();
+        });
+        let answer = svc.pre_tool_use("claude-code", &json!({ "session_id": "s1", "tool_name": "Bash", "tool_input": { "command": "git push --force-with-lease" } }));
+        phone.join().unwrap();
+        assert!(matches!(answer, crate::service::Answer::Allow), "{answer:?}");
+        assert!(svc.recent(5).to_string().contains("approved on your phone"));
+        // with phone approvals off, the agent's own prompt asks as before
+        let svc_off = crate::service::Service::open(d.path().to_path_buf(), crate::state::Config { phone_approvals: false, ..Default::default() }).unwrap();
+        let answer = svc_off.pre_tool_use("claude-code", &json!({ "session_id": "s2", "tool_name": "Bash", "tool_input": { "command": "git push --force-with-lease" } }));
+        assert!(matches!(answer, crate::service::Answer::Ask(_)), "{answer:?}");
+        drop((svc, svc_off));
+
+        // remote kill: on needs only the cloud's signature, off also needs the passkey
+        costorah_cloud::phone::set_kill(&st, &account, true, None).map_err(|e| e.1).unwrap();
+        assert_eq!(events(d.path(), &keys, 0).unwrap().kill, Some(true));
+        assert_eq!(load(d.path()).unwrap().kill_seq, 1);
+        assert_eq!(events(d.path(), &keys, 0).unwrap().kill, None, "seen once");
+        let off = pk.sign(&rp_id, &web, &aineb_core::passkey::kill_off_challenge(&account, 2), 0x05);
+        costorah_cloud::phone::set_kill(&st, &account, false, Some(&off)).map_err(|e| e.1).unwrap();
+        assert_eq!(events(d.path(), &keys, 0).unwrap().kill, Some(false));
+
         assert!(logout(d.path()).unwrap());
         assert!(!d.path().join("cloud-rules.json").exists());
+        assert!(!d.path().join("cloud-approvers.json").exists());
+    }
+
+    /// A kill "off" that the cloud signed but no passkey did is not believed, and is not remembered.
+    #[test]
+    fn kill_off_needs_a_passkey() {
+        let d = tempfile::tempdir().unwrap();
+        let k = SigningKey::from_bytes(&[3u8; 32]);
+        let e = enr(&k);
+        save(d.path(), &e).unwrap();
+        let pk = aineb_core::passkey::TestPasskey::new(9);
+        std::fs::write(d.path().join("cloud-approvers.json"), serde_json::to_vec(&vec![pk.key()]).unwrap()).unwrap();
+        let sig = |on: bool, seq: i64| {
+            let p = KillPayload { v: 1, account: "acc_1".into(), on, seq, issued_at: 0 };
+            serde_json::to_value(Signed::new(&k, "kill", &serde_json::to_vec(&p).unwrap())).unwrap()
+        };
+        assert_eq!(check_kill(d.path(), &e, &json!({ "signed": sig(true, 1) })).unwrap(), (1, true));
+        assert!(check_kill(d.path(), &e, &json!({ "signed": sig(false, 1) })).is_err(), "off without a passkey");
+        let wrong = pk.sign("cloud.example", "https://cloud.example", &aineb_core::passkey::kill_off_challenge("acc_1", 5), 0x05);
+        assert!(check_kill(d.path(), &e, &json!({ "signed": sig(false, 1), "assertion": wrong })).is_err(), "signed for another state");
+        let right = pk.sign("cloud.example", "https://cloud.example", &aineb_core::passkey::kill_off_challenge("acc_1", 1), 0x05);
+        assert_eq!(check_kill(d.path(), &e, &json!({ "signed": sig(false, 1), "assertion": right })).unwrap(), (1, false));
+        let evil = SigningKey::from_bytes(&[4u8; 32]);
+        let p = KillPayload { v: 1, account: "acc_1".into(), on: true, seq: 1, issued_at: 0 };
+        let forged = serde_json::to_value(Signed::new(&evil, "kill", &serde_json::to_vec(&p).unwrap())).unwrap();
+        assert!(check_kill(d.path(), &e, &json!({ "signed": forged })).is_err(), "not the pinned cloud key");
     }
 }

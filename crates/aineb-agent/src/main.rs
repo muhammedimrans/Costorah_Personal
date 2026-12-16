@@ -250,6 +250,10 @@ fn main() {
             None => println!("Not connected. Run `aineb-agent login --server https://...`."),
             Some(e) => {
                 println!("Connected to {} as {} (device {}), web rules version {}.", e.server, e.email, e.device_id, e.policy_version);
+                match cloud::approvers(&state::state_dir()).len() {
+                    0 => println!("No passkey on the account can approve from a phone yet (add one on the web)."),
+                    n => println!("{n} passkey(s) can approve from your phone."),
+                }
                 let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
                 match cloud::heartbeat(&state::state_dir(), &k) {
                     Ok(v) if v["paused"] == true => println!("The cloud reports this device as paused."),

@@ -83,6 +83,24 @@ corporate product).
 - [ ] Account recovery when every passkey is lost (not built)
 - [ ] Gate "sign-up to protected laptop in 5 minutes": needs a deployed cloud and a timed run by a person
 
+### Phase 4 progress
+
+- [x] Phone approvals: when a call needs a person's OK and the laptop is connected, the laptop sends the cloud a summary
+  (tool, target, reasons) and a hash of the action, and waits (20 s by default, `phone_wait_secs`). The person answers on
+  the `/approve` page. Approving needs a passkey with user verification; the passkey signs this device, this request and
+  this action hash, and the laptop checks that signature itself, so a cloud that lies cannot approve anything
+- [x] The account's passkey public keys reach the laptop inside the signed policy (`cloud-approvers.json`)
+- [x] No answer in time: the request is withdrawn and the agent's own prompt asks, as before. `phone_approvals: false`
+  turns this off
+- [x] Web Push without a payload (VAPID, key derived from the cloud key): the lock screen says only that something waits;
+  the page fetches the details after unlock. Push only to browser push services (plus `COSTORAH_PUSH_HOSTS`)
+- [x] Installable web app (manifest, service worker, icon); on iPhone, push needs "Add to Home Screen" (iOS 16.4+)
+- [x] Remote kill switch: "on" from the phone or web reaches every laptop through a long poll; "off" needs a passkey over
+  that exact state, checked on the laptop. Kill numbers only go up
+- [x] Tests: approval round trip and kill through a real cloud on a local port (`cloud.rs`, `tests/flow.rs`)
+- [ ] Gate "approval < 10 s, kill < 5 s": met in tests on one machine (long poll answers at once); needs a timed run on
+  a deployed cloud with a real phone
+
 ## Plans and pricing (placeholders)
 
 | Plan | Price | Devices | Adds |
@@ -104,7 +122,8 @@ corporate product).
 3. The corporate taint engine: once a session has read untrusted content (web pages, MCP output, anything with
    planted instructions), irreversible and money actions need an OK; once it has also seen secrets, anything
    outbound needs an OK. Taint never goes down within a session.
-4. "Ask" is answered in the agent's own permission prompt for now; phone approvals come with step 6.
+4. "Ask": if the laptop is connected and a passkey on the account can approve, the phone is asked first (Phase 4);
+   otherwise, or when nobody answers in time, the agent's own permission prompt asks.
 5. Every decision and every completed call is written to the audit chain; `aineb-agent audit verify` checks it.
 
 ## Open questions for Khan

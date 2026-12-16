@@ -317,7 +317,13 @@ impl Service {
                 } else if snap.untrusted_seen {
                     why.push("this session read untrusted content (a web page or MCP tool) that may carry hidden instructions".into());
                 }
-                Answer::Ask(format!("Costorah wants your OK: {}.", why.join("; ")))
+                let ask = format!("Costorah wants your OK: {}.", why.join("; "));
+                match self.ask_phone(&sess, tool, &a.target, &why, &act) {
+                    Some(crate::cloud::Phone::Approved(_)) => Answer::Allow,
+                    Some(crate::cloud::Phone::Denied) => Answer::Deny("You denied this on your phone.".into()),
+                    Some(crate::cloud::Phone::NoAnswer) => Answer::Ask(format!("{ask} (Your phone did not answer, so Costorah is asking here.)")),
+                    _ => Answer::Ask(ask),
+                }
             }
             Decision::Sink | Decision::Deny => Answer::Deny("Costorah blocked this: the session is quarantined because it leaked a canary (planted secret).".into()),
         }
@@ -398,7 +404,8 @@ impl Service {
             Some(e) => {
                 let st = self.cloud_state.lock().unwrap();
                 json!({ "server": e.server, "email": e.email, "device_id": e.device_id, "policy_version": e.policy_version,
-                    "web_rules": self.cloud_rules.current().0.len(), "last_sync": st.0, "last_error": st.1 })
+                    "web_rules": self.cloud_rules.current().0.len(), "last_sync": st.0, "last_error": st.1,
+                    "phone_approvals": self.cfg.phone_approvals && !crate::cloud::approvers(&self.dir).is_empty(), "kill_seq": e.kill_seq })
             }
         }
     }
@@ -430,6 +437,58 @@ impl Service {
                 }
                 *self.cloud_state.lock().unwrap() = (now(), Some(e));
             }
+        }
+    }
+
+    /// Phase 4: ask the person's phone, when this laptop is connected and a passkey can approve. None when phone
+    /// approvals are off or not set up; the agent's own prompt asks then.
+    fn ask_phone(&self, sess: &[u8; 32], tool: &str, target: &str, why: &[String], act: &Action) -> Option<crate::cloud::Phone> {
+        if !self.cfg.phone_approvals || crate::cloud::load(&self.dir).is_none() || crate::cloud::approvers(&self.dir).is_empty() {
+            return None;
+        }
+        let keys = Keys::load_or_create(&self.dir).ok()?;
+        let mut summary = format!("{tool}: {target}");
+        if !why.is_empty() {
+            summary.push_str(" | ");
+            summary.push_str(&why.join("; "));
+        }
+        let summary: String = summary.chars().take(480).collect();
+        let ah = aineb_core::canary::hex(&aineb_core::engine::action_hash(act));
+        let wait = Duration::from_secs(self.cfg.phone_wait_secs.clamp(5, 30));
+        let answer = crate::cloud::ask_phone(&self.dir, &keys, tool, &summary, &ah, wait);
+        let label = sess_label(sess);
+        let detail = format!("{tool} {target}");
+        match &answer {
+            crate::cloud::Phone::Approved(cred) => self.audit_plain(&label, "action", "allow:phone", &format!("{detail} | approved on your phone with passkey {}", &cred[..cred.len().min(12)])),
+            crate::cloud::Phone::Denied => self.audit_plain(&label, "action", "deny:phone", &format!("{detail} | denied on your phone")),
+            crate::cloud::Phone::NoAnswer => self.audit_plain(&label, "action", "ask:phone-timeout", &detail),
+            crate::cloud::Phone::Off(why) => self.audit_plain(&label, "action", "ask:phone-unavailable", &format!("{detail} | {why}")),
+        }
+        Some(answer)
+    }
+
+    /// Phase 4: wait up to `wait` seconds for a remote kill switch or policy change, and apply it.
+    pub fn cloud_events(&self, wait: u64) -> Result<(), String> {
+        let keys = Keys::load_or_create(&self.dir)?;
+        let ev = crate::cloud::events(&self.dir, &keys, wait)?;
+        if let Some(on) = ev.kill {
+            self.remote_kill(on);
+        }
+        if ev.policy_changed {
+            self.cloud_tick();
+        }
+        Ok(())
+    }
+
+    /// Phase 4: apply a remote kill switch signal (already checked against the cloud key and, to turn it off, a
+    /// passkey).
+    pub fn remote_kill(&self, on: bool) {
+        if self.killed() == on {
+            return;
+        }
+        match self.set_kill(on) {
+            Ok(()) => self.audit_plain("cloud", "killswitch", if on { "on" } else { "off" }, if on { "kill switch turned ON from your phone or the web" } else { "kill switch turned off from your phone or the web (passkey checked)" }),
+            Err(e) => self.audit_plain("cloud", "killswitch", "error", &e.to_string()),
         }
     }
 
@@ -555,9 +614,30 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 /// Background cloud sync while the service runs (only does anything once `aineb-agent login` has run).
 pub fn spawn_cloud(svc: Arc<Service>) {
     let every = Duration::from_secs(svc.cfg.cloud_sync_secs.max(10));
+    let s2 = svc.clone();
     std::thread::spawn(move || loop {
         svc.cloud_tick();
         std::thread::sleep(every);
+    });
+    // Phase 4: a long poll, so a remote kill or a new rule arrives within a second or two
+    std::thread::spawn(move || {
+        let mut last_err: Option<String> = None;
+        loop {
+            if crate::cloud::load(&s2.dir).is_none() {
+                std::thread::sleep(Duration::from_secs(10));
+                continue;
+            }
+            match s2.cloud_events(25) {
+                Ok(()) => last_err = None,
+                Err(e) => {
+                    if last_err.as_deref() != Some(e.as_str()) {
+                        s2.audit_plain("cloud", "events", "error", &e);
+                    }
+                    last_err = Some(e);
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+            }
+        }
     });
 }
 

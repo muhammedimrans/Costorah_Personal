@@ -50,7 +50,7 @@ struct Ctx {
 impl Ctx {
     fn post(&self, path: &str, body: &Value) -> Option<Value> {
         let t = self.token.as_ref()?;
-        match http(&self.cfg.listen, "POST", path, t, &serde_json::to_vec(body).ok()?, Duration::from_secs(20)) {
+        match http(&self.cfg.listen, "POST", path, t, &serde_json::to_vec(body).ok()?, Duration::from_secs(45)) {
             Ok((200, b)) => serde_json::from_slice(&b).ok(),
             _ => None,
         }

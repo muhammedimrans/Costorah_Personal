@@ -54,7 +54,7 @@ pub fn with_hooks(mut settings: Value, exe: &str) -> Value {
     let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
     // no "matcher": the hook runs for every tool, MCP tools included
     hooks.as_object_mut().unwrap().entry("PreToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({
-        "hooks": [{ "type": "command", "command": cmd("pre"), "timeout": 30, "onFailure": "block" }]
+        "hooks": [{ "type": "command", "command": cmd("pre"), "timeout": 60, "onFailure": "block" }]
     }));
     hooks.as_object_mut().unwrap().entry("PostToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({
         "hooks": [{ "type": "command", "command": cmd("post"), "timeout": 30 }]
