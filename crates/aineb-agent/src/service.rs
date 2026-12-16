@@ -259,16 +259,24 @@ impl Service {
         let (user_rules, _) = self.rules.current();
         let (web_rules, _) = self.cloud_rules.current();
         let subject = policy::subject(tool, &tool_input);
-        // the person's local rules and the rules they set on the web: the stricter answer wins
-        let rank = |a: rules::Action| a as u8;
-        let picked = [rules::evaluate(&user_rules, tool, &subject), rules::evaluate(&web_rules, tool, &subject)].into_iter().flatten().max_by_key(|r| rank(r.action));
-        if let Some(r) = picked {
+        // the person's local rules may loosen a built-in "ask"; rules set on the web can only make things stricter,
+        // so a stolen web session or a breached cloud cannot switch protections off (docs/THREAT_MODEL.md)
+        let user_hit = rules::evaluate(&user_rules, tool, &subject);
+        let web_hit = rules::evaluate(&web_rules, tool, &subject);
+        if let Some(r) = &user_hit {
             let before = a.verdict;
             a.verdict = rules::combine(before, Some(r.action));
             if a.verdict > before {
                 a.reasons.push(format!("matches {}", r.reason));
             } else if a.verdict < before {
                 a.reasons.clear();
+            }
+        }
+        if let Some(r) = &web_hit {
+            let before = a.verdict;
+            a.verdict = rules::tighten(before, r.action);
+            if a.verdict > before {
+                a.reasons.push(format!("matches {}", r.reason));
             }
         }
         // spending limits: within the person's limits, a payment needs no prompt; over them, or unreadable, it does
@@ -454,6 +462,8 @@ impl Service {
             summary.push_str(" | ");
             summary.push_str(&why.join("; "));
         }
+        // the cloud keeps only a summary: take secrets out of it first (the phone still signs the exact action hash)
+        let summary = redact_summary(&summary);
         let summary: String = summary.chars().take(480).collect();
         let ah = aineb_core::canary::hex(&aineb_core::engine::action_hash(act));
         let wait = Duration::from_secs(self.cfg.phone_wait_secs.clamp(5, 30));
@@ -721,4 +731,40 @@ pub fn spawn_updates(svc: Arc<Service>) {
             std::thread::sleep(Duration::from_secs(86400));
         }
     });
+}
+
+/// What leaves this laptop for the phone: the summary with every secret the scanner knows (including the low-severity
+/// high-entropy guesses) cut out. When a secret cannot be cut out safely, only the tool name is sent.
+pub fn redact_summary(summary: &str) -> String {
+    let withheld = || format!("{}: [details kept on your laptop because they contain a secret]", summary.split(':').next().unwrap_or("tool"));
+    let mut text = summary.to_string();
+    // the scanner reports one match per rule per pass, so cut and look again until nothing is left
+    for _ in 0..16 {
+        let hits = aineb_core::dlp::scan_secrets(&text, true);
+        if hits.is_empty() {
+            return text;
+        }
+        if hits.iter().any(|h| h.span.is_none()) {
+            return withheld(); // found only after decoding: it cannot be cut out
+        }
+        let mut spans: Vec<(usize, usize, &str)> = hits.iter().filter_map(|h| h.span.map(|(a, b)| (a, b, h.rule))).collect();
+        spans.sort();
+        let mut out = String::new();
+        let mut at = 0;
+        for (a, b, rule) in spans {
+            if b <= at {
+                continue;
+            }
+            let a = a.max(at);
+            if !text.is_char_boundary(a) || !text.is_char_boundary(b) {
+                return withheld();
+            }
+            out.push_str(&text[at..a]);
+            out.push_str(&format!("[REDACTED:{rule}]"));
+            at = b;
+        }
+        out.push_str(&text[at..]);
+        text = out;
+    }
+    withheld()
 }

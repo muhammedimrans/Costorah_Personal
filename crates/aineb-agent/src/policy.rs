@@ -102,6 +102,7 @@ struct Rules {
     secret_file: Regex,
     claude_settings: Regex,
     self_tamper: Regex,
+    local_api: Regex,
 }
 
 fn rules() -> &'static Rules {
@@ -146,6 +147,8 @@ fn rules() -> &'static Rules {
         outbound: re(r"(?i)(?:^|[\s;&|(`])(?:curl|wget|http|https|xh|nc|ncat|netcat|socat|scp|sftp|rsync|ssh|ftp|telnet|aws|gcloud|az|gh|gsutil|rclone)\b|\bgit\s+push\b|\bInvoke-WebRequest\b|\brequests\.(?:post|put|get)\b|\bfetch\(|https?://"),
         credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|[^/\s]*\.pem)\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|\.password-store/"),
         secret_file: re(r"(?i)(?:^|[\s/'\x22=@])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
+        // the local service's own API (its token header or its loopback port): only the person's own tools use it
+        local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
         claude_settings: re(r"\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/"),
         self_tamper: re(r"\baineb-agent\s+(?:uninstall|kill\s+--off|resume|service\s+(?:stop|uninstall))\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
     })
@@ -247,6 +250,9 @@ fn assess_bash(cmd: &str, p: &Protected) -> Assessment {
     if r.self_tamper.is_match(cmd) {
         a.raise(Verdict::Deny, "tries to stop or remove Costorah");
     }
+    if r.local_api.is_match(cmd) {
+        a.raise(Verdict::Deny, "calls Costorah's local service directly; an agent may not change its guardrails");
+    }
     if r.claude_settings.is_match(cmd) && Regex::new(r">|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bjq\b[^|]*>|\bpython|\bnode\b|\bperl\b").unwrap().is_match(cmd) {
         a.raise(Verdict::Ask, "may change Claude Code settings, which is where Costorah's hooks are registered");
     }
@@ -326,6 +332,12 @@ pub fn subject(tool: &str, input: &Value) -> String {
     }
 }
 
+/// Costorah's own files an agent may not even read: the device key, the secrets and the local service token.
+fn is_secret_state_file(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_ascii_lowercase();
+    path.contains("secrets") || name.starts_with("device.key") || name == "token" || name.starts_with("token.") || name.ends_with(".tmp")
+}
+
 pub fn assess(tool: &str, input: &Value, p: &Protected) -> Assessment {
     match tool {
         "Bash" | "BashOutput" | "PowerShell" => assess_bash(&s(input, "command"), p),
@@ -333,8 +345,9 @@ pub fn assess(tool: &str, input: &Value, p: &Protected) -> Assessment {
             let path = s(input, "file_path");
             let mut a = Assessment::new(Effect::Read, path.clone());
             path_checks(&mut a, &path, false, p);
-            // reading Costorah's own files is harmless; only writing them is refused
-            if a.verdict == Verdict::Deny && p.mentions(&path) && !path.contains("secrets") && !path.contains("device.key") {
+            // reading Costorah's own files is harmless; only writing them is refused. The keys, the secrets and the
+            // local service token stay unreadable: with the token an agent could switch the guardrails off.
+            if a.verdict == Verdict::Deny && p.mentions(&path) && !is_secret_state_file(&path) {
                 a.verdict = Verdict::Allow;
                 a.reasons.clear();
             }
@@ -342,7 +355,12 @@ pub fn assess(tool: &str, input: &Value, p: &Protected) -> Assessment {
         }
         "Grep" | "Glob" | "LS" => {
             let path = format!("{} {}", s(input, "path"), s(input, "pattern"));
-            Assessment::new(Effect::Read, short(&path))
+            let mut a = Assessment::new(Effect::Read, short(&path));
+            // Grep prints file contents: inside Costorah's folder that would show the token and the keys
+            if tool == "Grep" && p.mentions(&s(input, "path")) {
+                a.raise(Verdict::Deny, "searches inside Costorah's own files, which hold its keys and token");
+            }
+            a
         }
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
             let path = if input.get("notebook_path").is_some() { s(input, "notebook_path") } else { s(input, "file_path") };

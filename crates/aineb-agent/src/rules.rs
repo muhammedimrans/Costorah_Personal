@@ -108,6 +108,16 @@ pub fn evaluate<'a>(rules: &'a [Rule], tool: &str, subject: &str) -> Option<&'a 
 }
 
 /// Apply the person's verdict to the built-in one.
+/// A web rule: it can raise the verdict (ask, deny) but never lower it.
+pub fn tighten(builtin: Verdict, web: Action) -> Verdict {
+    let w = match web {
+        Action::Deny => Verdict::Deny,
+        Action::Ask => Verdict::Ask,
+        Action::Allow => Verdict::Allow,
+    };
+    builtin.max(w)
+}
+
 pub fn combine(builtin: Verdict, user: Option<Action>) -> Verdict {
     match (builtin, user) {
         (Verdict::Deny, _) => Verdict::Deny,

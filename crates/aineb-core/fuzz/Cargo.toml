@@ -1,0 +1,63 @@
+# Fuzz targets for the parsers and signature checks that read untrusted input. Needs a nightly compiler:
+#   cargo install cargo-fuzz
+#   cargo +nightly fuzz run http_request -- -max_total_time=300
+# Targets: http_request (local service's HTTP parser), strict_json, mcp_request (MCP proxy), passkey_verify (a forged
+# assertion must never verify), signed_open (a signed policy must not open with the wrong key), dlp_scan.
+[package]
+name = "aineb-core-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+aineb-core = { path = ".." }
+serde_json = "1"
+
+# keep the fuzz crate out of the main workspace
+[workspace]
+
+[[bin]]
+name = "http_request"
+path = "fuzz_targets/http_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "strict_json"
+path = "fuzz_targets/strict_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_request"
+path = "fuzz_targets/mcp_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "passkey_verify"
+path = "fuzz_targets/passkey_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signed_open"
+path = "fuzz_targets/signed_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dlp_scan"
+path = "fuzz_targets/dlp_scan.rs"
+test = false
+doc = false
+bench = false

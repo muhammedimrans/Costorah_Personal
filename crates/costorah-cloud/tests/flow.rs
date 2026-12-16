@@ -541,13 +541,17 @@ async fn plans_checkout_and_webhooks() {
 
     // webhooks: forged ones are refused
     let done = json!({ "id": "evt_1", "type": "checkout.session.completed", "livemode": false,
-        "data": { "object": { "client_reference_id": account, "customer": "cus_1", "subscription": "sub_1", "metadata": { "plan": "pro", "account": account } } } });
+        "data": { "object": { "client_reference_id": account, "customer": "cus_1", "subscription": "sub_1", "payment_status": "paid", "metadata": { "plan": "pro", "account": account } } } });
     let bad = t.app.clone().oneshot(Request::builder().method("POST").uri("/v1/stripe/webhook").header("stripe-signature", "t=1,v1=00").body(Body::from(done.to_string())).unwrap()).await.unwrap();
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
     let mut live = done.clone();
     live["id"] = json!("evt_live");
     live["livemode"] = json!(true);
     assert_eq!(hook(&mut t, live).await.0, StatusCode::BAD_REQUEST, "live event on a test server");
+    let mut unpaid = done.clone();
+    unpaid["id"] = json!("evt_unpaid");
+    unpaid["data"]["object"]["payment_status"] = json!("unpaid");
+    assert_eq!(hook(&mut t, unpaid).await.1["handled"], false, "a checkout that is not paid yet grants nothing");
     let (s, v) = hook(&mut t, done.clone()).await;
     assert_eq!((s, v["handled"].as_bool()), (StatusCode::OK, Some(true)));
     assert_eq!(hook(&mut t, done).await.1["duplicate"], true);

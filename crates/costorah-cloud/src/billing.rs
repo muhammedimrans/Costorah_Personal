@@ -311,7 +311,11 @@ async fn webhook(State(st): St, headers: HeaderMap, body: Bytes) -> R<Json<Value
         "checkout.session.completed" => {
             let account = o["client_reference_id"].as_str().or(o["metadata"]["account"].as_str()).unwrap_or("");
             let plan = o["metadata"]["plan"].as_str().and_then(Plan::parse).filter(|p| p.phone());
+            // a checkout can complete before the money arrives (bank debits): only grant the plan once it is paid,
+            // or when nothing is due yet (a trial). The subscription events below then keep it current.
+            let paid = matches!(o["payment_status"].as_str(), Some("paid" | "no_payment_required"));
             match plan {
+                Some(_) if !paid => false,
                 Some(plan) if !account.is_empty() => {
                     c.execute(
                         "UPDATE accounts SET plan=?1, plan_status='active', stripe_customer=?2, stripe_sub=?3 WHERE id=?4",
