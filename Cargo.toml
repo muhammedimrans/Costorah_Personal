@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aineb-core", "crates/aineb-agent"]
+members = ["crates/aineb-core", "crates/aineb-agent", "crates/costorah-cloud"]
 
 [workspace.package]
 version = "0.1.0"
