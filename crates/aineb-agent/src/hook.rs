@@ -1,0 +1,99 @@
+//! The hook program Claude Code runs before and after every tool call: `aineb-agent hook claude-code pre|post`.
+//!
+//! Field names checked against https://code.claude.com/docs/en/hooks (2026-12-16):
+//!   input (stdin):  session_id, transcript_path, cwd, permission_mode, hook_event_name, tool_name, tool_input,
+//!                   tool_use_id (PostToolUse adds the tool's output; we read `tool_response`, see service.rs)
+//!   output (stdout, exit 0): {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+//!                   "permissionDecision": "allow"|"deny"|"ask", "permissionDecisionReason": "..."}}
+//!   A "deny" holds in every permission mode, bypassPermissions included. An "allow" skips Claude Code's own
+//!   prompt but not its deny rules. Exiting 0 with no output leaves the normal permission flow alone, which is
+//!   what we do when Costorah has no objection (unless auto_allow is on).
+//!
+//! If the local service cannot be reached the hook never allows silently: it answers "ask" (or "deny" with
+//! fail_mode = deny). The hook itself never exits non-zero; the installer also sets `"onFailure": "block"` so a
+//! crash or a timeout blocks the call (Claude Code 2.1.295 or later).
+
+use crate::state::{self, Config, FailMode};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
+
+pub fn http(addr: &str, method: &str, path: &str, token: &str, body: &[u8], timeout: Duration) -> Result<(u16, Vec<u8>), String> {
+    let sa: SocketAddr = addr.parse().map_err(|e| format!("bad address {addr}: {e}"))?;
+    let mut s = TcpStream::connect_timeout(&sa, Duration::from_millis(1500)).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(timeout)).ok();
+    s.set_write_timeout(Some(timeout)).ok();
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nx-costorah-token: {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
+    s.write_all(body).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("bad response")?;
+    let status_line = String::from_utf8_lossy(&buf[..buf[..split].iter().position(|&c| c == b'\r').unwrap_or(split)]).to_string();
+    let code = status_line.split(' ').nth(1).and_then(|c| c.parse().ok()).ok_or("bad status")?;
+    Ok((code, buf[split + 4..].to_vec()))
+}
+
+pub fn read_token() -> Result<String, String> {
+    let p = state::state_dir().join("token");
+    std::fs::read_to_string(&p).map(|s| s.trim().to_string()).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// Map the service's answer to Claude Code's PreToolUse output. None = print nothing (no objection).
+pub fn claude_output(decision: &str, reason: &str) -> Option<Value> {
+    let d = match decision {
+        "allow" | "deny" | "ask" => decision,
+        "none" => return None,
+        _ => "ask",
+    };
+    Some(json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": d,
+        "permissionDecisionReason": reason,
+    }}))
+}
+
+fn unreachable_answer(cfg: &Config, why: &str) -> Option<Value> {
+    match cfg.fail_mode {
+        FailMode::Ask => claude_output("ask", &format!("Costorah is not running ({why}), so this needs your OK. Start it with `aineb-agent serve`.")),
+        FailMode::Deny => claude_output("deny", &format!("Costorah is not running ({why}) and is set to block tool calls until it is back.")),
+    }
+}
+
+/// Run the hook: read stdin, ask the service, print the answer. Always exits 0.
+pub fn run(agent: &str, event: &str) {
+    let mut input = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut input);
+    let cfg = Config::load(&state::state_dir());
+    let path = match (agent, event) {
+        ("claude-code", "pre") => "/v1/claude-code/pre-tool-use",
+        ("claude-code", "post") => "/v1/claude-code/post-tool-use",
+        _ => {
+            eprintln!("unknown hook {agent} {event}");
+            return;
+        }
+    };
+    let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &input, Duration::from_secs(20)));
+    if event == "post" {
+        // PostToolUse cannot un-run a tool; nothing to print. Failures are logged to stderr only.
+        if let Err(e) = result {
+            eprintln!("costorah: could not record tool output: {e}");
+        }
+        return;
+    }
+    let out = match result {
+        Ok((200, body)) => match serde_json::from_slice::<Value>(&body) {
+            Ok(v) => claude_output(v["decision"].as_str().unwrap_or("ask"), v["reason"].as_str().unwrap_or("")),
+            Err(_) => unreachable_answer(&cfg, "bad answer"),
+        },
+        Ok((code, _)) => unreachable_answer(&cfg, &format!("HTTP {code}")),
+        Err(e) => unreachable_answer(&cfg, &e),
+    };
+    if let Some(v) = out {
+        println!("{v}");
+    }
+}

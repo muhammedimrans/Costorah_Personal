@@ -1,0 +1,298 @@
+//! The local service: the corporate taint/approval engine, run on the person's laptop, answering one question per
+//! tool call ("may this run?") and recording what happened in the signed audit chain.
+//!
+//! HTTP on loopback only (default 127.0.0.1:7460). Every request must carry `x-costorah-token`, read from the
+//! 0600 token file, so other users on the machine (and web pages, which cannot set that header cross-origin
+//! without a preflight we never answer) cannot talk to it.
+//!
+//!   POST /v1/claude-code/pre-tool-use    body = Claude Code's PreToolUse hook input  -> {decision, reason}
+//!   POST /v1/claude-code/post-tool-use   body = Claude Code's PostToolUse hook input -> {tainted, sensitive}
+//!   GET  /v1/status                      kill switch, sessions, audit size
+//!   POST /v1/kill   {"on": true|false}   the kill switch
+//!   GET  /v1/audit?n=50                  the last n audit records, plain language
+
+use crate::auditstore::{self, Store};
+use crate::policy::{self, Protected, Verdict};
+use crate::state::{kill_path, Config, Keys};
+use aineb_core::engine::{Action, Engine};
+use aineb_core::httpx::{read_request, write_response, Limits, Request};
+use aineb_core::taint::Decision;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::BufReader;
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MAX_CONNS: usize = 32;
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// What the hook should tell the agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// no objection: leave it to the agent's own permission prompts (or "allow" when auto_allow is on)
+    NoObjection,
+    Allow,
+    Ask(String),
+    Deny(String),
+}
+
+impl Answer {
+    pub fn to_json(&self) -> Value {
+        match self {
+            Answer::NoObjection => json!({ "decision": "none", "reason": "" }),
+            Answer::Allow => json!({ "decision": "allow", "reason": "Costorah: no objection" }),
+            Answer::Ask(r) => json!({ "decision": "ask", "reason": r }),
+            Answer::Deny(r) => json!({ "decision": "deny", "reason": r }),
+        }
+    }
+}
+
+pub struct Service {
+    pub dir: PathBuf,
+    pub cfg: Config,
+    engine: Engine,
+    store: Mutex<Store>,
+    protected: Protected,
+    killed: AtomicBool,
+    token: String,
+}
+
+fn session_key(agent: &str, session_id: &str) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(b"costorah-session-v1\0");
+    h.update(agent.as_bytes());
+    h.update([0u8]);
+    h.update(session_id.as_bytes());
+    h.finalize().into()
+}
+
+fn sess_label(k: &[u8; 32]) -> String {
+    aineb_core::canary::hex(&k[..4])
+}
+
+impl Service {
+    pub fn open(dir: PathBuf, cfg: Config) -> Result<Service, String> {
+        let keys = Keys::load_or_create(&dir)?;
+        let (store, log) = Store::open(&dir, keys.device.clone(), keys.mac_key)?;
+        // no approver keys yet: approvals happen in the agent's own prompt until phone approvals (cloud) exist
+        let engine = Engine::new(HashMap::new(), keys.canary_key, log, keys.honey_key, Box::new(|_| Vec::new()));
+        let killed = kill_path(&dir).exists();
+        let protected = Protected { state_dir: dir.to_string_lossy().into_owned() };
+        let svc = Service { dir, cfg, engine, store: Mutex::new(store), protected, killed: AtomicBool::new(killed), token: keys.token };
+        svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {})", if killed { "ON" } else { "off" }));
+        Ok(svc)
+    }
+
+    fn persist(&self) {
+        let mut st = self.store.lock().unwrap();
+        let mut log = self.engine.audit.lock().unwrap();
+        if let Err(e) = st.persist(&mut log) {
+            eprintln!("costorah: audit write failed: {e}");
+        }
+    }
+
+    fn audit_plain(&self, actor: &str, action: &str, decision: &str, detail: &str) {
+        self.engine.audit.lock().unwrap().append(now(), actor, action, decision, detail.as_bytes());
+        self.persist();
+    }
+
+    pub fn killed(&self) -> bool {
+        self.killed.load(SeqCst)
+    }
+
+    pub fn set_kill(&self, on: bool) -> std::io::Result<()> {
+        let p = kill_path(&self.dir);
+        if on {
+            crate::state::write_private(&p, format!("{}\n", now()).as_bytes())?;
+        } else if p.exists() {
+            std::fs::remove_file(&p)?;
+        }
+        self.killed.store(on, SeqCst);
+        self.audit_plain("person", "killswitch", if on { "on" } else { "off" }, if on { "Kill switch turned ON: every tool call is refused" } else { "Kill switch turned off" });
+        let mut st = self.store.lock().unwrap();
+        let _ = st.checkpoint(&self.engine.audit.lock().unwrap());
+        Ok(())
+    }
+
+    /// PreToolUse: decide one tool call.
+    pub fn pre_tool_use(&self, agent: &str, input: &Value) -> Answer {
+        let tool = input.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
+        let session_id = input.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
+        let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
+        let sess = session_key(agent, session_id);
+        let a = policy::assess(tool, &tool_input, &self.protected);
+        let detail = format!("{tool} {}", a.target);
+
+        if self.killed() {
+            self.audit_plain(&sess_label(&sess), "action", "deny:killswitch", &detail);
+            return Answer::Deny("Costorah kill switch is on: no tool may run. Turn it off with `aineb-agent kill --off`.".into());
+        }
+        if a.verdict == Verdict::Deny {
+            self.audit_plain(&sess_label(&sess), "action", "deny:rule", &format!("{detail} | {}", a.reasons.join("; ")));
+            return Answer::Deny(format!("Costorah blocked this: it {}.", a.reasons.join("; ")));
+        }
+        let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
+        let out = self.engine.authorize_with(sess, &act, None, now(), a.verdict == Verdict::Ask);
+        self.persist();
+        let snap = self.engine.session_snapshot(&sess);
+        match out.decision {
+            Decision::Allow if self.cfg.auto_allow => Answer::Allow,
+            Decision::Allow => Answer::NoObjection,
+            Decision::StepUp => {
+                let mut why: Vec<String> = a.reasons.iter().map(|r| format!("this {r}")).collect();
+                if snap.untrusted_seen && snap.sensitive_seen {
+                    why.push("this session read untrusted content (a web page or MCP tool) and also secrets, so anything that can send data out needs your OK".into());
+                } else if snap.untrusted_seen {
+                    why.push("this session read untrusted content (a web page or MCP tool) that may carry hidden instructions".into());
+                }
+                Answer::Ask(format!("Costorah wants your OK: {}.", why.join("; ")))
+            }
+            Decision::Sink | Decision::Deny => Answer::Deny("Costorah blocked this: the session is quarantined because it leaked a canary (planted secret).".into()),
+        }
+    }
+
+    /// PostToolUse: the call ran. Record what came back: untrusted text with planted instructions taints the
+    /// session; secrets in the output mark it as having seen sensitive data.
+    pub fn post_tool_use(&self, agent: &str, input: &Value) -> Value {
+        let tool = input.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
+        let session_id = input.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
+        let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
+        let sess = session_key(agent, session_id);
+        // GUESS (not confirmed in the docs we could read): the output is in `tool_response`. Read the other likely
+        // names too, and fall back to scanning the whole input minus the call itself.
+        let resp = ["tool_response", "tool_result", "tool_output"].iter().find_map(|k| input.get(*k)).cloned().unwrap_or_else(|| {
+            let mut c = input.clone();
+            if let Some(o) = c.as_object_mut() {
+                for k in ["tool_input", "transcript_path", "cwd", "session_id"] {
+                    o.remove(k);
+                }
+            }
+            c
+        });
+        let text = match &resp {
+            Value::String(s) => s.clone(),
+            v => v.to_string(),
+        };
+        let inj = aineb_core::dlp::scan_injection(&text);
+        let inj_high: Vec<_> = inj.iter().filter(|h| h.severity == aineb_core::dlp::Severity::High).collect();
+        let from_outside = policy::untrusted_source(tool) && (self.cfg.mcp_untrusted || !tool.starts_with("mcp__"));
+        let untrusted = from_outside || !inj_high.is_empty();
+        let secrets = aineb_core::dlp::scan_secrets(&text, false).iter().any(|h| h.severity == aineb_core::dlp::Severity::High);
+        let a = policy::assess(tool, &tool_input, &self.protected);
+        let sensitive = secrets || a.sensitive_read;
+        if untrusted || sensitive {
+            self.engine.on_tool_response(sess, untrusted, sensitive, now());
+        }
+        let mut note = format!("{tool} {}", a.target);
+        if !inj_high.is_empty() {
+            let mut ids: Vec<_> = inj_high.iter().map(|h| h.rule).collect();
+            ids.dedup();
+            note.push_str(&format!(" | output looked like a prompt injection ({})", ids.join(", ")));
+        }
+        self.audit_plain(&sess_label(&sess), "ran", if untrusted { "tainted" } else { "ok" }, &note);
+        json!({ "tainted": untrusted, "injection": !inj_high.is_empty(), "sensitive": sensitive })
+    }
+
+    pub fn status(&self) -> Value {
+        let n = self.engine.audit.lock().unwrap().len();
+        json!({
+            "kill_switch": self.killed(),
+            "sessions_with_state": self.engine.stored_sessions(),
+            "audit_records": n,
+            "state_dir": self.dir,
+            "auto_allow": self.cfg.auto_allow,
+        })
+    }
+
+    pub fn recent(&self, n: usize) -> Value {
+        let lines = auditstore::read_lines(&self.dir.join("audit.jsonl")).unwrap_or_default();
+        let start = lines.len().saturating_sub(n);
+        Value::Array(lines[start..].iter().map(|l| json!({ "seq": l.seq, "ts": l.ts, "session": l.actor, "what": l.action, "decision": l.decision, "detail": l.detail })).collect())
+    }
+
+    fn route(&self, req: &Request) -> (u16, Value) {
+        let tok = req.headers.iter().find(|(k, _)| k == "x-costorah-token").map(|(_, v)| v.as_str()).unwrap_or("");
+        if !ct_eq(tok.as_bytes(), self.token.as_bytes()) {
+            return (401, json!({ "error": "missing or wrong x-costorah-token" }));
+        }
+        let path = req.target.split('?').next().unwrap_or("");
+        let body = || serde_json::from_slice::<Value>(&req.body).map_err(|_| (400, json!({ "error": "body must be JSON" })));
+        match (req.method.as_str(), path) {
+            ("POST", "/v1/claude-code/pre-tool-use") => match body() {
+                Ok(v) => (200, self.pre_tool_use("claude-code", &v).to_json()),
+                Err(e) => e,
+            },
+            ("POST", "/v1/claude-code/post-tool-use") => match body() {
+                Ok(v) => (200, self.post_tool_use("claude-code", &v)),
+                Err(e) => e,
+            },
+            ("GET", "/v1/status") => (200, self.status()),
+            ("POST", "/v1/kill") => match body() {
+                Ok(v) => {
+                    let on = v.get("on").and_then(|x| x.as_bool()).unwrap_or(true);
+                    match self.set_kill(on) {
+                        Ok(()) => (200, json!({ "kill_switch": on })),
+                        Err(e) => (500, json!({ "error": e.to_string() })),
+                    }
+                }
+                Err(e) => e,
+            },
+            ("GET", "/v1/audit") => {
+                let n = req.target.split("n=").nth(1).and_then(|s| s.split('&').next()).and_then(|s| s.parse().ok()).unwrap_or(50usize).min(10_000);
+                (200, self.recent(n))
+            }
+            _ => (404, json!({ "error": "not found" })),
+        }
+    }
+
+    fn handle(&self, s: TcpStream) {
+        let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+        let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
+        let mut w = match s.try_clone() {
+            Ok(w) => w,
+            Err(_) => return,
+        };
+        let mut r = BufReader::new(s);
+        let lim = Limits { max_body: 4 << 20, ..Limits::default() };
+        let (code, v) = match read_request(&mut r, &lim) {
+            Ok(req) => self.route(&req),
+            Err(e) => (400, json!({ "error": format!("{e:?}") })),
+        };
+        let body = serde_json::to_vec(&v).unwrap();
+        let _ = write_response(&mut w, code, &[("content-type".into(), "application/json".into())], &body, false);
+    }
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() || a.is_empty() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+pub fn serve(svc: Arc<Service>, listener: TcpListener) {
+    let active = Arc::new(AtomicUsize::new(0));
+    for conn in listener.incoming() {
+        let Ok(s) = conn else { continue };
+        // loopback only, whatever address the listener was given
+        if !s.peer_addr().map(|a| a.ip().is_loopback()).unwrap_or(false) {
+            continue;
+        }
+        if active.load(SeqCst) >= MAX_CONNS {
+            continue;
+        }
+        active.fetch_add(1, SeqCst);
+        let (svc, active) = (svc.clone(), active.clone());
+        std::thread::spawn(move || {
+            svc.handle(s);
+            active.fetch_sub(1, SeqCst);
+        });
+    }
+}

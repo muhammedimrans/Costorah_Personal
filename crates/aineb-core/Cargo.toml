@@ -1,0 +1,15 @@
+[package]
+name = "aineb-core"
+version.workspace = true
+edition.workspace = true
+description = "Costorah decision engine (taint, approvals, DLP, canaries, MCP pinning, signed audit), copied from the corporate AINEB crate"
+
+[dependencies]
+ed25519-dalek = { version = "=2.1.1", features = ["rand_core"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = { version = "1", features = ["use-std"] }
+base64 = "0.22"
+sha2 = "0.10"
+hmac = "0.12"
+regex = "1"

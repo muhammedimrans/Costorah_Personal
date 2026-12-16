@@ -1,0 +1,163 @@
+//! Where the agent keeps its state, and the keys in it. Everything stays on this computer.
+//!
+//!   macOS: ~/Library/Application Support/Costorah
+//!   Linux: $XDG_DATA_HOME/costorah, else ~/.local/share/costorah
+//!   override: COSTORAH_HOME
+//!
+//! Directory mode 0700, files 0600. Files:
+//!   device.key       Ed25519 seed: signs audit checkpoints (later: enrolls this device with the cloud account)
+//!   secrets.json     HMAC key for audit details, canary and honeypot keys, the local API token
+//!   audit.jsonl      the audit chain, one record per line, with its plain-language detail
+//!   checkpoints.jsonl signed checkpoints over the chain
+//!   killswitch       present = every tool call is refused
+//!   config.json      optional settings (see `Config`)
+
+use ed25519_dalek::SigningKey;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:7460";
+
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub fn state_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("COSTORAH_HOME") {
+        return PathBuf::from(d);
+    }
+    if cfg!(target_os = "macos") {
+        return home().join("Library/Application Support/Costorah");
+    }
+    match std::env::var_os("XDG_DATA_HOME") {
+        Some(x) if !x.is_empty() => PathBuf::from(x).join("costorah"),
+        _ => home().join(".local/share/costorah"),
+    }
+}
+
+#[cfg(unix)]
+fn set_mode(p: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode))
+}
+
+pub fn ensure_dir(d: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(d)?;
+    set_mode(d, 0o700)
+}
+
+/// Write a private file atomically (temp file + rename), mode 0600 from the start.
+pub fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = p.with_extension("tmp");
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    fs::rename(&tmp, p)
+}
+
+fn hex(b: &[u8]) -> String {
+    aineb_core::canary::hex(b)
+}
+pub fn unhex32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut o = [0u8; 32];
+    for i in 0..32 {
+        o[i] = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(o)
+}
+fn rand32() -> [u8; 32] {
+    let mut b = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    b
+}
+
+#[derive(Serialize, Deserialize)]
+struct SecretsFile {
+    mac_key: String,
+    canary_key: String,
+    honey_key: String,
+    token: String,
+}
+
+pub struct Keys {
+    pub device: SigningKey,
+    pub mac_key: [u8; 32],
+    pub canary_key: [u8; 32],
+    pub honey_key: [u8; 32],
+    /// shared with the hook through `token` (0600): only the person's own processes can read it
+    pub token: String,
+}
+
+impl Keys {
+    pub fn load_or_create(dir: &Path) -> Result<Keys, String> {
+        ensure_dir(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let dk = dir.join("device.key");
+        let device = match fs::read(&dk) {
+            Ok(b) if b.len() == 32 => SigningKey::from_bytes(&b.try_into().unwrap()),
+            Ok(_) => return Err(format!("{} is not a 32-byte key", dk.display())),
+            Err(_) => {
+                let seed = rand32();
+                write_private(&dk, &seed).map_err(|e| e.to_string())?;
+                SigningKey::from_bytes(&seed)
+            }
+        };
+        let sp = dir.join("secrets.json");
+        let sec: SecretsFile = match fs::read(&sp) {
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", sp.display()))?,
+            Err(_) => {
+                let s = SecretsFile { mac_key: hex(&rand32()), canary_key: hex(&rand32()), honey_key: hex(&rand32()), token: hex(&rand32()) };
+                write_private(&sp, &serde_json::to_vec_pretty(&s).unwrap()).map_err(|e| e.to_string())?;
+                write_private(&dir.join("token"), s.token.as_bytes()).map_err(|e| e.to_string())?;
+                s
+            }
+        };
+        let k = |s: &str| unhex32(s).ok_or_else(|| format!("{}: bad key", sp.display()));
+        Ok(Keys { device, mac_key: k(&sec.mac_key)?, canary_key: k(&sec.canary_key)?, honey_key: k(&sec.honey_key)?, token: sec.token })
+    }
+}
+
+/// What the hook does when the agent cannot be reached.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FailMode {
+    /// ask the person through the agent's own permission prompt (default: never allow silently)
+    #[default]
+    Ask,
+    /// refuse every tool call until the agent is back
+    Deny,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Config {
+    pub listen: String,
+    pub fail_mode: FailMode,
+    /// false (default): a call Costorah has no objection to is left to the agent's own permission prompts.
+    /// true: Costorah answers "allow", which skips the agent's prompt for that call.
+    pub auto_allow: bool,
+    /// treat output of every MCP tool as untrusted (may carry prompt injection). Default true.
+    pub mcp_untrusted: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true }
+    }
+}
+
+impl Config {
+    pub fn load(dir: &Path) -> Config {
+        fs::read(dir.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+}
+
+pub fn kill_path(dir: &Path) -> PathBuf {
+    dir.join("killswitch")
+}
