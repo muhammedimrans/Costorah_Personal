@@ -117,6 +117,20 @@ corporate product).
 - [ ] Website (hosting and domain are Khan's choice); legal review; prices
 - [ ] Gate: external penetration test (Khan arranges it; the threat model is its input)
 
+### Phase 6 progress
+
+- [x] Invite-only sign-up for the private beta (`COSTORAH_SIGNUP=invite`), invite codes made, listed and stopped with
+  `costorah-cloud invite ...`, stored hashed with uses and an expiry; `closed` pauses new sign-ups
+- [x] `costorah-cloud stats`: counts for watching the beta (no addresses)
+- [x] `aineb-agent doctor`: checks the state folder, key, service, login service, rules, Claude Code and Cursor hooks
+  (including hooks that point at a moved binary), MCP wrapping, the cloud and updates, and gives the fix for each
+- [x] Local false-alarm tracking: `aineb-agent stats`, `aineb-agent false-alarm`, a "Not needed" button and a
+  questions-per-200-calls figure on the dashboard; `aineb-agent report` prints counts for beta feedback (never sent)
+- [x] Open sign-up with Free and Pro: `COSTORAH_SIGNUP=open`, and Power is sold only when its Stripe price is set
+- [x] Beta and launch checklist (`docs/LAUNCH.md`)
+- [ ] Run the beta: testers, feedback form, four weeks, fixes (Khan picks the testers)
+- [ ] Gate: public launch on macOS and Linux
+
 ## Plans and pricing (placeholders)
 
 | Plan | Price | Devices | Adds |

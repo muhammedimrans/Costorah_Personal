@@ -2,6 +2,7 @@
 
 mod auditstore;
 mod cloud;
+mod doctor;
 mod hook;
 mod install;
 mod keystore;
@@ -11,6 +12,7 @@ mod rules;
 mod service;
 mod spend;
 mod state;
+mod stats;
 mod update;
 
 use serde_json::Value;
@@ -42,6 +44,10 @@ USAGE:
   aineb-agent cloud status|sync           the connection, and fetch rules set on the web now
   aineb-agent update [--check]            install the newest signed release (or only say whether there is one)
   aineb-agent version                     this version
+  aineb-agent doctor                      check the install and say how to fix what is wrong
+  aineb-agent stats [DAYS]                how often Costorah asked or blocked (default: last 7 days)
+  aineb-agent false-alarm [last|N]        mark a question as not needed (N from `aineb-agent log`); kept locally
+  aineb-agent report [DAYS]               a summary for beta feedback (counts only); printed, never sent
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
   aineb-agent hook cursor EVENT           (run by Cursor)
   aineb-agent mcp run --name N -- CMD...  (run by your agent instead of the MCP server)
@@ -223,7 +229,7 @@ fn main() {
                     Some((h, rest)) if h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()) => rest,
                     _ => l.detail.as_str(),
                 };
-                println!("{:>8}  {:<9} {:<18} {}", when(l.ts), l.actor, format!("{} {}", l.action, l.decision), detail);
+                println!("#{:<6} {:>8}  {:<9} {:<18} {}", l.seq, when(l.ts), l.actor, format!("{} {}", l.action, l.decision), detail);
             }
         }
         ["audit", "verify"] => {
@@ -292,6 +298,54 @@ fn main() {
                 Ok(cloud::Synced::Applied(v)) => println!("Applied web rules version {v}."),
                 Ok(cloud::Synced::Unchanged(v)) => println!("Web rules are up to date (version {v})."),
                 Err(e) => die(&e),
+            }
+        }
+        ["doctor"] => {
+            let dir = state::state_dir();
+            let cfg = state::Config::load(&dir);
+            let status = call("GET", "/v1/status", b"");
+            let cloud = cloud::load(&dir).map(|_| state::Keys::load_or_create(&dir).and_then(|k| cloud::heartbeat(&dir, &k)));
+            let exe_path = std::env::current_exe().and_then(|p| p.canonicalize()).ok();
+            let ctx = doctor::Ctx {
+                dir: dir.clone(),
+                exe: exe(),
+                claude_settings: install::claude_settings_path(),
+                cursor_hooks: install::cursor_hooks_path(),
+                mcp_files: mcpproxy::config_files(),
+                service_file: install::service_path(),
+                status,
+                cloud,
+                release_key: update::built_in_key().is_some() && cfg.update_check,
+                managed_by: exe_path.as_deref().and_then(update::managed_by),
+            };
+            let checks = doctor::checks(&ctx);
+            print!("{}", doctor::render(&checks));
+            if checks.iter().any(|c| c.level == doctor::Level::Fail) {
+                std::process::exit(1);
+            }
+        }
+        ["stats"] | ["stats", _] | ["report"] | ["report", _] => {
+            let days: u64 = a.get(1).map(|d| d.parse().unwrap_or_else(|_| die("give the number of days, e.g. 7"))).unwrap_or(7).clamp(1, 365);
+            let dir = state::state_dir();
+            let lines = auditstore::read_lines(&dir.join("audit.jsonl")).unwrap_or_else(|e| die(&e));
+            let s = stats::compute(&lines, &stats::read_false_alarms(&dir), service::now(), days);
+            if a[0] == "stats" {
+                print!("{}", stats::render(&s));
+            } else {
+                let has = |p: std::path::PathBuf, m: &str| std::fs::read_to_string(p).map(|t| t.contains(m)).unwrap_or(false);
+                let agents = [("claude-code", has(install::claude_settings_path(), " hook claude-code ")), ("cursor", has(install::cursor_hooks_path(), " hook cursor "))];
+                print!("{}", stats::report(&s, &agents, cloud::load(&dir).is_some()));
+            }
+        }
+        ["false-alarm"] | ["false-alarm", _] => {
+            let which = a.get(1).copied().unwrap_or("last");
+            let dir = state::state_dir();
+            let lines = auditstore::read_lines(&dir.join("audit.jsonl")).unwrap_or_else(|e| die(&e));
+            let f = stats::mark(&dir, &lines, which, service::now()).unwrap_or_else(|e| die(&e));
+            println!("Marked #{} ({}) as not needed. Thank you: this stays on this laptop and shows in `aineb-agent stats`.", f.seq, f.pattern);
+            let detail = lines.iter().find(|l| l.seq == f.seq).map(|l| l.detail.as_str()).unwrap_or("");
+            if let Some(r) = stats::suggested_rule(detail) {
+                println!("To stop being asked about it, add this rule to {} (or use \"Always allow\" on the dashboard):\n  {r}", dir.join("rules.json").display());
             }
         }
         ["--help"] | ["-h"] | ["help"] | [] => println!("{USAGE}"),
@@ -443,6 +497,24 @@ mod tests {
         assert_eq!(pre(&s, "r", "Bash", json!({ "command": "git push --force origin feature/x" })), service::Answer::NoObjection);
         assert!(s.add_rule(&json!({ "tool": "Bash", "match": "(", "action": "deny" })).is_err(), "a broken rule is refused");
         assert!(service::DASHBOARD.contains("x-costorah-token"));
+    }
+
+    #[test]
+    fn real_questions_show_in_stats_and_can_be_marked() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        for _ in 0..5 {
+            assert_eq!(pre(&s, "a", "Bash", json!({ "command": "ls -la" })), service::Answer::NoObjection);
+        }
+        assert!(matches!(pre(&s, "a", "Bash", json!({ "command": "git push --force origin main" })), service::Answer::Ask(_)));
+        let lines = auditstore::read_lines(&d.path().join("audit.jsonl")).unwrap();
+        let st = stats::compute(&lines, &[], service::now(), 7);
+        assert_eq!((st.calls, st.asked), (6, 1), "{st:?}");
+        assert_eq!(st.top_asks[0].0, "Bash git push");
+        let f = stats::mark(d.path(), &lines, "last", service::now()).unwrap();
+        assert_eq!(f.pattern, "Bash git push");
+        assert_eq!(stats::compute(&lines, &stats::read_false_alarms(d.path()), service::now(), 7).false_alarms, 1);
+        assert!(s.status()["version"].is_string());
     }
 
     #[test]

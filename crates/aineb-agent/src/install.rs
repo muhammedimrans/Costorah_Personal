@@ -157,10 +157,19 @@ pub fn uninstall_cursor(p: &Path) -> Result<(), String> {
     write_settings(p, &without_cursor_hooks(v))
 }
 
+/// Where `service_file` writes the login service.
+pub fn service_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        state::home().join("Library/LaunchAgents/com.costorah.agent.plist")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| state::home().join(".config")).join("systemd/user/costorah-agent.service")
+    }
+}
+
 /// Write the login service file and return (path, the command that starts it).
 pub fn service_file(exe: &str) -> Result<(PathBuf, String), String> {
     if cfg!(target_os = "macos") {
-        let p = state::home().join("Library/LaunchAgents/com.costorah.agent.plist");
+        let p = service_path();
         let log = state::state_dir().join("agent.log");
         let plist = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -182,8 +191,7 @@ pub fn service_file(exe: &str) -> Result<(PathBuf, String), String> {
         fs::write(&p, plist).map_err(|e| e.to_string())?;
         Ok((p.clone(), format!("launchctl bootstrap gui/$(id -u) {}", shell_quote(&p.to_string_lossy()))))
     } else {
-        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| state::home().join(".config"));
-        let p = base.join("systemd/user/costorah-agent.service");
+        let p = service_path();
         let unit = format!(
             "[Unit]\nDescription=Costorah agent (local AI agent guard)\n\n[Service]\nExecStart={} serve\nRestart=on-failure\nRestartSec=2\n\n[Install]\nWantedBy=default.target\n",
             shell_quote(exe)

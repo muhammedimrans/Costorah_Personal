@@ -24,6 +24,10 @@ aineb-agent kill            # stop every agent tool call now
 aineb-agent kill --off
 aineb-agent audit verify    # check the record has not been altered
 aineb-agent uninstall claude-code
+aineb-agent doctor          # is the install right? says how to fix what is not
+aineb-agent stats           # how often it asked or blocked this week
+aineb-agent false-alarm last  # that question was not needed (kept on this laptop)
+aineb-agent report          # counts to paste into beta feedback; printed, never sent
 ```
 
 ## Your own rules
@@ -105,7 +109,11 @@ default to `costorah-cloud.db` and `costorah-cloud.key` (`COSTORAH_CLOUD_DB`, `C
 Billing is off unless you set `COSTORAH_STRIPE_SECRET`, `COSTORAH_STRIPE_WEBHOOK_SECRET`, `COSTORAH_STRIPE_PRICE_PRO`
 and `COSTORAH_STRIPE_PRICE_POWER`; then accounts start on Free and upgrade through Stripe Checkout. Point the Stripe
 webhook at `/v1/stripe/webhook` (events: `checkout.session.completed`, `customer.subscription.*`). Only test keys are
-accepted unless `COSTORAH_STRIPE_LIVE=yes`.
+accepted unless `COSTORAH_STRIPE_LIVE=yes`. Leave `COSTORAH_STRIPE_PRICE_POWER` out to sell only Pro.
+
+Sign-up is open to anyone unless you set `COSTORAH_SIGNUP=invite` (an invite code is needed) or `closed`. Make codes
+on the server with `costorah-cloud invite create --count 10 --days 28` (also `invite list`, `invite revoke`), and see
+counts with `costorah-cloud stats`. [docs/LAUNCH.md](docs/LAUNCH.md) has the beta and launch checklist.
 
 ## What it does
 

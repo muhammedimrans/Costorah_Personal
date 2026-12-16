@@ -90,7 +90,14 @@ Reads the local log directly; nothing is uploaded to show it.
 One web app, installable on the phone home screen (PWA), so no app-store app is needed at first. Screens: sign-up,
 devices, agents, rules, spending limits, approvals inbox, kill switch, billing.
 
-### 6. Billing (hosted)
+### 6. Beta and launch tools
+
+The cloud's sign-up can be open, invite-only or closed (`COSTORAH_SIGNUP`); invite codes are stored hashed and made
+with `costorah-cloud invite create`. On the laptop, `aineb-agent doctor` checks the install, and `aineb-agent stats` /
+`false-alarm` / `report` measure how often Costorah asked from the local log. Nothing of that is uploaded; the report
+is printed for the person to share themselves.
+
+### 7. Billing (hosted)
 
 Stripe Checkout and customer portal (built in Phase 5, `crates/costorah-cloud/src/billing.rs`); Razorpay for UPI if
 needed. The cloud enforces the plan's laptop count and phone approvals. A lapsed payment downgrades features; it never

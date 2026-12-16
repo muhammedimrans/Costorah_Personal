@@ -32,6 +32,7 @@
 //! | POST | /v1/device/heartbeat | signed device request | last seen, paused? |
 //! | GET  | /v1/server-key | anyone | the cloud's Ed25519 public key |
 
+pub mod beta;
 pub mod billing;
 pub mod db;
 pub mod mail;
@@ -114,6 +115,8 @@ pub struct AppState {
     pub pusher: push::Pusher,
     /// Phase 5: Stripe billing; None puts every account on the unlimited plan (self-hosted)
     pub billing: Option<billing::Stripe>,
+    /// Phase 6: who may sign up (open, invite or closed)
+    pub signup: beta::Signup,
 }
 
 pub fn load_or_create_key(p: &std::path::Path) -> Result<SigningKey, String> {
@@ -155,11 +158,16 @@ impl AppState {
         let db = db::open(&cfg.db_path)?;
         let vapid = push::vapid_key(&server_key.to_bytes());
         let (events, _) = tokio::sync::watch::channel(0u64);
-        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None })
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open })
     }
 
     pub fn with_pusher(mut self, p: push::Pusher) -> AppState {
         self.pusher = p;
+        self
+    }
+
+    pub fn with_signup(mut self, s: beta::Signup) -> AppState {
+        self.signup = s;
         self
     }
 
@@ -388,6 +396,13 @@ fn store_passkey(c: &Connection, account: &str, pk: &Passkey, name: &str) -> R<(
 #[derive(Deserialize)]
 struct EmailReq {
     email: String,
+    /// Phase 6: an invite code, needed while sign-up is invite-only
+    #[serde(default)]
+    invite: Option<String>,
+}
+
+async fn signup_mode(State(st): St) -> Json<Value> {
+    Json(json!({ "mode": st.signup.name(), "plans": st.billing.as_ref().map(|b| b.offered()).unwrap_or_default(), "billing": st.billing.is_some() }))
 }
 
 async fn signup_email(State(st): St, Json(r): Json<EmailReq>) -> R<Json<Value>> {
@@ -396,6 +411,7 @@ async fn signup_email(State(st): St, Json(r): Json<EmailReq>) -> R<Json<Value>> 
     let (exists, recent) = {
         let c = st.db.lock().unwrap();
         db::sweep(&c, t);
+        beta::check_signup(&st, &c, r.invite.as_deref())?;
         let exists: bool = c.query_row("SELECT 1 FROM accounts WHERE email=?1", [&email], |_| Ok(())).optional().map_err(internal)?.is_some();
         let recent: bool = c.query_row("SELECT 1 FROM email_codes WHERE email=?1 AND created_at>?2", params![email, t - EMAIL_CODE_RESEND_SECS], |_| Ok(())).optional().map_err(internal)?.is_some();
         (exists, recent)
@@ -433,6 +449,8 @@ async fn signup_email(State(st): St, Json(r): Json<EmailReq>) -> R<Json<Value>> 
 struct VerifyReq {
     email: String,
     code: String,
+    #[serde(default)]
+    invite: Option<String>,
 }
 
 async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>> {
@@ -450,10 +468,25 @@ async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>
         c.execute("UPDATE email_codes SET attempts=attempts+1 WHERE email=?1", [&email]).map_err(internal)?;
         return Err(wrong());
     }
-    c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
     if c.query_row("SELECT 1 FROM accounts WHERE email=?1", [&email], |_| Ok(())).optional().map_err(internal)?.is_some() {
+        c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
         return Err(bad("this address already has an account; sign in instead"));
     }
+    // the invite is used up here, once the address is proven (a sign-up abandoned at the passkey step still uses it)
+    match st.signup {
+        beta::Signup::Open => {}
+        beta::Signup::Closed => return Err(beta::closed()),
+        beta::Signup::Invite => {
+            let ok = match r.invite.as_deref() {
+                Some(code) => beta::consume(&c, code, now())?,
+                None => false,
+            };
+            if !ok {
+                return Err(ApiError(StatusCode::FORBIDDEN, "That invite code is wrong, used up or expired.".into()));
+            }
+        }
+    }
+    c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
     let handle = Uuid::new_v4();
     let (ccr, reg) = st.webauthn.start_passkey_registration(handle, &email, &email, None).map_err(internal)?;
     let id = save_ceremony(&c, "signup", Some(&email), None, Some(&handle.to_string()), &reg)?;
@@ -993,6 +1026,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/app.js", get(web::app_js))
         .route("/app.css", get(web::app_css))
         .route("/v1/server-key", get(server_key))
+        .route("/v1/signup/mode", get(signup_mode))
         .route("/v1/signup/email", post(signup_email))
         .route("/v1/signup/verify", post(signup_verify))
         .route("/v1/signup/finish", post(signup_finish))

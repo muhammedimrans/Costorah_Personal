@@ -387,6 +387,8 @@ impl Service {
     pub fn status(&self) -> Value {
         let n = self.engine.audit.lock().unwrap().len();
         json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "listen": self.cfg.listen,
             "kill_switch": self.killed(),
             "sessions_with_state": self.engine.stored_sessions(),
             "audit_records": n,
@@ -550,6 +552,29 @@ impl Service {
                     match self.set_kill(on) {
                         Ok(()) => (200, json!({ "kill_switch": on })),
                         Err(e) => (500, json!({ "error": e.to_string() })),
+                    }
+                }
+                Err(e) => e,
+            },
+            ("GET", "/v1/stats") => {
+                let days = req.target.split("days=").nth(1).and_then(|s| s.split('&').next()).and_then(|s| s.parse().ok()).unwrap_or(7u64).clamp(1, 365);
+                let lines = auditstore::read_lines(&self.dir.join("audit.jsonl")).unwrap_or_default();
+                let st = crate::stats::compute(&lines, &crate::stats::read_false_alarms(&self.dir), now(), days);
+                (200, serde_json::to_value(&st).unwrap_or(Value::Null))
+            }
+            ("POST", "/v1/false-alarm") => match body() {
+                Ok(v) => {
+                    let which = match &v["seq"] {
+                        Value::Number(n) => n.to_string(),
+                        _ => "last".to_string(),
+                    };
+                    let lines = auditstore::read_lines(&self.dir.join("audit.jsonl")).unwrap_or_default();
+                    match crate::stats::mark(&self.dir, &lines, &which, now()) {
+                        Ok(f) => {
+                            let detail = lines.iter().find(|l| l.seq == f.seq).map(|l| l.detail.clone()).unwrap_or_default();
+                            (200, json!({ "marked": f, "suggested_rule": crate::stats::suggested_rule(&detail) }))
+                        }
+                        Err(e) => (400, json!({ "error": e })),
                     }
                 }
                 Err(e) => e,
