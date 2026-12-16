@@ -13,10 +13,11 @@
 
 use crate::auditstore::{self, Store};
 use crate::policy::{self, Protected, Verdict};
+use crate::rules::{self, RuleFile};
 use crate::state::{kill_path, Config, Keys};
 use aineb_core::engine::{Action, Engine};
 use aineb_core::httpx::{read_request, write_response, Limits, Request};
-use aineb_core::taint::Decision;
+use aineb_core::taint::{Decision, Mode, Session};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -62,6 +63,29 @@ pub struct Service {
     protected: Protected,
     killed: AtomicBool,
     token: String,
+    rules: RuleFile,
+    /// when each stored session last changed (for dropping old ones from sessions.json)
+    touched: Mutex<HashMap<[u8; 32], u64>>,
+}
+
+/// Saved sessions older than this are dropped when the file is written.
+pub const SESSION_KEEP_SECS: u64 = 30 * 86400;
+
+fn mode_str(m: Mode) -> &'static str {
+    match m {
+        Mode::Open => "open",
+        Mode::Narrow => "narrow",
+        Mode::Quarantine => "quarantine",
+        Mode::Closed => "closed",
+    }
+}
+fn mode_parse(s: &str) -> Mode {
+    match s {
+        "narrow" => Mode::Narrow,
+        "quarantine" => Mode::Quarantine,
+        "closed" => Mode::Closed,
+        _ => Mode::Open,
+    }
 }
 
 fn session_key(agent: &str, session_id: &str) -> [u8; 32] {
@@ -85,8 +109,13 @@ impl Service {
         let engine = Engine::new(HashMap::new(), keys.canary_key, log, keys.honey_key, Box::new(|_| Vec::new()));
         let killed = kill_path(&dir).exists();
         let protected = Protected { state_dir: dir.to_string_lossy().into_owned() };
-        let svc = Service { dir, cfg, engine, store: Mutex::new(store), protected, killed: AtomicBool::new(killed), token: keys.token };
-        svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {})", if killed { "ON" } else { "off" }));
+        let rules = RuleFile::new(&dir);
+        let svc = Service { dir, cfg, engine, store: Mutex::new(store), protected, killed: AtomicBool::new(killed), token: keys.token, rules, touched: Mutex::new(HashMap::new()) };
+        let restored = svc.load_sessions();
+        svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {}, {restored} tainted sessions restored)", if killed { "ON" } else { "off" }));
+        if let (_, Some(e)) = svc.rules.current() {
+            svc.audit_plain("service", "rules", "error", &e);
+        }
         Ok(svc)
     }
 
@@ -101,6 +130,59 @@ impl Service {
     fn audit_plain(&self, actor: &str, action: &str, decision: &str, detail: &str) {
         self.engine.audit.lock().unwrap().append(now(), actor, action, decision, detail.as_bytes());
         self.persist();
+    }
+
+    fn sessions_path(&self) -> PathBuf {
+        self.dir.join("sessions.json")
+    }
+
+    /// Load sessions.json (taint and quarantine survive a restart). Returns how many were restored.
+    fn load_sessions(&self) -> usize {
+        let Ok(b) = std::fs::read(self.sessions_path()) else { return 0 };
+        let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&b) else {
+            eprintln!("costorah: sessions.json is unreadable; starting without saved taint");
+            return 0;
+        };
+        let cutoff = now().saturating_sub(SESSION_KEEP_SECS);
+        let mut n = 0;
+        let mut touched = self.touched.lock().unwrap();
+        for it in items {
+            let (Some(k), Some(ts)) = (it["key"].as_str().and_then(crate::state::unhex32), it["ts"].as_u64()) else { continue };
+            if ts < cutoff {
+                continue;
+            }
+            let saved = Session {
+                mode: mode_parse(it["mode"].as_str().unwrap_or("open")),
+                untrusted_seen: it["untrusted"].as_bool().unwrap_or(false),
+                sensitive_seen: it["sensitive"].as_bool().unwrap_or(false),
+                taint_epoch: it["epoch"].as_u64().unwrap_or(0),
+            };
+            self.engine.restore_session(k, &saved);
+            touched.insert(k, ts);
+            n += 1;
+        }
+        n
+    }
+
+    /// Write every session that holds state to sessions.json (atomic, 0600).
+    fn save_sessions(&self, changed: [u8; 32]) {
+        let t = now();
+        let mut touched = self.touched.lock().unwrap();
+        touched.insert(changed, t);
+        let cutoff = t.saturating_sub(SESSION_KEEP_SECS);
+        let items: Vec<Value> = self
+            .engine
+            .export_sessions()
+            .into_iter()
+            .filter_map(|(k, s)| {
+                let ts = *touched.get(&k).unwrap_or(&t);
+                (ts >= cutoff).then(|| json!({ "key": aineb_core::canary::hex(&k), "mode": mode_str(s.mode), "untrusted": s.untrusted_seen, "sensitive": s.sensitive_seen, "epoch": s.taint_epoch, "ts": ts }))
+            })
+            .collect();
+        touched.retain(|_, ts| *ts >= cutoff);
+        if let Err(e) = crate::state::write_private(&self.sessions_path(), &serde_json::to_vec(&items).unwrap()) {
+            eprintln!("costorah: could not save sessions: {e}");
+        }
     }
 
     pub fn killed(&self) -> bool {
@@ -127,7 +209,17 @@ impl Service {
         let session_id = input.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
         let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
         let sess = session_key(agent, session_id);
-        let a = policy::assess(tool, &tool_input, &self.protected);
+        let mut a = policy::assess(tool, &tool_input, &self.protected);
+        let (user_rules, _) = self.rules.current();
+        if let Some(r) = rules::evaluate(&user_rules, tool, &policy::subject(tool, &tool_input)) {
+            let before = a.verdict;
+            a.verdict = rules::combine(before, Some(r.action));
+            if a.verdict > before {
+                a.reasons.push(format!("matches {}", r.reason));
+            } else if a.verdict < before {
+                a.reasons.clear();
+            }
+        }
         let detail = format!("{tool} {}", a.target);
 
         if self.killed() {
@@ -141,6 +233,9 @@ impl Service {
         let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
         let out = self.engine.authorize_with(sess, &act, None, now(), a.verdict == Verdict::Ask);
         self.persist();
+        if matches!(out.decision, Decision::Sink) {
+            self.save_sessions(sess);
+        }
         let snap = self.engine.session_snapshot(&sess);
         match out.decision {
             Decision::Allow if self.cfg.auto_allow => Answer::Allow,
@@ -189,6 +284,7 @@ impl Service {
         let sensitive = secrets || a.sensitive_read;
         if untrusted || sensitive {
             self.engine.on_tool_response(sess, untrusted, sensitive, now());
+            self.save_sessions(sess);
         }
         let mut note = format!("{tool} {}", a.target);
         if !inj_high.is_empty() {
@@ -208,6 +304,8 @@ impl Service {
             "audit_records": n,
             "state_dir": self.dir,
             "auto_allow": self.cfg.auto_allow,
+            "user_rules": self.rules.current().0.len(),
+            "rules_error": self.rules.current().1,
         })
     }
 

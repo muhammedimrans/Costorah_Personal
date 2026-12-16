@@ -1,4 +1,4 @@
-# Costorah Personal
+# Costorah
 
 A local guard for the AI agents on your own laptop. It checks every tool call your agent makes before it runs,
 blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a tamper-evident record of what
@@ -26,6 +26,18 @@ aineb-agent audit verify    # check the record has not been altered
 aineb-agent uninstall claude-code
 ```
 
+## Your own rules
+
+Put a `rules.json` in the state folder to add rules. `deny` and `ask` add restrictions; `allow` only lifts a built-in
+"ask" (never a built-in block, and never the prompt-injection rules):
+
+```json
+{ "rules": [
+  { "tool": "Bash", "match": "^npm publish\\b", "action": "allow", "reason": "I publish my own packages" },
+  { "tool": "*", "match": "prod-db\\.example\\.com", "action": "deny", "reason": "never touch production" }
+] }
+```
+
 ## What it does
 
 | Worry | What Costorah does |
@@ -46,7 +58,7 @@ around them (for example a script the agent wrote earlier and then runs under an
 text rules. A Linux "hard lock" (network namespace, Landlock, seccomp) is planned; hard confinement on macOS needs
 Apple entitlements and is not part of v1. HTTPS traffic is not inspected.
 
-See [docs/PLAN.md](docs/PLAN.md) for the build plan.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture and [docs/PLAN.md](docs/PLAN.md) for the build plan.
 
 ## Layout
 

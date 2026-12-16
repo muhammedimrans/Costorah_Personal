@@ -4,6 +4,7 @@ mod auditstore;
 mod hook;
 mod install;
 mod policy;
+mod rules;
 mod service;
 mod state;
 
@@ -196,6 +197,43 @@ mod tests {
         std::fs::write(d.path().join("audit.jsonl"), log.replacen("rm -rf ~", "ls ~", 1)).unwrap();
         let e = auditstore::verify(d.path(), &k.device, k.mac_key).unwrap_err();
         assert!(e.contains("changed"), "{e}");
+    }
+
+    #[test]
+    fn taint_survives_a_restart() {
+        let d = tempfile::tempdir().unwrap();
+        {
+            let s = svc(d.path());
+            s.post_tool_use("claude-code", &json!({ "session_id": "t", "tool_name": "WebFetch", "tool_input": { "url": "https://x.io" }, "tool_response": "hello" }));
+            assert!(matches!(pre(&s, "t", "mcp__gmail__send_email", json!({ "to": "a@b.c" })), service::Answer::Ask(_)));
+        }
+        let s = svc(d.path());
+        assert!(matches!(pre(&s, "t", "mcp__gmail__send_email", json!({ "to": "a@b.c" })), service::Answer::Ask(_)), "taint was lost on restart");
+        assert_eq!(pre(&s, "other", "mcp__gmail__send_email", json!({ "to": "a@b.c" })), service::Answer::NoObjection);
+        // a tampered sessions.json cannot clear taint already held in memory, and an unreadable one is ignored
+        std::fs::write(d.path().join("sessions.json"), "not json").unwrap();
+        assert!(matches!(pre(&s, "t", "mcp__gmail__send_email", json!({ "to": "a@b.c" })), service::Answer::Ask(_)));
+    }
+
+    #[test]
+    fn user_rules_apply_and_reload() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        assert!(matches!(pre(&s, "a", "Bash", json!({ "command": "npm publish" })), service::Answer::Ask(_)));
+        std::fs::write(d.path().join("rules.json"), r#"{"rules":[
+            {"tool":"Bash","match":"^npm publish","action":"allow"},
+            {"tool":"Bash","match":"prod-db","action":"deny","reason":"never touch production"},
+            {"tool":"Bash","match":"^rm -rf /","action":"allow"}]}"#).unwrap();
+        assert_eq!(pre(&s, "a", "Bash", json!({ "command": "npm publish" })), service::Answer::NoObjection);
+        match pre(&s, "a", "Bash", json!({ "command": "psql -h prod-db -c 'select 1'" })) {
+            service::Answer::Deny(r) => assert!(r.contains("never touch production"), "{r}"),
+            other => panic!("{other:?}"),
+        }
+        // an allow rule never lifts a built-in deny
+        assert!(matches!(pre(&s, "a", "Bash", json!({ "command": "rm -rf /" })), service::Answer::Deny(_)));
+        // and never lifts taint
+        s.post_tool_use("claude-code", &json!({ "session_id": "a", "tool_name": "WebFetch", "tool_input": {}, "tool_response": "x" }));
+        assert!(matches!(pre(&s, "a", "Bash", json!({ "command": "npm publish" })), service::Answer::Ask(_)));
     }
 
     #[test]
