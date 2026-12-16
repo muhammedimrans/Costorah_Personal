@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#0f172a">
 <title>Costorah</title>
 <link rel="stylesheet" href="/app.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -41,6 +44,18 @@
   </section>
 
   <section id="home" hidden>
+    <h2>Waiting for you</h2>
+    <ul id="pending"></ul>
+    <p id="no-approver" class="hint" hidden>Your passkeys cannot sign approvals (only P-256 and Ed25519 passkeys can). Add a passkey on your phone.</p>
+    <div class="row">
+      <button id="kill-on" class="danger">Stop all agents now</button>
+      <button id="kill-off" class="secondary" hidden>Let agents run again</button>
+      <span id="kill-state" class="hint"></span>
+    </div>
+    <div class="row"><button id="push-on" class="secondary">Get notifications on this device</button></div>
+    <p class="hint">On an iPhone, add Costorah to your home screen first (Share, then Add to Home Screen), then open it from there.</p>
+    <details><summary>Recent requests</summary><ul id="history"></ul></details>
+
     <h2>Devices</h2>
     <ul id="devices"></ul>
     <p class="hint">Add a laptop: run <code>aineb-agent login --server <span id="origin"></span></code> there.</p>

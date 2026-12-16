@@ -13,3 +13,4 @@ base64 = "0.22"
 sha2 = "0.10"
 hmac = "0.12"
 regex = "1"
+p256 = { version = "0.13", features = ["ecdsa"] }

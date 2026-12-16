@@ -110,6 +110,21 @@ pub struct PolicyPayload {
     pub rules: Vec<serde_json::Value>,
     #[serde(default)]
     pub limits: Vec<serde_json::Value>,
+    /// PERSONAL (Phase 4): the account's passkeys, whose signatures this device accepts for approvals and for
+    /// turning a remote kill off. Changes are shown in the laptop's audit log.
+    #[serde(default)]
+    pub approvers: Vec<crate::passkey::ApproverKey>,
+}
+
+/// A remote kill switch signal (Phase 4). Turning agents off needs only the cloud's signature, so it is fast; turning
+/// them back on also needs a passkey assertion over `passkey::kill_off_challenge`, checked on the device.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct KillPayload {
+    pub v: u32,
+    pub account: String,
+    pub on: bool,
+    pub seq: i64,
+    pub issued_at: i64,
 }
 
 #[cfg(test)]

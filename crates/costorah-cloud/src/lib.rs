@@ -34,6 +34,8 @@
 
 pub mod db;
 pub mod mail;
+pub mod phone;
+pub mod push;
 mod web;
 
 use aineb_core::cloudproto::{self, b64, unb64, PolicyPayload, Signed};
@@ -105,6 +107,10 @@ pub struct AppState {
     pub server_key: SigningKey,
     pub mailer: mail::Mailer,
     secure: bool,
+    /// bumped on every change a laptop or phone may be waiting for (long polls wake up and look again)
+    pub events: tokio::sync::watch::Sender<u64>,
+    pub vapid: p256::ecdsa::SigningKey,
+    pub pusher: push::Pusher,
 }
 
 pub fn load_or_create_key(p: &std::path::Path) -> Result<SigningKey, String> {
@@ -144,7 +150,19 @@ impl AppState {
             None => SigningKey::from_bytes(&rand_bytes::<32>()),
         };
         let db = db::open(&cfg.db_path)?;
-        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure })
+        let vapid = push::vapid_key(&server_key.to_bytes());
+        let (events, _) = tokio::sync::watch::channel(0u64);
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None) })
+    }
+
+    pub fn with_pusher(mut self, p: push::Pusher) -> AppState {
+        self.pusher = p;
+        self
+    }
+
+    /// Wake everything waiting for a change.
+    pub fn bump(&self) {
+        self.events.send_modify(|v| *v = v.wrapping_add(1));
     }
 
     pub fn server_pubkey(&self) -> [u8; 32] {
@@ -183,13 +201,47 @@ impl AppState {
         }
     }
 
+    /// Test helper: give an account a passkey public key that can sign approvals (a software passkey in tests).
+    #[doc(hidden)]
+    pub fn add_approver_for_test(&self, email: &str, k: &aineb_core::passkey::ApproverKey) -> Result<(), String> {
+        let c = self.db.lock().unwrap();
+        let account: String = c.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())?;
+        let raw = unb64(&k.cred_id).ok_or("cred id")?;
+        c.execute(
+            "INSERT INTO passkeys (cred_id, account_id, passkey_json, name, created_at, approver_json) VALUES (?1,?2,'{}',?3,?4,?5)",
+            params![raw, account, k.name, now(), serde_json::to_string(k).unwrap()],
+        )
+        .map_err(|e| e.to_string())?;
+        c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(|e| e.to_string())?;
+        drop(c);
+        self.bump();
+        Ok(())
+    }
+
+    /// Test helper: the account id for an e-mail.
+    #[doc(hidden)]
+    pub fn account_for_test(&self, email: &str) -> Result<String, String> {
+        self.db.lock().unwrap().query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())
+    }
+
+    /// Test helper: waiting approvals of an account as (id, device id, action hash).
+    #[doc(hidden)]
+    pub fn pending_approvals_for_test(&self, email: &str) -> Vec<(String, String, String)> {
+        let c = self.db.lock().unwrap();
+        let mut q = c.prepare("SELECT a.id, a.device_id, a.action_hash FROM approvals a JOIN accounts x ON x.id=a.account_id WHERE x.email=?1 AND a.status='pending'").unwrap();
+        q.query_map([email], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().flatten().collect()
+    }
+
     /// Test helper: set an account's policy as if the person saved it on the web.
     #[doc(hidden)]
     pub fn set_policy_for_test(&self, email: &str, policy: &Value) -> Result<i64, String> {
         let p = validate_policy(policy).map_err(|e| e.1)?;
         let c = self.db.lock().unwrap();
         c.execute("UPDATE accounts SET policy_json=?1, policy_version=policy_version+1 WHERE email=?2", params![p.to_string(), email]).map_err(|e| e.to_string())?;
-        c.query_row("SELECT policy_version FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())
+        let v = c.query_row("SELECT policy_version FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string());
+        drop(c);
+        self.bump();
+        v
     }
 }
 
@@ -534,6 +586,10 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
     let reg: PasskeyRegistration = serde_json::from_str(&cer.state).map_err(internal)?;
     let pk = st.webauthn.finish_passkey_registration(&r.credential, &reg).map_err(|e| bad(&format!("the passkey could not be registered ({e})")))?;
     store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()))?;
+    // the new passkey can sign approvals: laptops get it with the next signed policy
+    c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
+    drop(c);
+    st.bump();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -653,6 +709,8 @@ async fn policy_put(State(st): St, headers: HeaderMap, Json(v): Json<Value>) -> 
     let c = st.db.lock().unwrap();
     c.execute("UPDATE accounts SET policy_json=?1, policy_version=policy_version+1 WHERE id=?2", params![p.to_string(), account]).map_err(internal)?;
     let ver: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+    drop(c);
+    st.bump();
     Ok(Json(json!({ "ok": true, "version": ver })))
 }
 
@@ -881,6 +939,7 @@ async fn device_policy(State(st): St, method: Method, uri: Uri, headers: HeaderM
         issued_at: now(),
         rules: p["rules"].as_array().cloned().unwrap_or_default(),
         limits: p["limits"].as_array().cloned().unwrap_or_default(),
+        approvers: phone::approver_keys(&c, &d.account)?,
     };
     let bytes = serde_json::to_vec(&payload).map_err(internal)?;
     Ok(Json(serde_json::to_value(Signed::new(&st.server_key, "policy", &bytes)).map_err(internal)?))
@@ -900,7 +959,7 @@ async fn server_key(State(st): St) -> Json<Value> {
 async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     h.insert("cache-control", HeaderValue::from_static("no-store"));
@@ -933,6 +992,11 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/v1/device/token", post(device_token))
         .route("/v1/device/policy", get(device_policy))
         .route("/v1/device/heartbeat", post(device_heartbeat))
+        .route("/approve", get(web::index))
+        .route("/sw.js", get(web::sw_js))
+        .route("/manifest.webmanifest", get(web::manifest))
+        .route("/icon.svg", get(web::icon))
+        .merge(phone::routes())
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .layer(axum::middleware::from_fn(security_headers))
         .with_state(st)

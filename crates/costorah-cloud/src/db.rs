@@ -82,12 +82,47 @@ CREATE TABLE IF NOT EXISTS nonces (
   expires_at    INTEGER NOT NULL,
   PRIMARY KEY (device_id, nonce)
 );
+-- Phase 4: phone approvals (summary and hash only), the remote kill switch, Web Push subscriptions
+CREATE TABLE IF NOT EXISTS approvals (
+  id            TEXT PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  device_id     TEXT NOT NULL,
+  tool          TEXT NOT NULL,
+  summary       TEXT NOT NULL,
+  action_hash   TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending',
+  decided_at    INTEGER,
+  assertion_json TEXT,
+  cred_id       TEXT
+);
+CREATE INDEX IF NOT EXISTS approvals_account ON approvals(account_id, created_at);
+CREATE TABLE IF NOT EXISTS kill_state (
+  account_id    TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  seq           INTEGER NOT NULL,
+  on_           INTEGER NOT NULL,
+  issued_at     INTEGER NOT NULL,
+  signed_json   TEXT NOT NULL,
+  assertion_json TEXT
+);
+CREATE TABLE IF NOT EXISTS push_subs (
+  endpoint      TEXT PRIMARY KEY,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  created_at    INTEGER NOT NULL,
+  failures      INTEGER NOT NULL DEFAULT 0
+);
 "#;
+
+/// Approval summaries are kept this long, for the history on the web.
+pub const APPROVAL_KEEP_SECS: i64 = 30 * 86400;
 
 pub fn open(path: &str) -> Result<Connection, String> {
     let c = if path == ":memory:" { Connection::open_in_memory() } else { Connection::open(path) }.map_err(|e| format!("open {path}: {e}"))?;
     c.execute_batch("PRAGMA journal_mode = WAL;").ok();
     c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
+    // Phase 4 column on a Phase 3 database (fails harmlessly when it is already there)
+    let _ = c.execute_batch("ALTER TABLE passkeys ADD COLUMN approver_json TEXT;");
     #[cfg(unix)]
     if path != ":memory:" {
         use std::os::unix::fs::PermissionsExt;
@@ -101,4 +136,6 @@ pub fn sweep(c: &Connection, now: i64) {
     for t in ["email_codes", "sessions", "ceremonies", "device_codes", "nonces"] {
         let _ = c.execute(&format!("DELETE FROM {t} WHERE expires_at < ?1"), [now]);
     }
+    let _ = c.execute("UPDATE approvals SET status='expired' WHERE status='pending' AND expires_at < ?1", [now]);
+    let _ = c.execute("DELETE FROM approvals WHERE created_at < ?1", [now - APPROVAL_KEEP_SECS]);
 }
