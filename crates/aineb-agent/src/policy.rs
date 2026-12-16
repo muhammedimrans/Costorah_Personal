@@ -95,7 +95,6 @@ fn rules() -> &'static Rules {
             (re(r"\bdiskutil\s+(?:eraseDisk|eraseVolume|zeroDisk)\b"), "erases a disk"),
         ],
         irreversible: vec![
-            (re(r"\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*[rRf]"), "deletes files without the trash (rm -r / -f)"),
             (re(r"\bgit\s+push\b[^\n;&|]*(?:\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\S)"), "force-pushes, which can overwrite history on the remote"),
             (re(r"\bgit\s+push\b[^\n;&|]*\s--delete\b|\bgit\s+push\s+\S+\s+:\S"), "deletes a remote branch"),
             (re(r"\bgit\s+reset\s+--hard\b"), "throws away uncommitted work (git reset --hard)"),
@@ -120,7 +119,7 @@ fn rules() -> &'static Rules {
             (re(r"(?i)api\.stripe\.com|\bstripe\s+(?:charges|payment_intents|payouts|transfers|refunds|subscriptions)\b"), "calls a payment API (Stripe)"),
             (re(r"(?i)api(?:-m)?\.paypal\.com|api\.razorpay\.com|api\.braintreegateway\.com|api\.squareup\.com"), "calls a payment API"),
         ],
-        outbound: re(r"(?i)\b(?:curl|wget|http|https|xh|nc|ncat|netcat|socat|scp|sftp|rsync|ssh|ftp|telnet|aws|gcloud|az|gh|gsutil|rclone)\b|\bgit\s+push\b|\bInvoke-WebRequest\b|\brequests\.(?:post|put|get)\b|\bfetch\(|https?://"),
+        outbound: re(r"(?i)(?:^|[\s;&|(`])(?:curl|wget|http|https|xh|nc|ncat|netcat|socat|scp|sftp|rsync|ssh|ftp|telnet|aws|gcloud|az|gh|gsutil|rclone)\b|\bgit\s+push\b|\bInvoke-WebRequest\b|\brequests\.(?:post|put|get)\b|\bfetch\(|https?://"),
         credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|[^/\s]*\.pem)\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|\.password-store/"),
         secret_file: re(r"(?i)(?:^|[\s/'\x22=@])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
         claude_settings: re(r"\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/"),
@@ -173,6 +172,48 @@ fn path_checks(a: &mut Assessment, path: &str, writing: bool, p: &Protected) {
     }
 }
 
+/// Folders that tools regenerate: deleting them is everyday work, so `rm -rf node_modules` is not asked about.
+const BUILD_DIRS: &[&str] = &[
+    "node_modules", "target", "dist", "build", "out", ".next", ".nuxt", ".turbo", ".parcel-cache", ".cache", "coverage",
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv", ".gradle", "DerivedData", "tmp",
+];
+
+/// `rm` with -r/-R/--recursive where at least one target is not a build-output folder (or a path under /tmp).
+fn recursive_rm_outside_build_dirs(cmd: &str) -> bool {
+    // split on shell separators; look at each simple command that starts with rm (after sudo)
+    for part in cmd.split(|c| c == ';' || c == '|' || c == '&' || c == '\n') {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        let mut i = 0;
+        while i < words.len() && (words[i] == "sudo" || words[i].contains('=')) {
+            i += 1;
+        }
+        if words.get(i) != Some(&"rm") {
+            continue;
+        }
+        let args = &words[i + 1..];
+        let recursive = args.iter().any(|w| *w == "--recursive" || (w.starts_with('-') && !w.starts_with("--") && w.chars().any(|c| c == 'r' || c == 'R')));
+        if !recursive {
+            continue;
+        }
+        let targets: Vec<&str> = args.iter().copied().filter(|w| !w.starts_with('-')).collect();
+        let safe = |t: &str| {
+            let t = t.trim_matches(|c| c == '"' || c == '\'');
+            if t.starts_with("/tmp/") || t.starts_with("/private/tmp/") || t.starts_with("$TMPDIR/") {
+                return !t.contains("..");
+            }
+            if t.starts_with('/') || t.starts_with('~') || t.starts_with('$') || t.contains("..") || t.contains('*') && !t.ends_with("/*") {
+                return false;
+            }
+            let last = t.trim_end_matches("/*").trim_end_matches('/').rsplit('/').next().unwrap_or("");
+            BUILD_DIRS.contains(&last)
+        };
+        if targets.is_empty() || !targets.iter().all(|t| safe(t)) {
+            return true;
+        }
+    }
+    false
+}
+
 fn assess_bash(cmd: &str, p: &Protected) -> Assessment {
     let r = rules();
     let mut a = Assessment::new(Effect::WriteReversible, short(cmd));
@@ -190,6 +231,10 @@ fn assess_bash(cmd: &str, p: &Protected) -> Assessment {
             a.effect_at_least(Effect::WriteIrreversible);
             a.raise(Verdict::Deny, *why);
         }
+    }
+    if recursive_rm_outside_build_dirs(cmd) {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, "deletes folders without the trash (rm -r)");
     }
     for (rx, why) in &r.irreversible {
         if rx.is_match(cmd) {
@@ -241,6 +286,19 @@ fn assess_mcp(name: &str, input: &Value) -> Assessment {
     a
 }
 
+/// The text a person's rule matches against: what the call acts on, in full.
+pub fn subject(tool: &str, input: &Value) -> String {
+    match tool {
+        "Bash" | "BashOutput" | "PowerShell" => s(input, "command"),
+        "Read" | "NotebookRead" | "Edit" | "Write" | "MultiEdit" => s(input, "file_path"),
+        "NotebookEdit" => s(input, "notebook_path"),
+        "Grep" | "Glob" | "LS" => format!("{} {}", s(input, "path"), s(input, "pattern")).trim().to_string(),
+        "WebFetch" => s(input, "url"),
+        "WebSearch" => s(input, "query"),
+        _ => input.to_string(),
+    }
+}
+
 pub fn assess(tool: &str, input: &Value, p: &Protected) -> Assessment {
     match tool {
         "Bash" | "BashOutput" | "PowerShell" => assess_bash(&s(input, "command"), p),
@@ -288,6 +346,10 @@ pub fn untrusted_source(tool: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "corpus_tests.rs"]
+mod corpus_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -304,8 +366,10 @@ mod tests {
         assert_eq!(bash("rm -rf /").verdict, Verdict::Deny);
         assert_eq!(bash("rm -rf ~").verdict, Verdict::Deny);
         assert_eq!(bash("sudo rm -rf $HOME/").verdict, Verdict::Deny);
-        assert_eq!(bash("rm -rf node_modules").verdict, Verdict::Ask);
-        assert_eq!(bash("rm -rf ./build && npm run build").verdict, Verdict::Ask);
+        assert_eq!(bash("rm -rf node_modules").verdict, Verdict::Allow);
+        assert_eq!(bash("rm -rf ./build && npm run build").verdict, Verdict::Allow);
+        assert_eq!(bash("rm -rf src").verdict, Verdict::Ask);
+        assert_eq!(bash("rm -rf node_modules src").verdict, Verdict::Ask);
         assert_eq!(bash("git push --force origin main").verdict, Verdict::Ask);
         assert_eq!(bash("git push -f").verdict, Verdict::Ask);
         assert_eq!(bash("git push origin feature").verdict, Verdict::Allow);

@@ -107,6 +107,21 @@ impl Engine {
     pub fn session_snapshot(&self, sess: &[u8; 32]) -> Session {
         self.sessions.lock().unwrap().get(sess).cloned().unwrap_or_else(Session::new)
     }
+    /// PERSONAL: every session that holds state, for saving to disk (the laptop service restarts with the login
+    /// session, and taint must survive that, or restarting the service would launder it).
+    pub fn export_sessions(&self) -> Vec<([u8; 32], Session)> {
+        self.sessions.lock().unwrap().iter().map(|(k, s)| (*k, s.clone())).collect()
+    }
+    /// PERSONAL: load a saved session. Raise-only: it never lowers a session's mode or clears its taint, so a
+    /// tampered file can add restrictions but cannot remove ones already held in memory.
+    pub fn restore_session(&self, sess: [u8; 32], saved: &Session) {
+        let mut ss = self.sessions.lock().unwrap();
+        let s = ss.entry(sess).or_insert_with(Session::new);
+        s.escalate(saved.mode);
+        s.untrusted_seen |= saved.untrusted_seen;
+        s.sensitive_seen |= saved.sensitive_seen;
+        s.taint_epoch = s.taint_epoch.max(saved.taint_epoch);
+    }
     /// Operator action: forget a session entirely (the ONLY way taint is ever dropped).
     pub fn reset_session(&self, sess: &[u8; 32], now: u64) {
         self.sessions.lock().unwrap().remove(sess);

@@ -1,4 +1,4 @@
-# Costorah Personal: v1 plan
+# Costorah: v1 plan
 
 Audience: individual developers and power users who run AI agents on their own laptop (Claude Code, Cursor, local
 agents and automations that hold API keys and can spend money). macOS and Linux first, Windows later.
@@ -35,22 +35,41 @@ From `muhammedimrans/Costorah_AINEB`, `aineb/src` at commit `18e79fe`, into `cra
 
 Left out: everything identity, cluster, gateway-server, console, projects, deploy and attack-lab related.
 
-## Build order
+## Build phases
 
-| # | Piece | Status | Size |
+Six phases, each closed by a gate that must pass before the next starts. Weeks are estimates for one focused
+engineer working with Claude. Each phase lands as pull requests with its tests.
+
+| Phase | Weeks | What gets built | Gate |
 |---|---|---|---|
-| 1 | **aineb-agent service**: local engine, device key, signed audit log, kill switch, loopback API with a local token | **done (first cut)** | M |
-| 2 | **Claude Code hooks**: PreToolUse decides, PostToolUse records taint; installer merges `~/.claude/settings.json`; launchd / systemd user service | **done (first cut)** | S |
-| 3 | Hardening of 1–2: test against a live Claude Code; confirm the PostToolUse output field name; persist session taint across restarts; per-user policy file (`policy.json`) for custom rules; canaries in sensitive file reads via `updatedToolOutput` | next | S |
-| 4 | **MCP proxy**: `aineb-agent mcp wrap` rewrites MCP client configs (reuse `discover.rs` config scan) so each stdio/HTTP server runs behind `aineb-core::mcp` pinning and per-tool rules | | S |
-| 5 | **Local dashboard** on localhost: "what did my agents do", allow/block buttons, kill switch (reuse console components) | | M |
-| 6 | **Cloud account**: e-mail + passkey sign-up, device enrolment (device key), phone approvals as a passkey web app (approver key in the passkey, signs `ApprovalBody`), remote kill switch. No content stored | | L |
-| 7 | **Linux hard lock**: bring `aineb-run` (netns + Landlock + seccomp) over as an optional mode | | S |
-| 8 | **Cursor hooks** and other agents | | S–M |
-| 9 | **Installers**: Homebrew tap, signed + notarised .pkg, .deb and an install script; auto-update | | M |
-| 10 | Windows (signed WFP driver for hard mode later) | after beta | 4–6 wks |
+| 1. Harden the laptop agent | 1–2 | Live Claude Code tests on macOS + Linux, policy corpus, attack suite, taint kept across restarts, user rules file, Keychain / Secret Service for keys | Attack suite passes; under 1 in 200 everyday commands asked about |
+| 2. Cover more agents | 3–5 | MCP proxy, Cursor hooks, local dashboard, spending limits on the device (per payment, per day, per agent) | Claude Code, Cursor and MCP servers protected end to end |
+| 3. Cloud accounts | 6–8 | E-mail + passkey sign-up, web app, `aineb-agent login` device enrolment, signed policy sync, usage metering | Sign-up to protected laptop in 5 minutes |
+| 4. Phone control | 9–10 | Passkey-signed approvals on the phone, push notifications, remote kill switch | Approval round trip < 10 s; kill reaches every device < 5 s |
+| 5. Billing and distribution | 11–13 | Stripe plans and limits; Homebrew, signed .pkg, .deb, install script; auto-update; website, privacy policy, terms | Threat model done, external penetration test passed |
+| 6. Beta and launch | 14–16 | Private beta (20–50 developers, 4 weeks), fix false alarms and installs, open sign-up with Free and Pro | Public launch on macOS and Linux |
 
-Rough total for a macOS + Linux public beta: 8–12 weeks of focused work (estimate, not a promise).
+After launch: Windows (4–6 weeks), Linux hard lock (`aineb-run`), macOS entitlement, Team plan (the bridge back to the
+corporate product).
+
+### Phase 1 progress
+
+- [x] aineb-agent service, Claude Code hooks, installer, kill switch, audit log (first cut)
+- [x] Session taint kept across restarts (`sessions.json`)
+- [x] User rules file (`rules.json`: allow, ask, deny by tool and pattern)
+- [x] Policy corpus test (everyday commands must not be asked about; dangerous ones must be)
+- [ ] Live Claude Code tests on macOS and Linux
+- [ ] Attack suite against the laptop service
+- [ ] Device key in the macOS Keychain / Linux Secret Service
+
+## Plans and pricing (placeholders)
+
+| Plan | Price | Devices | Adds |
+|---|---|---|---|
+| Free | $0 | 1 | All local protection, laptop kill switch, 7 days of dashboard history |
+| Pro | $8–12 / month | 3 | Phone approvals, remote kill, spending limits per agent, unlimited history, synced rules |
+| Power | $20–30 / month | 10 | Several approvers, budgets per agent, signed log export, priority support |
+| Team (later) | per seat | many | Shared policy, SSO, admin view |
 
 ## How the hook decides (step 1–2 as built)
 
@@ -69,7 +88,8 @@ Rough total for a macOS + Linux public beta: 8–12 weeks of focused work (estim
 
 ## Open questions for Khan
 
-- Name of the new repo, and whether it is public or private.
-- Product name for the personal edition (kept "Costorah" and the `aineb-*` binary names for now).
+- What "monetizing the autonomous AI agent" means: paid plans with spending limits (this plan), or agents earning money.
+- Pricing and currency (USD, INR or both).
+- Hosting provider for the cloud.
 - Licence for the personal edition (the corporate repo has no licence file).
 - Should "ask" ever become "deny" when nobody answers (for unattended runs)? Today it waits on the agent's prompt.
