@@ -3,7 +3,8 @@
 #
 #   curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh
 #
-# What it does: downloads the signed release manifest, checks its signature when OpenSSL can (and refuses a bad one),
+# What it does: downloads the signed release manifest, checks its signature with OpenSSL 1.1.1+ (refusing a bad one,
+# and refusing to go on without OpenSSL unless COSTORAH_ALLOW_UNSIGNED=1),
 # downloads the binary for this machine, checks its SHA-256 against the manifest, and puts it in ~/.local/bin
 # (COSTORAH_BIN_DIR to change). It does not touch your agents' settings; it prints the next steps instead.
 set -eu
@@ -29,15 +30,22 @@ curl -fsSL --proto '=https' --tlsv1.2 "$REPO_URL/manifest.json.sig" -o "$tmp/man
 case "$RELEASE_PUBKEY" in
   ""|@*) say "No release key in this script; skipping the signature check (the SHA-256 is still checked)." ;;
   *)
-    if openssl version 2>/dev/null | grep -q '^OpenSSL [13]'; then
+    # macOS ships LibreSSL, which cannot check Ed25519 signatures; use Homebrew's OpenSSL when it is there
+    ossl=""
+    for o in openssl /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+      if "$o" version 2>/dev/null | grep -q '^OpenSSL [13]'; then ossl=$o; break; fi
+    done
+    if [ -n "$ossl" ]; then
       # wrap the raw 32-byte key in the DER header for an Ed25519 public key
       { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; printf '%s' "$RELEASE_PUBKEY" | base64 -d 2>/dev/null || printf '%s' "$RELEASE_PUBKEY" | base64 -D; } > "$tmp/pub.der"
       base64 -d < "$tmp/manifest.json.sig" > "$tmp/sig" 2>/dev/null || base64 -D < "$tmp/manifest.json.sig" > "$tmp/sig"
-      openssl pkeyutl -verify -pubin -keyform DER -inkey "$tmp/pub.der" -rawin -in "$tmp/manifest.json" -sigfile "$tmp/sig" >/dev/null 2>&1 \
+      "$ossl" pkeyutl -verify -pubin -keyform DER -inkey "$tmp/pub.der" -rawin -in "$tmp/manifest.json" -sigfile "$tmp/sig" >/dev/null 2>&1 \
         || die "the release signature does not match; not installing"
       say "Release signature checked."
+    elif [ "${COSTORAH_ALLOW_UNSIGNED:-}" = 1 ]; then
+      say "OpenSSL 1.1.1+ not found; skipping the signature check because COSTORAH_ALLOW_UNSIGNED=1 (the SHA-256 is still checked)."
     else
-      say "OpenSSL 1.1.1+ not found; skipping the signature check (the SHA-256 is still checked)."
+      die "the release signature cannot be checked without OpenSSL 1.1.1 or newer (on a Mac: brew install openssl@3, then run this again). To install without the check, run it with COSTORAH_ALLOW_UNSIGNED=1"
     fi ;;
 esac
 

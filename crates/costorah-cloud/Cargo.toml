@@ -15,7 +15,7 @@ path = "src/main.rs"
 aineb-core = { path = "../aineb-core" }
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation"] }
 ed25519-dalek = { version = "=2.1.1", features = ["rand_core"] }
 serde = { version = "1", features = ["derive"] }

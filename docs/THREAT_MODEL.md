@@ -47,7 +47,8 @@ compromised phone or passkey provider.
 | Agent edits the audit log | HMAC hash chain plus checkpoints signed with the device key; `audit verify` | `auditstore.rs` |
 | MCP server changes a tool after first use | tool pinning; changed tools hidden until the person approves | `tests/mcp_proxy.rs` |
 | Another local process calls the service | listens on loopback only; token file mode 0600, constant-time compare | `service.rs` |
-| Rules from the web lift a built-in block | web rules can only add; built-in denies are checked first | `cloud.rs`, `rules.rs` |
+| Agent reads the service token and calls the service itself (turns the kill switch off, adds an allow rule) | built-in deny: reading or searching Costorah's token and keys, and any command that names the token header or the service's port | `bas_tests.rs` (A4) |
+| Rules from the web lift a built-in block | web rules can only raise a verdict (ask, deny), never lower one; only rules set on the laptop can turn a built-in ask into allow | `bas_tests.rs` (A1), `rules.rs` |
 
 ### Laptop and cloud
 
@@ -61,7 +62,7 @@ compromised phone or passkey provider.
 | **Cloud breach: add its own approver passkey** | **open**: approver keys reach the laptop inside the signed policy, so a cloud that holds its signing key can add one. Planned: the laptop logs every new approver and asks before trusting it | — |
 | **Cloud breach: push looser rules** | **partly open**: signed by the same key. Web rules can only add rules, so the worst case is that rules set on the web are removed. Built-in protection stays | — |
 | Cloud breach: turn agents off | possible (stopping is safe by design). Turning them back on needs a passkey | `kill_off_needs_a_passkey` |
-| Cloud breach: read data | exposes e-mails, device names and public keys, rules set on the web, approval summaries (tool and target, cut to 480 characters) for 30 days | — |
+| Cloud breach: read data | exposes e-mails, device names and public keys, rules set on the web, approval summaries (tool and target, cut to 480 characters, secrets replaced by `[REDACTED:…]` on the laptop before sending) for 30 days | `bas_tests.rs` (A3) |
 | Phone lock screen shows details | push messages carry no payload; the page fetches details after unlock | `push.rs` |
 | Push sent to an attacker's server (SSRF) | push only to browser push services plus an allowlist | `only_browser_push_services` |
 
@@ -71,7 +72,10 @@ compromised phone or passkey provider.
 |---|---|
 | Cross-site request forgery | SameSite=Strict cookie, JSON bodies, Origin check on every write |
 | Cross-site scripting | no third-party code, every server value set as text, strict Content-Security-Policy |
-| Account takeover by e-mail alone | sign-in needs a passkey; e-mail codes only start sign-up, are hashed, limited and expire in 15 minutes |
+| Account takeover by e-mail alone | sign-in needs a passkey; e-mail codes only start sign-up, are hashed, limited (5 guesses each, 5 codes per address a day) and expire in 15 minutes |
+| A stolen or left-open session adds the thief's passkey (which could then approve asks and turn the kill switch off) | adding a passkey needs a sign-in from the last 10 minutes, and the account gets an e-mail when one is added (`tests/bas.rs` C1) |
+| Floods: sign-up e-mails, device codes, sign-in steps | caps per address and in total (`Limits`, set with `COSTORAH_MAX_*`); per-client limits belong in the reverse proxy (`tests/bas.rs` C4) |
+| TLS stripping | `Strict-Transport-Security` on https origins |
 | Lost every passkey | **open**: no account recovery yet |
 | Sign-in reveals which e-mails have accounts | **open** (accepted for now) |
 | Invite codes guessed or reused | 60 random bits, stored as SHA-256, limited uses and expiry, checked before any e-mail is sent and used up only after the e-mail is proven (`private_beta_needs_an_invite`) |
@@ -82,6 +86,7 @@ compromised phone or passkey provider.
 | Threat | Defence | Tested in |
 |---|---|---|
 | Forged webhook grants a plan | HMAC-SHA256 signature with the endpoint secret, 5 minute tolerance, each event handled once | `webhook_signatures`, `plans_checkout_and_webhooks` |
+| A checkout that is not paid yet grants a plan | the plan is granted only when `payment_status` is `paid` or `no_payment_required` | `plans_checkout_and_webhooks` |
 | Live payments by mistake | live keys refused unless `COSTORAH_STRIPE_LIVE=yes`; live-mode events refused on a test server | `only_test_keys_unless_live` |
 | Card data on our server | never: Stripe Checkout and the billing portal handle it |
 | A lapsed payment switches protection off | never: plans limit new laptops and phone approvals; local protection and the remote kill switch always work |
@@ -95,7 +100,7 @@ compromised phone or passkey provider.
 | Downgrade to an old, vulnerable version | only newer versions are installed | `versions` |
 | Plain-http redirect | refused (also after redirects) | `update.rs` |
 | Release key stolen | **open**: no key rotation in the manifest yet. Keep the key offline; a stolen key means shipping a new build with a new key |
-| `install.sh` run without the key | the signature check needs OpenSSL 1.1.1+; without it only the SHA-256 is checked (it says so) |
+| `install.sh` run without the key | the signature check needs OpenSSL 1.1.1+ (Homebrew's openssl@3 is used on a Mac); without it the installer stops unless `COSTORAH_ALLOW_UNSIGNED=1` |
 
 ## For the penetration testers
 

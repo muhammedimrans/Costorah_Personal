@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS email_codes (
   expires_at    INTEGER NOT NULL,
   attempts      INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS email_sends (
+  email         TEXT NOT NULL,
+  sent_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS email_sends_email ON email_sends (email, sent_at);
+CREATE INDEX IF NOT EXISTS email_sends_time ON email_sends (sent_at);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash    BLOB PRIMARY KEY,
   account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -156,6 +162,7 @@ pub fn sweep(c: &Connection, now: i64) {
     }
     let _ = c.execute("UPDATE approvals SET status='expired' WHERE status='pending' AND expires_at < ?1", [now]);
     let _ = c.execute("DELETE FROM approvals WHERE created_at < ?1", [now - APPROVAL_KEEP_SECS]);
+    let _ = c.execute("DELETE FROM email_sends WHERE sent_at < ?1", [now - 86400]);
     let _ = c.execute("DELETE FROM stripe_events WHERE received_at < ?1", [now - 30 * 86400]);
     let _ = c.execute("DELETE FROM invites WHERE expires_at < ?1", [now - 90 * 86400]);
 }

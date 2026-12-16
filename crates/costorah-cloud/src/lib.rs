@@ -67,6 +67,45 @@ pub const DEVICE_CODE_SECS: i64 = 10 * 60;
 pub const DEVICE_POLL_SECS: i64 = 5;
 pub const MAX_RULES: usize = 200;
 pub const MAX_LIMITS: usize = 50;
+/// Adding a passkey needs a sign-in this recent: a stolen or left-open session alone cannot add an approver.
+pub const FRESH_AUTH_SECS: i64 = 10 * 60;
+
+/// Volume limits. They stop one person from sending floods of e-mail or filling the database; per-address
+/// limits also cap how many sign-up codes anyone can guess for one address. Per-IP limits belong in the reverse
+/// proxy in front of the server (see docs/LAUNCH.md). Each can be set with an environment variable.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// sign-up e-mails to one address per 24 hours (COSTORAH_MAX_MAILS_PER_ADDRESS)
+    pub mails_per_address_day: i64,
+    /// sign-up e-mails in total per hour (COSTORAH_MAX_MAILS_PER_HOUR)
+    pub mails_per_hour: i64,
+    /// unfinished sign-in steps for one address (COSTORAH_MAX_LOGINS_PER_ADDRESS)
+    pub logins_per_address: i64,
+    /// unexpired device codes in total (COSTORAH_MAX_DEVICE_CODES)
+    pub device_codes: i64,
+    /// unexpired passkey steps in total (COSTORAH_MAX_CEREMONIES)
+    pub ceremonies: i64,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { mails_per_address_day: 5, mails_per_hour: 200, logins_per_address: 10, device_codes: 10_000, ceremonies: 10_000 }
+    }
+}
+
+impl Limits {
+    pub fn from_env() -> Limits {
+        let d = Limits::default();
+        let get = |k: &str, v: i64| std::env::var(k).ok().and_then(|s| s.parse().ok()).filter(|n: &i64| *n > 0).unwrap_or(v);
+        Limits {
+            mails_per_address_day: get("COSTORAH_MAX_MAILS_PER_ADDRESS", d.mails_per_address_day),
+            mails_per_hour: get("COSTORAH_MAX_MAILS_PER_HOUR", d.mails_per_hour),
+            logins_per_address: get("COSTORAH_MAX_LOGINS_PER_ADDRESS", d.logins_per_address),
+            device_codes: get("COSTORAH_MAX_DEVICE_CODES", d.device_codes),
+            ceremonies: get("COSTORAH_MAX_CEREMONIES", d.ceremonies),
+        }
+    }
+}
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -117,6 +156,7 @@ pub struct AppState {
     pub billing: Option<billing::Stripe>,
     /// Phase 6: who may sign up (open, invite or closed)
     pub signup: beta::Signup,
+    pub limits: Limits,
 }
 
 pub fn load_or_create_key(p: &std::path::Path) -> Result<SigningKey, String> {
@@ -158,7 +198,7 @@ impl AppState {
         let db = db::open(&cfg.db_path)?;
         let vapid = push::vapid_key(&server_key.to_bytes());
         let (events, _) = tokio::sync::watch::channel(0u64);
-        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open })
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open, limits: Limits::from_env() })
     }
 
     pub fn with_pusher(mut self, p: push::Pusher) -> AppState {
@@ -168,6 +208,11 @@ impl AppState {
 
     pub fn with_signup(mut self, s: beta::Signup) -> AppState {
         self.signup = s;
+        self
+    }
+
+    pub fn with_limits(mut self, l: Limits) -> AppState {
+        self.limits = l;
         self
     }
 
@@ -277,6 +322,9 @@ fn internal<E: std::fmt::Display>(e: E) -> ApiError {
     eprintln!("costorah-cloud: internal error: {e}");
     ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
 }
+fn too_many(msg: &str) -> ApiError {
+    ApiError(StatusCode::TOO_MANY_REQUESTS, msg.into())
+}
 fn unauth() -> ApiError {
     ApiError(StatusCode::UNAUTHORIZED, "sign in first".into())
 }
@@ -327,6 +375,23 @@ fn session_write(st: &AppState, headers: &HeaderMap) -> R<String> {
     session_account(st, headers)
 }
 
+/// Like `session_write`, but the session must come from a sign-in in the last `FRESH_AUTH_SECS`. Used for adding a
+/// passkey: a passkey can approve the laptop's asks and switch the kill switch off, so a session cookie alone (a
+/// browser left open, a stolen cookie) must not be enough.
+fn fresh_session_write(st: &AppState, headers: &HeaderMap) -> R<String> {
+    same_origin(st, headers)?;
+    let tok = cookie_value(headers, st.cookie_name()).ok_or_else(unauth)?;
+    let h = sha(&[b"costorah-session", tok.as_bytes()]);
+    let c = st.db.lock().unwrap();
+    let row: Option<(String, i64)> =
+        c.query_row("SELECT account_id, created_at FROM sessions WHERE token_hash=?1 AND expires_at>?2", params![h, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
+    let (account, created) = row.ok_or_else(unauth)?;
+    if created < now() - FRESH_AUTH_SECS {
+        return Err(ApiError(StatusCode::FORBIDDEN, "for your safety, sign out and sign in again with your passkey before adding another one".into()));
+    }
+    Ok(account)
+}
+
 fn start_session(st: &AppState, c: &Connection, account: &str) -> R<HeaderValue> {
     let tok = b64(&rand_bytes::<32>());
     let h = sha(&[b"costorah-session", tok.as_bytes()]);
@@ -337,9 +402,13 @@ fn start_session(st: &AppState, c: &Connection, account: &str) -> R<HeaderValue>
 
 // ---------- ceremonies ----------
 
-fn save_ceremony(c: &Connection, kind: &str, email: Option<&str>, account: Option<&str>, handle: Option<&str>, state: &impl serde::Serialize) -> R<String> {
+fn save_ceremony(st: &AppState, c: &Connection, kind: &str, email: Option<&str>, account: Option<&str>, handle: Option<&str>, state: &impl serde::Serialize) -> R<String> {
     let id = b64(&rand_bytes::<18>());
     let sj = serde_json::to_string(state).map_err(internal)?;
+    let open: i64 = c.query_row("SELECT COUNT(*) FROM ceremonies WHERE expires_at>?1", [now()], |r| r.get(0)).map_err(internal)?;
+    if open >= st.limits.ceremonies {
+        return Err(too_many("the server is busy; try again in a few minutes"));
+    }
     c.execute(
         "INSERT INTO ceremonies (id, kind, email, account_id, user_handle, state_json, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         params![id, kind, email, account, handle, sj, now() + CEREMONY_SECS],
@@ -408,17 +477,28 @@ async fn signup_mode(State(st): St) -> Json<Value> {
 async fn signup_email(State(st): St, Json(r): Json<EmailReq>) -> R<Json<Value>> {
     let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
     let t = now();
-    let (exists, recent) = {
+    let exists = {
         let c = st.db.lock().unwrap();
         db::sweep(&c, t);
         beta::check_signup(&st, &c, r.invite.as_deref())?;
         let exists: bool = c.query_row("SELECT 1 FROM accounts WHERE email=?1", [&email], |_| Ok(())).optional().map_err(internal)?.is_some();
         let recent: bool = c.query_row("SELECT 1 FROM email_codes WHERE email=?1 AND created_at>?2", params![email, t - EMAIL_CODE_RESEND_SECS], |_| Ok(())).optional().map_err(internal)?.is_some();
-        (exists, recent)
+        if recent {
+            return Err(too_many("a code was sent less than a minute ago; check your inbox"));
+        }
+        // volume limits: a few mails per address per day (this also caps code guesses per address), and a
+        // ceiling on all sign-up mail per hour so the server cannot be used to flood inboxes
+        let to_addr: i64 = c.query_row("SELECT COUNT(*) FROM email_sends WHERE email=?1 AND sent_at>?2", params![email, t - 86400], |r| r.get(0)).map_err(internal)?;
+        if to_addr >= st.limits.mails_per_address_day {
+            return Err(too_many("too many codes were sent to this address today; try again tomorrow"));
+        }
+        let all: i64 = c.query_row("SELECT COUNT(*) FROM email_sends WHERE sent_at>?1", [t - 3600], |r| r.get(0)).map_err(internal)?;
+        if all >= st.limits.mails_per_hour {
+            return Err(too_many("sign-up is busy right now; try again in an hour"));
+        }
+        c.execute("INSERT INTO email_sends (email, sent_at) VALUES (?1, ?2)", params![email, t]).map_err(internal)?;
+        exists
     };
-    if recent {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "a code was sent less than a minute ago; check your inbox".into()));
-    }
     let from = st.cfg.mail_from.clone();
     if exists {
         // same answer as for a new address, so the form does not reveal who has an account
@@ -489,7 +569,7 @@ async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>
     c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
     let handle = Uuid::new_v4();
     let (ccr, reg) = st.webauthn.start_passkey_registration(handle, &email, &email, None).map_err(internal)?;
-    let id = save_ceremony(&c, "signup", Some(&email), None, Some(&handle.to_string()), &reg)?;
+    let id = save_ceremony(&st, &c, "signup", Some(&email), None, Some(&handle.to_string()), &reg)?;
     Ok(Json(json!({ "ceremony": id, "options": ccr })))
 }
 
@@ -533,8 +613,12 @@ async fn login_start(State(st): St, Json(r): Json<EmailReq>) -> R<Json<Value>> {
     if keys.is_empty() {
         return Err(bad("this account has no passkey"));
     }
+    let open: i64 = c.query_row("SELECT COUNT(*) FROM ceremonies WHERE kind='login' AND email=?1 AND expires_at>?2", params![email, now()], |r| r.get(0)).map_err(internal)?;
+    if open >= st.limits.logins_per_address {
+        return Err(too_many("too many sign-in attempts for this address; wait a few minutes"));
+    }
     let (rcr, auth) = st.webauthn.start_passkey_authentication(&keys).map_err(internal)?;
-    let id = save_ceremony(&c, "login", Some(&email), Some(&account), None, &auth)?;
+    let id = save_ceremony(&st, &c, "login", Some(&email), Some(&account), None, &auth)?;
     Ok(Json(json!({ "ceremony": id, "options": rcr })))
 }
 
@@ -606,19 +690,19 @@ async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
 }
 
 async fn passkey_add_start(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
-    let account = session_write(&st, &headers)?;
+    let account = fresh_session_write(&st, &headers)?;
     let c = st.db.lock().unwrap();
     let (email, handle): (String, String) = c.query_row("SELECT email, user_handle FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
     let existing = account_passkeys(&c, &account)?;
     let exclude: Vec<CredentialID> = existing.iter().map(|p| p.cred_id().clone()).collect();
     let handle = Uuid::parse_str(&handle).unwrap_or_else(|_| Uuid::new_v4());
     let (ccr, reg) = st.webauthn.start_passkey_registration(handle, &email, &email, Some(exclude)).map_err(internal)?;
-    let id = save_ceremony(&c, "addkey", None, Some(&account), Some(&handle.to_string()), &reg)?;
+    let id = save_ceremony(&st, &c, "addkey", None, Some(&account), Some(&handle.to_string()), &reg)?;
     Ok(Json(json!({ "ceremony": id, "options": ccr })))
 }
 
 async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<RegFinish>) -> R<Json<Value>> {
-    let account = session_write(&st, &headers)?;
+    let account = fresh_session_write(&st, &headers)?;
     let c = st.db.lock().unwrap();
     let cer = take_ceremony(&c, &r.ceremony, "addkey")?;
     if cer.account.as_deref() != Some(account.as_str()) {
@@ -626,11 +710,20 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
     }
     let reg: PasskeyRegistration = serde_json::from_str(&cer.state).map_err(internal)?;
     let pk = st.webauthn.finish_passkey_registration(&r.credential, &reg).map_err(|e| bad(&format!("the passkey could not be registered ({e})")))?;
-    store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()))?;
+    let name = passkey_name(r.name.as_deref());
+    store_passkey(&c, &account, &pk, &name)?;
     // the new passkey can sign approvals: laptops get it with the next signed policy
     c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
+    let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     drop(c);
     st.bump();
+    // tell the owner, so a passkey added by someone else does not go unnoticed
+    let body = format!(
+        "A passkey named \"{name}\" was just added to your Costorah account. It can approve your laptop's requests and turn the kill switch off.\n\nIf this was not you, sign in to Costorah, remove it under Passkeys, and turn the kill switch on."
+    );
+    if let Err(e) = st.mailer.send(&st.cfg.mail_from, &email, "A passkey was added to your Costorah account", &body) {
+        eprintln!("costorah-cloud: could not send the new-passkey notice: {e}");
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -806,6 +899,10 @@ async fn device_code(State(st): St, Json(r): Json<CodeReq>) -> R<Json<Value>> {
     let t = now();
     let c = st.db.lock().unwrap();
     db::sweep(&c, t);
+    let open: i64 = c.query_row("SELECT COUNT(*) FROM device_codes WHERE expires_at>?1", [t], |r| r.get(0)).map_err(internal)?;
+    if open >= st.limits.device_codes {
+        return Err(too_many("the server is busy; try again in a few minutes"));
+    }
     let mut user_code = new_user_code();
     for _ in 0..5 {
         let res = c.execute(
@@ -1009,9 +1106,13 @@ async fn server_key(State(st): St) -> Json<Value> {
     Json(json!({ "server_key": b64(&st.server_pubkey()), "fingerprint": cloudproto::fingerprint(&st.server_pubkey()) }))
 }
 
-async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+async fn security_headers(State(st): St, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let mut res = next.run(req).await;
     let h = res.headers_mut();
+    if st.secure {
+        // browsers then refuse plain http for this host, so a network attacker cannot strip TLS
+        h.insert("strict-transport-security", HeaderValue::from_static("max-age=31536000"));
+    }
     h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; script-src 'self'; worker-src 'self'; manifest-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
     h.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
@@ -1053,6 +1154,6 @@ pub fn router(st: Arc<AppState>) -> Router {
         .merge(phone::routes())
         .merge(billing::routes())
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
-        .layer(axum::middleware::from_fn(security_headers))
+        .layer(axum::middleware::from_fn_with_state(st.clone(), security_headers))
         .with_state(st)
 }

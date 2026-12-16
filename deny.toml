@@ -1,0 +1,22 @@
+# cargo-deny settings, checked in CI (job supply-chain). Run locally with: cargo deny check advisories bans sources
+
+[advisories]
+# Each accepted advisory says why it does not reach Costorah, and when to look again.
+ignore = [
+    # curve25519-dalek 4.1.3 (via ed25519-dalek, pinned at =2.1.1): wrong results only in the AVX-512 backend, which
+    # 4.x selects only when built with a nightly compiler. Costorah's CI and releases build with stable Rust, so the
+    # serial/AVX2 backends are used. Move to the fixed curve25519-dalek 5.1 once ed25519-dalek supports it.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only in 4.x; Costorah builds on stable" },
+    # crypto-bigint 0.5.5 (via p256 0.13): timing differences in some constant-time operations. Laptops use p256 only
+    # to verify passkey signatures (public data). The cloud also signs Web Push (VAPID) tokens with it; an attacker
+    # would need precise timing of many signatures from the server. The fix needs p256 0.14 (crypto-bigint 0.7);
+    # upgrade when it is released as stable.
+    { id = "RUSTSEC-2026-0387", reason = "fix needs p256 0.14; exposure limited to VAPID signing timing on the server" },
+]
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
