@@ -99,6 +99,7 @@ compromised phone or passkey provider.
 | Tampered download | the binary's SHA-256 is in the signed manifest | `update_from_a_local_server` |
 | Downgrade to an old, vulnerable version | only newer versions are installed | `versions` |
 | Plain-http redirect | refused (also after redirects) | `update.rs` |
+| Old signed manifest replayed to hold a laptop on an old version | the manifest has a signed expiry (`expires_at`, 90 days by default); past it the agent and `install.sh` refuse it and the agent's log says so. Plain http to localhost works in development builds only | `manifests_expire`, `update_from_a_local_server`, `localhost_only_in_development_builds` |
 | Release key stolen | **open**: no key rotation in the manifest yet. Keep the key offline; a stolen key means shipping a new build with a new key |
 | `install.sh` run without the key | the signature check needs OpenSSL 1.1.1+ (Homebrew's openssl@3 is used on a Mac); without it the installer stops unless `COSTORAH_ALLOW_UNSIGNED=1` |
 

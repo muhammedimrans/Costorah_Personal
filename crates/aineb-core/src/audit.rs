@@ -53,19 +53,27 @@ pub struct Log {
     head: [u8; 32],
     sk: SigningKey,
     mac_key: [u8; 32],
+    /// PERSONAL (L6): run over each detail before it is kept and before its HMAC is taken, so secrets in it never
+    /// reach the log on disk
+    redact: Option<fn(&str) -> String>,
 }
 
 impl Log {
     pub fn new(sk: SigningKey, mac_key: [u8; 32]) -> Self {
-        Log { recs: Vec::new(), details: Vec::new(), base: 0, retain_all: true, head: [0u8; 32], sk, mac_key }
+        Log { recs: Vec::new(), details: Vec::new(), base: 0, retain_all: true, head: [0u8; 32], sk, mac_key, redact: None }
     }
     /// Continue a chain whose first `len` records are already on disk and end in `head` (v2: per-project logs
     /// survive restarts as one chain). Nothing is retained in memory.
     pub fn resume(sk: SigningKey, mac_key: [u8; 32], len: usize, head: [u8; 32]) -> Self {
-        Log { recs: Vec::new(), details: Vec::new(), base: len, retain_all: false, head, sk, mac_key }
+        Log { recs: Vec::new(), details: Vec::new(), base: len, retain_all: false, head, sk, mac_key, redact: None }
     }
     /// false: `forget_through` drops persisted records, so memory stays bounded however long the process runs (the
     /// phase-22 soak test found the gateway growing by ~240 bytes per request because every record stayed in memory)
+    /// PERSONAL (L6): clean every detail with `f` before it is kept. The HMAC covers the cleaned text, so the log
+    /// still verifies.
+    pub fn set_redactor(&mut self, f: fn(&str) -> String) {
+        self.redact = Some(f);
+    }
     pub fn set_retain_all(&mut self, on: bool) {
         self.retain_all = on;
     }
@@ -89,6 +97,8 @@ impl Log {
         m.finalize().into_bytes().into()
     }
     pub fn append(&mut self, ts: u64, actor: &str, action: &str, decision: &str, detail: &[u8]) -> u64 {
+        let cleaned = self.redact.map(|f| f(&String::from_utf8_lossy(detail)));
+        let detail = cleaned.as_deref().map(str::as_bytes).unwrap_or(detail);
         let r = Record {
             seq: self.len() as u64 + 1,
             ts,
