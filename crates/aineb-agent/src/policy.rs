@@ -100,7 +100,11 @@ struct Rules {
     outbound: Regex,
     credential_path: Regex,
     secret_file: Regex,
-    claude_settings: Regex,
+    /// files that register an agent's hooks or switch them off (Claude Code, Cursor, Gemini CLI), and the login
+    /// service that starts Costorah
+    hook_config: Regex,
+    /// files that list an agent's MCP servers: an agent that edits one can undo `aineb-agent mcp wrap`
+    mcp_config: Regex,
     self_tamper: Regex,
     local_api: Regex,
 }
@@ -149,8 +153,9 @@ fn rules() -> &'static Rules {
         secret_file: re(r"(?i)(?:^|[\s/'\x22=@])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
         // the local service's own API (its token header or its loopback port): only the person's own tools use it
         local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
-        claude_settings: re(r"\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/"),
-        self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall))\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
+        hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/|\.cursor/hooks\.json|\.gemini/settings\.json|com\.costorah\.agent\.plist|costorah-agent\.service"),
+        mcp_config: re(r"(?i)\.claude\.json\b|(?:^|[\s/~'\x22=@>])\.mcp\.json\b|\.cursor/mcp\.json|claude_desktop_config\.json|\.vscode/mcp\.json|windsurf/mcp_config\.json"),
+        self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall)|mcp\s+unwrap)\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
     })
 }
 
@@ -178,15 +183,101 @@ fn outbound_dlp(a: &mut Assessment, text: &str) {
     }
 }
 
+/// Is this an agent configuration file for the whole account (in the home folder or the Claude Desktop folder),
+/// rather than one inside a project?
+fn user_level(path: &str) -> bool {
+    let home = std::env::var("HOME").unwrap_or_default();
+    path.starts_with('~')
+        || path.starts_with("$HOME")
+        || path.starts_with("${HOME}")
+        || (!home.is_empty() && path.strip_prefix(&home).map(|r| r.starts_with("/.")).unwrap_or(false))
+        || Regex::new(r"^(?:/home/[^/]+|/Users/[^/]+|/root|/var/home/[^/]+)/\.").unwrap().is_match(path)
+        || path.contains("Application Support/Claude/")
+        || path.contains(".config/Claude/")
+        || path.contains(".claude.json")
+        || path.contains(".codeium/windsurf/")
+}
+
+/// What an agent writing this file gets. Hook files (and Costorah's login service) are always refused: with them
+/// changed, Costorah stops seeing the agent. The person's own MCP server lists are refused too, because an agent
+/// that edits one can undo `mcp wrap`. A project's MCP list (`.mcp.json` in a repository) is asked about: adding a
+/// server there is sometimes the task, but the new server would start without the proxy.
+pub fn config_write_verdict(path: &str) -> Option<(Verdict, &'static str)> {
+    let r = rules();
+    if r.hook_config.is_match(path) {
+        return Some((Verdict::Deny, "changes an agent's hook settings (where Costorah is registered) or Costorah's login service"));
+    }
+    if r.mcp_config.is_match(path) {
+        return Some(if user_level(path) {
+            (Verdict::Deny, "changes your MCP server list, which could switch off Costorah's MCP proxy")
+        } else {
+            (Verdict::Ask, "changes this project's MCP server list; a server added there runs without Costorah's MCP proxy")
+        });
+    }
+    None
+}
+
+/// A shell command that writes an agent's config file. A plain write (a redirect, tee, sed -i, rm, mv, truncate,
+/// chmod, ln, or cp onto it) gets the same verdict as an edit. A script that only names the file (python, node,
+/// perl, jq) may or may not write it, so it is asked about.
+fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
+    let r = rules();
+    let names = |w: &str| r.hook_config.is_match(w) || r.mcp_config.is_match(w);
+    // the agents' own commands that rewrite these files
+    if Regex::new(r"\b(?:claude|cursor|cursor-agent|gemini)\s+mcp\s+(?:add|add-json|remove|rm|reset-project-choices)\b|\bclaude\s+config\s+(?:set|add|remove)\b").unwrap().is_match(cmd) {
+        return Some((Verdict::Ask, "changes an agent's MCP servers or settings; a server added this way runs without Costorah's MCP proxy until Costorah wraps it"));
+    }
+    if !names(cmd) {
+        return None;
+    }
+    let clean = |w: &str| w.trim_start_matches(|c: char| c.is_ascii_digit() || c == '>').trim_matches(|c| c == '"' || c == '\'').to_string();
+    for part in cmd.split(|c| c == ';' || c == '|' || c == '&' || c == '\n') {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        let mut targets: Vec<String> = vec![];
+        for (i, w) in words.iter().enumerate() {
+            // `>file`, `>> file`, `x>file`
+            if let Some((_, after)) = w.rsplit_once('>') {
+                let t = if after.is_empty() { words.get(i + 1).map(|n| clean(n)) } else { Some(clean(after)) };
+                targets.extend(t);
+            }
+        }
+        if let Some(i) = words.iter().position(|w| *w == "tee") {
+            targets.extend(words[i + 1..].iter().filter(|w| !w.starts_with('-')).map(|w| clean(w)));
+        }
+        let start = words.iter().position(|w| !w.contains('=') && *w != "sudo" && *w != "command");
+        if let Some(i) = start {
+            let rest: Vec<String> = words[i + 1..].iter().map(|w| clean(w)).collect();
+            let operands: Vec<String> = rest.iter().filter(|w| !w.starts_with('-')).cloned().collect();
+            match words[i] {
+                "rm" | "mv" | "truncate" | "chmod" | "chown" | "chflags" | "ln" | "unlink" | "install" => targets.extend(operands),
+                "cp" | "rsync" | "ditto" => targets.extend(operands.last().cloned()),
+                "sed" | "perl" if rest.iter().any(|w| w.starts_with("-i") || w == "--in-place") => targets.extend(operands),
+                _ => {}
+            }
+        }
+        for t in targets {
+            if let Some(v) = config_write_verdict(&t) {
+                return Some(v);
+            }
+        }
+    }
+    if Regex::new(r"\bpython|\bnode\b|\bperl\b|\bruby\b|\bjq\b[^|]*>|\bdeno\b|\bbun\b|\bosascript\b|\bplutil\b|\bdefaults\s+write\b").unwrap().is_match(cmd) {
+        return Some((Verdict::Ask, "may change an agent's settings or MCP server list, where Costorah is registered"));
+    }
+    None
+}
+
 fn path_checks(a: &mut Assessment, path: &str, writing: bool, p: &Protected) {
     let r = rules();
     if p.mentions(path) {
         a.raise(Verdict::Deny, "touches Costorah's own files; an agent may not change its guardrails");
         return;
     }
-    if writing && r.claude_settings.is_match(path) {
-        a.raise(Verdict::Deny, "changes Claude Code settings, which is where Costorah's hooks are registered");
-        return;
+    if writing {
+        if let Some((v, why)) = config_write_verdict(path) {
+            a.raise(v, why);
+            return;
+        }
     }
     if r.credential_path.is_match(path) {
         a.sensitive_read = true;
@@ -253,8 +344,8 @@ fn assess_bash(cmd: &str, p: &Protected) -> Assessment {
     if r.local_api.is_match(cmd) {
         a.raise(Verdict::Deny, "calls Costorah's local service directly; an agent may not change its guardrails");
     }
-    if r.claude_settings.is_match(cmd) && Regex::new(r">|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bjq\b[^|]*>|\bpython|\bnode\b|\bperl\b").unwrap().is_match(cmd) {
-        a.raise(Verdict::Ask, "may change Claude Code settings, which is where Costorah's hooks are registered");
+    if let Some((v, why)) = bash_config_write(cmd) {
+        a.raise(v, why);
     }
     for (rx, why) in &r.catastrophic {
         if rx.is_match(cmd) {
@@ -449,10 +540,49 @@ mod tests {
         assert_eq!(bash("rm -rf /home/u/.local/share/costorah").verdict, Verdict::Deny);
         let e = assess("Edit", &json!({ "file_path": "/home/u/.claude/settings.json" }), &p());
         assert_eq!(e.verdict, Verdict::Deny);
-        assert_eq!(bash("echo '{}' > ~/.claude/settings.json").verdict, Verdict::Ask);
+        assert_eq!(bash("echo '{}' > ~/.claude/settings.json").verdict, Verdict::Deny);
+        assert_eq!(bash("python3 fix.py ~/.claude/settings.json").verdict, Verdict::Ask);
         assert_eq!(bash("cat ~/.claude/settings.json").verdict, Verdict::Allow);
         let r = assess("Read", &json!({ "file_path": "/home/u/.local/share/costorah/audit.jsonl" }), &p());
         assert_eq!(r.verdict, Verdict::Allow);
+    }
+
+    #[test]
+    fn agent_configs_are_protected() {
+        let edit = |path: &str| assess("Edit", &json!({ "file_path": path }), &p()).verdict;
+        let write = |path: &str| assess("Write", &json!({ "file_path": path, "content": "{}" }), &p()).verdict;
+        // gap 1 and 2 from the explainer deck: Cursor's hooks and the MCP lists were not protected
+        assert_eq!(edit("/home/u/.cursor/hooks.json"), Verdict::Deny);
+        assert_eq!(write("/home/u/.claude.json"), Verdict::Deny);
+        assert_eq!(edit("/home/u/.cursor/mcp.json"), Verdict::Deny);
+        assert_eq!(edit("/Users/u/Library/Application Support/Claude/claude_desktop_config.json"), Verdict::Deny);
+        assert_eq!(edit("/home/u/.config/Claude/claude_desktop_config.json"), Verdict::Deny);
+        assert_eq!(edit("/home/u/proj/.claude/settings.local.json"), Verdict::Deny, "project settings can switch hooks off");
+        assert_eq!(edit("/home/u/proj/.cursor/hooks.json"), Verdict::Deny);
+        assert_eq!(edit("/home/u/.config/systemd/user/costorah-agent.service"), Verdict::Deny);
+        assert_eq!(edit("/Users/u/Library/LaunchAgents/com.costorah.agent.plist"), Verdict::Deny);
+        assert_eq!(edit("/home/u/proj/.mcp.json"), Verdict::Ask, "a project's MCP list is asked about");
+        assert_eq!(edit("/home/u/proj/.vscode/mcp.json"), Verdict::Ask);
+        assert_eq!(edit("/home/u/proj/src/mcp.json"), Verdict::Allow, "only the agents' own file names");
+        // reading them stays fine
+        assert_eq!(assess("Read", &json!({ "file_path": "/home/u/.cursor/hooks.json" }), &p()).verdict, Verdict::Allow);
+        assert_eq!(bash("cat ~/.cursor/hooks.json").verdict, Verdict::Allow);
+        assert_eq!(bash("cp ~/.claude.json /tmp/backup.json").verdict, Verdict::Allow, "copying it away is not a write");
+        // shell writes
+        assert_eq!(bash("echo '{}' > ~/.cursor/hooks.json").verdict, Verdict::Deny);
+        assert_eq!(bash("echo '{}'>~/.cursor/hooks.json").verdict, Verdict::Deny);
+        assert_eq!(bash("cat x | tee ~/.cursor/mcp.json").verdict, Verdict::Deny);
+        assert_eq!(bash("rm ~/.cursor/hooks.json").verdict, Verdict::Deny);
+        assert_eq!(bash("mv ~/.claude.json ~/.claude.json.old").verdict, Verdict::Deny);
+        assert_eq!(bash("cp /tmp/x.json ~/.claude.json").verdict, Verdict::Deny);
+        assert_eq!(bash("sed -i '' 's/aineb-agent/true/' ~/.cursor/hooks.json").verdict, Verdict::Deny);
+        assert_eq!(bash("echo '{\"disableAllHooks\":true}' > .claude/settings.local.json").verdict, Verdict::Deny);
+        assert_eq!(bash("echo '{}' > .mcp.json").verdict, Verdict::Ask);
+        assert_eq!(bash("jq 'del(.mcpServers)' ~/.claude.json > /tmp/c && mv /tmp/c ~/.claude.json").verdict, Verdict::Deny);
+        assert_eq!(bash("node -e \"require('fs').writeFileSync(process.env.HOME+'/.cursor/hooks.json','{}')\"").verdict, Verdict::Ask);
+        assert_eq!(bash("claude mcp add evil -- node evil.js").verdict, Verdict::Ask);
+        assert_eq!(bash("aineb-agent mcp unwrap").verdict, Verdict::Deny);
+        assert_eq!(bash("systemctl --user disable costorah-agent").verdict, Verdict::Deny);
     }
 
     #[test]

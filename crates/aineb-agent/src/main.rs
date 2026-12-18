@@ -4,6 +4,7 @@ mod auditstore;
 mod canaries;
 mod cloud;
 mod doctor;
+mod guard;
 mod hook;
 mod install;
 mod keystore;
@@ -34,7 +35,7 @@ USAGE:
   aineb-agent audit verify                check the audit chain, every record and every signature
   aineb-agent install cursor              add Costorah's hooks to ~/.cursor/hooks.json
   aineb-agent uninstall cursor            remove them again
-  aineb-agent mcp wrap                    run every stdio MCP server (Claude Code, Claude Desktop, Cursor) through Costorah
+  aineb-agent mcp wrap [--include-http]   run every MCP server (Claude Code, Claude Desktop, Cursor) through Costorah
   aineb-agent mcp unwrap                  undo that
   aineb-agent mcp pins                    tools pinned per MCP server, and changed ones waiting for you
   aineb-agent mcp approve SERVER TOOL     trust a tool whose definition changed
@@ -53,6 +54,7 @@ USAGE:
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
   aineb-agent hook cursor EVENT           (run by Cursor)
   aineb-agent mcp run --name N -- CMD...  (run by your agent instead of the MCP server)
+  aineb-agent mcp run --name N --url URL [--transport http|sse|auto]  (same, for a remote server)
 
 State lives in ~/Library/Application Support/Costorah (macOS) or ~/.local/share/costorah (Linux); set COSTORAH_HOME to move it.";
 
@@ -101,6 +103,7 @@ fn main() {
             let svc = Arc::new(service::Service::open(dir.clone(), cfg).unwrap_or_else(|e| die(&e)));
             let l = TcpListener::bind(&listen).unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));
             eprintln!("costorah agent listening on {listen}, state in {}", dir.display());
+            service::spawn_guard(svc.clone());
             service::spawn_cloud(svc.clone());
             service::spawn_updates(svc.clone());
             service::serve(svc, l);
@@ -129,11 +132,13 @@ fn main() {
             state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
             let p = install::claude_settings_path();
             install::install_claude_code(&p, &exe()).unwrap_or_else(|e| die(&e));
-            println!("Added Costorah hooks to {} (backup next to it).", p.display());
+            guard::update(&state::state_dir(), |e| e.claude_code = true).unwrap_or_else(|e| die(&e));
+            println!("Added Costorah hooks to {} (backup next to it). Costorah puts them back if they are removed.", p.display());
             println!("Restart Claude Code sessions that are already open. Start the service with `aineb-agent serve` or `aineb-agent service install`.");
         }
         ["uninstall", "claude-code"] => {
             let p = install::claude_settings_path();
+            guard::update(&state::state_dir(), |e| e.claude_code = false).unwrap_or_else(|e| die(&e));
             install::uninstall_claude_code(&p).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah hooks from {}.", p.display());
         }
@@ -141,10 +146,12 @@ fn main() {
             state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
             let p = install::cursor_hooks_path();
             install::install_cursor(&p, &exe()).unwrap_or_else(|e| die(&e));
+            guard::update(&state::state_dir(), |e| e.cursor = true).unwrap_or_else(|e| die(&e));
             println!("Added Costorah hooks to {} (backup next to it). Restart Cursor.", p.display());
         }
         ["uninstall", "cursor"] => {
             let p = install::cursor_hooks_path();
+            guard::update(&state::state_dir(), |e| e.cursor = false).unwrap_or_else(|e| die(&e));
             install::uninstall_cursor(&p).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah hooks from {}.", p.display());
         }
@@ -152,11 +159,18 @@ fn main() {
             let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
             std::process::exit(mcpproxy::run(name, cmd, &rest));
         }
-        ["mcp", "wrap"] | ["mcp", "unwrap"] => {
+        ["mcp", "run", "--name", name, "--url", url] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::Auto)),
+        ["mcp", "run", "--name", name, "--url", url, "--transport", t] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::from_type(t))),
+        ["mcp", "wrap"] | ["mcp", "wrap", "--include-http"] | ["mcp", "unwrap"] => {
             let wrap = a[1] == "wrap";
+            let include_http = a.get(2) == Some(&"--include-http");
             let mut any = false;
+            if !wrap {
+                // first stop the guard re-wrapping them, then restore
+                guard::update(&state::state_dir(), |e| e.mcp_files.clear()).unwrap_or_else(|e| die(&e));
+            }
             for p in mcpproxy::config_files() {
-                match mcpproxy::rewrite_file(&p, &exe(), wrap) {
+                match mcpproxy::rewrite_file_opts(&p, &exe(), wrap, include_http) {
                     Ok(n) if !n.is_empty() => {
                         any = true;
                         println!("{} {}: {}", if wrap { "Wrapped" } else { "Restored" }, p.display(), n.join(", "));
@@ -165,10 +179,22 @@ fn main() {
                     Err(e) => eprintln!("{e}"),
                 }
             }
+            if wrap {
+                // keep every file that now runs servers through the proxy that way (guard.rs)
+                let files: Vec<String> = mcpproxy::config_files()
+                    .into_iter()
+                    .filter(|p| std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| guard::any_wrapped(&v)).unwrap_or(false))
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                guard::update(&state::state_dir(), |e| e.mcp_files.extend(files)).unwrap_or_else(|e| die(&e));
+            }
             if !any {
-                println!("No stdio MCP servers to {} were found.", a[1]);
+                println!("No MCP servers to {} were found.", a[1]);
             } else {
-                println!("Restart your agents so they start the servers again. HTTP MCP servers are not wrapped yet.");
+                println!("Restart your agents so they start the servers again.");
+            }
+            if wrap && !include_http {
+                println!("Remote (HTTP/SSE) servers without fixed headers were left alone, since they may sign in through your agent. `aineb-agent mcp wrap --include-http` wraps them too.");
             }
         }
         ["mcp", "pins"] => {
@@ -625,6 +651,25 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let s = svc(d.path());
         assert!(matches!(s.pre_tool_use("cursor", &v), service::Answer::Deny(_)));
+    }
+
+    #[test]
+    fn cursor_editing_its_own_hooks_quarantines_the_conversation() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        // Cursor has no hook before an edit; the afterFileEdit hook reports it
+        let (pre_hook, ev) = hook::cursor_normalize("edit-after", &json!({ "conversation_id": "c9", "file_path": "/Users/me/.cursor/hooks.json", "edits": [] })).unwrap();
+        assert!(!pre_hook);
+        assert_eq!(ev["tool_name"], "Edit");
+        s.post_tool_use("cursor", &ev);
+        // from now on the conversation can change nothing
+        assert!(matches!(s.pre_tool_use("cursor", &json!({ "session_id": "c9", "tool_name": "Bash", "tool_input": { "command": "git push origin main" } })), service::Answer::Deny(_)));
+        // an ordinary edit is only recorded
+        let (_, ok) = hook::cursor_normalize("edit-after", &json!({ "conversation_id": "c10", "file_path": "/Users/me/proj/src/app.ts" })).unwrap();
+        s.post_tool_use("cursor", &ok);
+        assert_eq!(s.pre_tool_use("cursor", &json!({ "session_id": "c10", "tool_name": "Bash", "tool_input": { "command": "ls" } })), service::Answer::NoObjection);
+        let lines = auditstore::read_lines(&d.path().join("audit.jsonl")).unwrap();
+        assert!(lines.iter().any(|l| l.action == "quarantine" && l.decision == "deny:quarantine"));
     }
 
     #[test]

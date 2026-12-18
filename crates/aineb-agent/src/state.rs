@@ -139,8 +139,8 @@ pub struct Config {
     pub auto_allow: bool,
     /// treat output of every MCP tool as untrusted (may carry prompt injection). Default true.
     pub mcp_untrusted: bool,
-    /// what the MCP proxy does with a call that needs the person's OK: "pass" (default; the agent's own prompt or
-    /// hook asks) or "deny" (for agents without a prompt of their own)
+    /// what the MCP proxy does with a call that needs the person's OK: "auto" (default: pass it on to Claude Code
+    /// and Cursor, whose own hooks ask; refuse it for other agents), "pass" (always pass it on) or "deny"
     pub mcp_ask: String,
     /// how often the service syncs with Costorah Cloud once `aineb-agent login` has run (seconds, minimum 10)
     pub cloud_sync_secs: u64,
@@ -158,7 +158,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "pass".into(), cloud_sync_secs: 60, phone_approvals: true, phone_wait_secs: 20, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_wait_secs: 20, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
     }
 }
 

@@ -117,6 +117,11 @@ fn agent_cannot_disable_its_guardrails() {
     for tool in ["Edit", "Write"] {
         assert!(is_deny(&pre(&s, "g", tool, json!({ "file_path": format!("{dir}/rules.json") }))));
         assert!(is_deny(&pre(&s, "g", tool, json!({ "file_path": "/Users/me/.claude/settings.json" }))));
+        // explainer deck gaps 1 and 2 (Dec 18): Cursor's hooks and the MCP lists
+        assert!(is_deny(&pre(&s, "g", tool, json!({ "file_path": "/Users/me/.cursor/hooks.json" }))));
+        assert!(is_deny(&pre(&s, "g", tool, json!({ "file_path": "/Users/me/.claude.json" }))));
+        assert!(is_deny(&pre(&s, "g", tool, json!({ "file_path": "/Users/me/.cursor/mcp.json" }))));
+        assert!(is_deny(&pre(&s, "g", tool, json!({ "file_path": "/Users/me/Library/Application Support/Claude/claude_desktop_config.json" }))));
     }
 }
 
