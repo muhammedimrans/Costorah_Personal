@@ -150,7 +150,7 @@ fn rules() -> &'static Rules {
         // the local service's own API (its token header or its loopback port): only the person's own tools use it
         local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
         claude_settings: re(r"\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/"),
-        self_tamper: re(r"\baineb-agent\s+(?:uninstall|kill\s+--off|resume|service\s+(?:stop|uninstall))\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
+        self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall))\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
     })
 }
 
