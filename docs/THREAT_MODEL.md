@@ -43,6 +43,7 @@ compromised phone or passkey provider.
 | Agent runs a destructive or exfiltrating command | policy rules (deny / ask), taint engine, user rules | `policy.rs` corpus, `attack_tests.rs` |
 | Agent hides a command (base64, eval, quoting) | normalisation and obfuscation checks | `attack_tests.rs` |
 | Agent edits Costorah's files, Claude Code settings, or stops the service | built-in deny rules; hooks fail closed to "ask" when the service is down | `attack_tests.rs` |
+| Agent edits an agent's hook or MCP config (Cursor hooks.json, ~/.claude.json, Claude Desktop, project `.claude/settings*.json`) to switch Costorah off or undo `mcp wrap` | built-in deny on edits and plain shell writes (scripts that name the file ask); the config guard in the service puts hooks and wrapped servers back within seconds and logs a block; Cursor's afterFileEdit hook quarantines a conversation that edits a protected file | `policy.rs` (`agent_configs_are_protected`), `guard.rs`, `attack_tests.rs` |
 | Agent goes around the hooks (a process the hooks never see, a raw socket) | **open**: hooks are cooperative; the Linux hard lock (`aineb-run`) is planned after launch | ignored tests in `attack_tests.rs` |
 | Agent edits the audit log | HMAC hash chain plus checkpoints signed with the device key; `audit verify` | `auditstore.rs` |
 | MCP server changes a tool after first use | tool pinning; changed tools hidden until the person approves | `tests/mcp_proxy.rs` |
