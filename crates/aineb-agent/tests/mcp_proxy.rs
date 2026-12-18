@@ -54,13 +54,15 @@ fn start_service(home: &std::path::Path) -> Kill {
     let port = free_port();
     std::fs::write(home.join("config.json"), format!(r#"{{"listen":"127.0.0.1:{port}"}}"#)).unwrap();
     let svc = Kill(Command::new(BIN).arg("serve").env("COSTORAH_HOME", home).env("COSTORAH_KEYSTORE", "file").stderr(Stdio::null()).spawn().unwrap());
-    for _ in 0..50 {
+    // macOS checks a newly built program the first time it runs, which can take several seconds on a CI runner:
+    // wait up to 60 s, and fail here (not later with "Costorah is not running") if it never comes up
+    for _ in 0..600 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            break;
+            return svc;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    svc
+    panic!("the service did not start listening on 127.0.0.1:{port} within 60 s");
 }
 
 fn init(client: &str) -> Value {
