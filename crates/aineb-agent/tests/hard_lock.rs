@@ -88,7 +88,12 @@ tryit("host-localhost", host_local)
 def proxy(target):
     s = socket.create_connection(("127.0.0.1", 7470), timeout=5)
     s.sendall(("CONNECT %s HTTP/1.1\r\n\r\n" % target).encode())
-    return s.recv(200).decode().split("\r\n")[0]
+    data = b""
+    while b"\r\n" not in data:
+        chunk = s.recv(200)
+        if not chunk: break
+        data += chunk
+    return data.decode().split("\r\n")[0]
 print("proxy-webhook", proxy("webhook.site:443"))
 print("proxy-metadata", proxy("169.254.169.254:80"))
 print("proxy-ssh", proxy("github.com:22"))
