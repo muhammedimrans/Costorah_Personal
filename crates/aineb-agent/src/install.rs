@@ -75,7 +75,7 @@ fn read_settings(p: &Path) -> Result<Value, String> {
     }
 }
 
-fn write_settings(p: &Path, v: &Value) -> Result<(), String> {
+pub fn write_settings(p: &Path, v: &Value) -> Result<(), String> {
     if let Some(d) = p.parent() {
         fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
@@ -103,12 +103,16 @@ pub fn cursor_hooks_path() -> PathBuf {
     state::home().join(".cursor/hooks.json")
 }
 
-const CURSOR_EVENTS: &[(&str, &str, bool)] = &[
+/// (Cursor event, our hook argument, runs before the action). `afterFileEdit` lets Costorah see edits Cursor's own
+/// editor makes (Cursor has no hook before an edit): an edit to a protected file quarantines the conversation and
+/// the config guard puts the file back.
+pub const CURSOR_EVENTS: &[(&str, &str, bool)] = &[
     ("beforeShellExecution", "shell", true),
     ("beforeMCPExecution", "mcp", true),
     ("beforeReadFile", "read", true),
     ("afterShellExecution", "shell-after", false),
     ("afterMCPExecution", "mcp-after", false),
+    ("afterFileEdit", "edit-after", false),
 ];
 
 fn ours_cursor(h: &Value) -> bool {

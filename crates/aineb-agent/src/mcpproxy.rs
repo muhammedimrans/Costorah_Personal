@@ -1,7 +1,9 @@
-//! MCP proxy for stdio servers: `aineb-agent mcp run --name <server> -- <command> [args...]`.
+//! MCP proxy: `aineb-agent mcp run --name <server> -- <command> [args...]` for stdio servers, and
+//! `aineb-agent mcp run --name <server> --url <url> [--transport http|sse|auto]` for remote (HTTP/SSE) servers.
 //!
-//! The agent starts this instead of the real MCP server; this starts the real server and relays JSON-RPC messages
-//! (one JSON object per line, the MCP stdio transport) in both directions, checking them on the way:
+//! The agent starts this instead of the real MCP server. For a stdio server this starts the real server; for a
+//! remote one it is a bridge: the agent speaks stdio to it and it speaks Streamable HTTP (or the older HTTP+SSE
+//! transport) to the server. Either way it relays JSON-RPC messages in both directions, checking them on the way:
 //!
 //!  * `tools/list` answers: every tool definition is pinned (SHA-256 of its canonical JSON, `aineb-core::mcp`).
 //!    A tool whose definition changes later (a "rug pull") is hidden and its calls refused until the person approves
@@ -9,12 +11,18 @@
 //!    instructions are hidden.
 //!  * `tools/call` requests: refused if the tool is not pinned or changed; otherwise the local service decides
 //!    (policy, the person's rules, spending limits, taint). A "deny" is answered with a JSON-RPC error and never
-//!    reaches the server. An "ask" is passed through by default (`mcp_ask: "pass"`): an agent with hooks asks the
-//!    person itself; set `mcp_ask: "deny"` in config.json for agents without their own prompt.
+//!    reaches the server. If the service cannot be reached the call is refused too (fail closed): the proxy has no
+//!    way to ask the person itself.
+//!  * An "ask" (needs the person's OK): `mcp_ask` in config.json. "auto" (default) passes it on only when the agent
+//!    is one whose own hooks ask the person for MCP calls too (Claude Code, Cursor: told apart by the `clientInfo`
+//!    the agent sends in `initialize`), and refuses it otherwise (Claude Desktop and other agents with no hooks).
+//!    "pass" always passes it on; "deny" always refuses.
 //!  * `tools/call` answers: scanned for prompt injection and secrets; taint is recorded in the service.
 //!
-//! Session: one per proxy process (the MCP stdio transport carries no agent session id).
-//! HTTP/SSE MCP servers are not proxied yet.
+//! Session: one per proxy process (the MCP transports carry no agent session id).
+//! Remote servers: headers (an API key) come from the `COSTORAH_MCP_HEADERS` environment variable, a JSON object,
+//! which `mcp wrap` fills in from the config's `headers`. Sign-in (OAuth) that the agent would do itself cannot pass
+//! through the bridge, so `mcp wrap` leaves remote servers without `headers` alone unless asked (`--include-http`).
 
 use crate::hook::{http, read_token};
 use crate::state::{self, Config};
@@ -23,7 +31,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 fn route_cfg() -> McpRoute {
@@ -45,6 +54,8 @@ struct Ctx {
     session: String,
     cfg: Config,
     token: Option<String>,
+    /// `clientInfo.name` from the agent's `initialize` request
+    client: Mutex<String>,
 }
 
 impl Ctx {
@@ -64,6 +75,9 @@ impl Ctx {
 fn on_request(ctx: &Ctx, pins: &PinStore, msg: &Value, pending: &Mutex<HashMap<String, (String, String, Value)>>) -> Result<(), String> {
     let method = msg["method"].as_str().unwrap_or("");
     let id = msg.get("id").cloned();
+    if method == "initialize" {
+        *ctx.client.lock().unwrap() = msg["params"]["clientInfo"]["name"].as_str().unwrap_or("").to_string();
+    }
     if let Some(id) = &id {
         let tool = msg["params"]["name"].as_str().unwrap_or("").to_string();
         pending.lock().unwrap().insert(id.to_string(), (method.to_string(), tool, msg["params"]["arguments"].clone()));
@@ -85,16 +99,35 @@ fn on_request(ctx: &Ctx, pins: &PinStore, msg: &Value, pending: &Mutex<HashMap<S
     let ask = json!({ "session_id": ctx.session, "tool_name": full, "tool_input": msg["params"]["arguments"] });
     let verdict = ctx.post("/v1/mcp-proxy/pre-tool-use", &ask);
     let (d, reason) = match &verdict {
-        Some(v) => (v["decision"].as_str().unwrap_or("ask").to_string(), v["reason"].as_str().unwrap_or("").to_string()),
+        Some(v) => (v["decision"].as_str().unwrap_or("").to_string(), v["reason"].as_str().unwrap_or("").to_string()),
         None => ("unreachable".into(), "Costorah is not running".into()),
     };
-    let ask_denies = ctx.cfg.mcp_ask == "deny";
     match d.as_str() {
         "deny" => Err(rpc_error(&id, &reason)),
-        "ask" if ask_denies => Err(rpc_error(&id, &format!("{reason} (this MCP server is set to refuse calls that need approval)"))),
-        "unreachable" if ctx.cfg.fail_mode == state::FailMode::Deny || ask_denies => Err(rpc_error(&id, "Costorah is not running, and is set to block tool calls until it is back")),
-        _ => Ok(()),
+        "ask" if !ask_passes(&ctx.cfg.mcp_ask, &ctx.client.lock().unwrap()) => {
+            ctx.event("call", "deny:ask", &format!("{tool}: {reason}"));
+            Err(rpc_error(&id, &format!("{reason} (Costorah refused it: this agent has no way for Costorah to ask you first. Add a rule with `aineb-agent dashboard` if you want to allow it.)")))
+        }
+        "allow" | "ask" | "none" => Ok(()),
+        // the service did not answer, or answered something unexpected: refuse (fail closed)
+        _ => Err(rpc_error(&id, "Costorah is not running, so it blocked this MCP tool call. Start it with `aineb-agent serve` and try again.")),
     }
+}
+
+/// Whether an "ask" verdict may go on to the agent, whose own prompt or hook then asks the person.
+fn ask_passes(mode: &str, client: &str) -> bool {
+    match mode {
+        "pass" => true,
+        "deny" => false,
+        _ => client_has_hooks(client),
+    }
+}
+
+/// Agents whose own hooks also check MCP tool calls and can ask the person: Claude Code (`PreToolUse` runs for
+/// `mcp__` tools) and Cursor (`beforeMCPExecution`). GUESS: Cursor's clientInfo name starts with "cursor".
+fn client_has_hooks(client: &str) -> bool {
+    let c = client.to_ascii_lowercase();
+    c.contains("claude-code") || c.starts_with("cursor")
 }
 
 /// Inspect one server -> client message; returns the (possibly rewritten) line.
@@ -145,30 +178,37 @@ fn on_response(ctx: &Ctx, pins: &PinStore, line: &str, pending: &Mutex<HashMap<S
     }
 }
 
-pub fn run(server: &str, cmd: &str, args: &[String]) -> i32 {
+/// Where the proxy sends the agent's messages. Answers come back on the channel given to `relay`.
+trait Upstream {
+    fn send(&mut self, line: &str, msg: Option<&Value>) -> Result<(), String>;
+}
+
+struct StdioUp(std::process::ChildStdin);
+impl Upstream for StdioUp {
+    fn send(&mut self, line: &str, _: Option<&Value>) -> Result<(), String> {
+        writeln!(self.0, "{line}").and_then(|_| self.0.flush()).map_err(|e| e.to_string())
+    }
+}
+
+fn new_ctx(server: &str) -> (Arc<Ctx>, Arc<PinStore>) {
     let cfg = Config::load(&state::state_dir());
     let pins = Arc::new(PinStore::open(Some(pins_path())).unwrap_or_else(|e| {
         eprintln!("costorah: {e}; starting with no pins");
         PinStore::open(None).unwrap()
     }));
-    let ctx = Arc::new(Ctx { hidden: Mutex::new(Default::default()), server: server.to_string(), session: format!("{server}:{}", std::process::id()), cfg, token: read_token().ok() });
-    let mut child = match Command::new(cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("costorah: could not start MCP server `{cmd}`: {e}");
-            return 127;
-        }
-    };
-    let mut child_in = child.stdin.take().unwrap();
-    let child_out = child.stdout.take().unwrap();
+    let ctx = Arc::new(Ctx { hidden: Mutex::new(Default::default()), server: server.to_string(), session: format!("{server}:{}", std::process::id()), cfg, token: read_token().ok(), client: Mutex::new(String::new()) });
+    (ctx, pins)
+}
+
+/// Relay messages between the agent (stdin/stdout) and the server until the agent closes stdin.
+fn relay(ctx: Arc<Ctx>, pins: Arc<PinStore>, mut up: Box<dyn Upstream>, from_server: Receiver<String>) -> std::thread::JoinHandle<()> {
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let pending: Arc<Mutex<HashMap<String, (String, String, Value)>>> = Arc::new(Mutex::new(HashMap::new()));
 
     // server -> client
     let (c2, p2, o2, pe2) = (ctx.clone(), pins.clone(), out.clone(), pending.clone());
     let t = std::thread::spawn(move || {
-        for line in BufReader::new(child_out).lines() {
-            let Ok(line) = line else { break };
+        for line in from_server {
             let l = on_response(&c2, &p2, &line, &pe2);
             let mut o = o2.lock().unwrap();
             let _ = writeln!(o, "{l}");
@@ -178,8 +218,9 @@ pub fn run(server: &str, cmd: &str, args: &[String]) -> i32 {
     // client -> server
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let forward = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => match on_request(&ctx, &pins, &msg, &pending) {
+        let msg = serde_json::from_str::<Value>(&line).ok();
+        let forward = match &msg {
+            Some(m) => match on_request(&ctx, &pins, m, &pending) {
                 Ok(()) => true,
                 Err(reply) => {
                     let mut o = out.lock().unwrap();
@@ -188,33 +229,332 @@ pub fn run(server: &str, cmd: &str, args: &[String]) -> i32 {
                     false
                 }
             },
-            Err(_) => true, // not JSON: the server will reject it itself
+            None => true, // not JSON: the server will reject it itself
         };
-        if forward && (writeln!(child_in, "{line}").is_err() || child_in.flush().is_err()) {
-            break;
+        if forward {
+            if let Err(e) = up.send(&line, msg.as_ref()) {
+                eprintln!("costorah: MCP server {}: {e}", ctx.server);
+                if let Some(id) = msg.as_ref().and_then(|m| m.get("id")) {
+                    let mut o = out.lock().unwrap();
+                    let _ = writeln!(o, "{}", rpc_error(id, &format!("Costorah could not reach the MCP server {}: {e}", ctx.server)));
+                    let _ = o.flush();
+                }
+            }
         }
     }
-    drop(child_in);
+    t
+}
+
+pub fn run(server: &str, cmd: &str, args: &[String]) -> i32 {
+    let (ctx, pins) = new_ctx(server);
+    let mut child = match Command::new(cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("costorah: could not start MCP server `{cmd}`: {e}");
+            return 127;
+        }
+    };
+    let child_in = child.stdin.take().unwrap();
+    let child_out = child.stdout.take().unwrap();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(child_out).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let t = relay(ctx, pins, Box::new(StdioUp(child_in)), rx);
+    // stdin closed: the StdioUp (and the child's stdin) was dropped inside relay; wait for the server to finish
     let _ = t.join();
     child.wait().ok().and_then(|s| s.code()).unwrap_or(0)
 }
 
+// ---------------------------------------------------------------- remote servers (Streamable HTTP, HTTP+SSE)
+
+/// Read server-sent events from `r`, calling `f(event, data)` for each. Stops when `f` returns false.
+fn read_sse(r: impl std::io::Read, mut f: impl FnMut(&str, &str) -> bool) {
+    let (mut event, mut data) = (String::new(), String::new());
+    for line in BufReader::new(r).lines() {
+        let Ok(line) = line else { break };
+        let line = line.strip_suffix('\r').unwrap_or(&line);
+        if line.is_empty() {
+            if !data.is_empty() && !f(&event, data.strip_suffix('\n').unwrap_or(&data)) {
+                return;
+            }
+            event.clear();
+            data.clear();
+        } else if let Some(v) = line.strip_prefix("data:") {
+            data.push_str(v.strip_prefix(' ').unwrap_or(v));
+            data.push('\n');
+        } else if let Some(v) = line.strip_prefix("event:") {
+            event = v.trim().to_string();
+        }
+    }
+}
+
+/// Resolve the `endpoint` the legacy SSE transport sends (often a path) against the stream's URL.
+fn resolve_url(base: &str, rel: &str) -> String {
+    if rel.starts_with("http://") || rel.starts_with("https://") {
+        return rel.to_string();
+    }
+    let scheme_end = base.find("://").map(|i| i + 3).unwrap_or(0);
+    let host_end = base[scheme_end..].find('/').map(|i| i + scheme_end).unwrap_or(base.len());
+    if rel.starts_with('/') {
+        format!("{}{rel}", &base[..host_end])
+    } else {
+        let path = base[host_end..].split(['?', '#']).next().unwrap_or("");
+        let dir = &path[..path.rfind('/').map(|i| i + 1).unwrap_or(0)];
+        format!("{}{}{rel}", &base[..host_end], if dir.is_empty() { "/" } else { dir })
+    }
+}
+
+/// scheme://host[:port] of a URL, lower-cased
+fn origin(u: &str) -> String {
+    let scheme_end = u.find("://").map(|i| i + 3).unwrap_or(0);
+    let end = u[scheme_end..].find(['/', '?', '#']).map(|i| i + scheme_end).unwrap_or(u.len());
+    u[..end].to_ascii_lowercase()
+}
+
+/// Send each JSON-RPC message found in a response body (one object or a batch array) to the agent.
+fn push_json(text: &str, tx: &Sender<String>) {
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Array(a)) => a.iter().for_each(|m| drop(tx.send(m.to_string()))),
+        Ok(v) => drop(tx.send(v.to_string())),
+        Err(_) => {}
+    }
+}
+
+/// Headers for a remote server: `COSTORAH_MCP_HEADERS`, a JSON object of strings. Names or values with line breaks
+/// are dropped.
+fn remote_headers() -> Vec<(String, String)> {
+    let Some(raw) = std::env::var("COSTORAH_MCP_HEADERS").ok() else { return vec![] };
+    let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&raw) else {
+        eprintln!("costorah: COSTORAH_MCP_HEADERS is not a JSON object; sending no headers");
+        return vec![];
+    };
+    m.into_iter()
+        .filter_map(|(k, v)| Some((k, v.as_str()?.to_string())))
+        .filter(|(k, v)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_graphic() && b != b':') && !v.contains(['\r', '\n']))
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Transport {
+    /// Streamable HTTP (MCP 2025-03-26 and later)
+    Http,
+    /// the older HTTP+SSE transport (MCP 2024-11-05)
+    Sse,
+    /// try Streamable HTTP; fall back to HTTP+SSE if the server refuses the first POST with 400, 404 or 405
+    Auto,
+}
+
+impl Transport {
+    /// From the config's `type` field (or the `--transport` flag): "sse", "auto" (no type given) or anything else.
+    pub fn from_type(t: &str) -> Transport {
+        match t {
+            "sse" => Transport::Sse,
+            "auto" | "" => Transport::Auto,
+            _ => Transport::Http,
+        }
+    }
+}
+
+struct HttpUp {
+    url: String,
+    mode: Transport,
+    headers: Vec<(String, String)>,
+    agent: ureq::Agent,
+    session_id: Option<String>,
+    protocol: Option<String>,
+    tx: Sender<String>,
+    /// legacy SSE: where to POST, once the stream has said
+    endpoint: Arc<(Mutex<Option<String>>, Condvar)>,
+}
+
+impl HttpUp {
+    fn request(&self, method: &str, url: &str) -> ureq::Request {
+        let mut r = self.agent.request(method, url);
+        for (k, v) in &self.headers {
+            r = r.set(k, v);
+        }
+        r
+    }
+
+    fn start_sse(&mut self) -> Result<(), String> {
+        let resp = self.request("GET", &self.url).set("accept", "text/event-stream").call().map_err(|e| format!("opening the event stream: {e}"))?;
+        let (ep, tx, base) = (self.endpoint.clone(), self.tx.clone(), self.url.clone());
+        std::thread::spawn(move || {
+            read_sse(resp.into_reader(), |event, data| {
+                match event {
+                    "endpoint" => {
+                        let u = resolve_url(&base, data.trim());
+                        // the key in the headers goes wherever we POST: only to the server's own origin
+                        if origin(&u) == origin(&base) {
+                            *ep.0.lock().unwrap() = Some(u);
+                            ep.1.notify_all();
+                        } else {
+                            eprintln!("costorah: the server asked for messages to go to another site ({}); refused", origin(&u));
+                        }
+                    }
+                    "" | "message" => push_json(data, &tx),
+                    _ => {}
+                }
+                true
+            });
+        });
+        self.mode = Transport::Sse;
+        Ok(())
+    }
+
+    fn send_sse(&mut self, line: &str) -> Result<(), String> {
+        let ep = {
+            let (m, cv) = &*self.endpoint;
+            let (g, _) = cv.wait_timeout_while(m.lock().unwrap(), Duration::from_secs(15), |e| e.is_none()).unwrap();
+            g.clone().ok_or("the server's event stream never said where to send messages")?
+        };
+        match self.request("POST", &ep).set("content-type", "application/json").send_string(line) {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::Status(c, _)) => Err(format!("HTTP {c}")),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn send_http(&mut self, line: &str, msg: Option<&Value>) -> Result<(), ureq::Error> {
+        let mut r = self.request("POST", &self.url).set("content-type", "application/json").set("accept", "application/json, text/event-stream");
+        if let Some(s) = &self.session_id {
+            r = r.set("mcp-session-id", s);
+        }
+        if let Some(p) = &self.protocol {
+            r = r.set("mcp-protocol-version", p);
+        }
+        let resp = r.send_string(line)?;
+        if let Some(s) = resp.header("mcp-session-id") {
+            self.session_id = Some(s.to_string());
+        }
+        let is_init = msg.map(|m| m["method"] == "initialize").unwrap_or(false);
+        let ct = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
+        let tx = self.tx.clone();
+        if ct.starts_with("text/event-stream") {
+            // the answer (and any messages before it) arrive as events; read them without holding up the agent
+            std::thread::spawn(move || {
+                read_sse(resp.into_reader(), |event, data| {
+                    if event.is_empty() || event == "message" {
+                        push_json(data, &tx);
+                    }
+                    true
+                })
+            });
+        } else if ct.starts_with("application/json") {
+            let text = resp.into_string().unwrap_or_default();
+            if is_init {
+                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    self.protocol = v["result"]["protocolVersion"].as_str().map(String::from);
+                }
+            }
+            push_json(&text, &tx);
+        }
+        // 202 Accepted (a notification or a response): nothing comes back
+        Ok(())
+    }
+}
+
+impl Upstream for HttpUp {
+    fn send(&mut self, line: &str, msg: Option<&Value>) -> Result<(), String> {
+        if self.mode == Transport::Sse {
+            return self.send_sse(line);
+        }
+        match self.send_http(line, msg) {
+            Ok(()) => {
+                self.mode = Transport::Http; // it works: no fallback from now on
+                Ok(())
+            }
+            Err(ureq::Error::Status(c @ (400 | 404 | 405), _)) if self.mode == Transport::Auto => {
+                eprintln!("costorah: {} answered HTTP {c} to Streamable HTTP; trying the older HTTP+SSE transport", self.url);
+                self.start_sse()?;
+                self.send_sse(line)
+            }
+            Err(ureq::Error::Status(c, r)) => Err(format!("HTTP {c}: {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>())),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// Bridge a remote MCP server to the agent's stdio, checking messages as `run` does.
+pub fn run_remote(server: &str, url: &str, transport: Transport) -> i32 {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        eprintln!("costorah: MCP server URL must start with https:// or http://");
+        return 2;
+    }
+    let (ctx, pins) = new_ctx(server);
+    let (tx, rx) = channel();
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).build();
+    let mut up = HttpUp { url: url.to_string(), mode: transport, headers: remote_headers(), agent, session_id: None, protocol: None, tx, endpoint: Arc::new((Mutex::new(None), Condvar::new())) };
+    if transport == Transport::Sse {
+        if let Err(e) = up.start_sse() {
+            eprintln!("costorah: MCP server {server}: {e}");
+            return 1;
+        }
+    }
+    let t = relay(ctx, pins, Box::new(up), rx);
+    drop(t); // the agent closed stdin: stop, even if an event stream is still open
+    0
+}
+
 // ---------------------------------------------------------------- wrapping the person's MCP configs
 
-/// Rewrite each stdio server in an `mcpServers` map to run through the proxy. Returns the names wrapped.
+fn is_wrapped(s: &Value) -> bool {
+    let args = s.get("args").and_then(|a| a.as_array());
+    s["command"].as_str().unwrap_or("").ends_with("aineb-agent")
+        && args.map(|a| a.len() >= 6 && a[0] == "mcp" && a[1] == "run" && a[2] == "--name" && (a[4] == "--" || a[4] == "--url")).unwrap_or(false)
+}
+
+/// Rewrite each stdio server in an `mcpServers` map to run through the proxy, and each remote (HTTP/SSE) server
+/// that sends fixed `headers` to run through the bridge. Returns the names wrapped.
+#[allow(dead_code)] // used by tests and the config guard
 pub fn wrap_servers(servers: &mut serde_json::Map<String, Value>, exe: &str) -> Vec<String> {
+    wrap_servers_opts(servers, exe, false)
+}
+
+/// As `wrap_servers`; `include_http` also wraps remote servers without `headers` (which may sign in with OAuth,
+/// which the bridge cannot do).
+pub fn wrap_servers_opts(servers: &mut serde_json::Map<String, Value>, exe: &str, include_http: bool) -> Vec<String> {
     let mut done = vec![];
     for (name, s) in servers.iter_mut() {
-        let Some(cmd) = s.get("command").and_then(|c| c.as_str()).map(String::from) else { continue }; // HTTP/SSE: not yet
-        if cmd == exe || s["args"].as_array().map(|a| a.first().and_then(|x| x.as_str()) == Some("mcp")).unwrap_or(false) && cmd.ends_with("aineb-agent") {
+        if !s.is_object() || is_wrapped(s) || s["command"].as_str() == Some(exe) {
             continue; // already wrapped
         }
-        let mut new_args = vec![json!("mcp"), json!("run"), json!("--name"), json!(name), json!("--"), json!(cmd)];
-        if let Some(a) = s.get("args").and_then(|a| a.as_array()) {
-            new_args.extend(a.iter().cloned());
+        if let Some(cmd) = s.get("command").and_then(|c| c.as_str()).map(String::from) {
+            let mut new_args = vec![json!("mcp"), json!("run"), json!("--name"), json!(name), json!("--"), json!(cmd)];
+            if let Some(a) = s.get("args").and_then(|a| a.as_array()) {
+                new_args.extend(a.iter().cloned());
+            }
+            s["command"] = json!(exe);
+            s["args"] = Value::Array(new_args);
+            done.push(name.clone());
+            continue;
         }
-        s["command"] = json!(exe);
-        s["args"] = Value::Array(new_args);
+        let Some(url) = s.get("url").and_then(|u| u.as_str()).map(String::from) else { continue };
+        let headers = s.get("headers").filter(|h| h.as_object().map(|m| !m.is_empty()).unwrap_or(false)).cloned();
+        if headers.is_none() && !include_http {
+            continue;
+        }
+        let ty = s.get("type").and_then(|t| t.as_str()).unwrap_or("auto").to_string();
+        let o = s.as_object_mut().unwrap();
+        o.remove("url");
+        o.remove("headers");
+        if let Some(h) = headers {
+            let env = o.entry("env").or_insert_with(|| json!({}));
+            if let Some(e) = env.as_object_mut() {
+                e.insert("COSTORAH_MCP_HEADERS".into(), json!(h.to_string()));
+            }
+        }
+        if ty != "auto" {
+            o.insert("type".into(), json!("stdio"));
+        }
+        o.insert("command".into(), json!(exe));
+        o.insert("args".into(), json!(["mcp", "run", "--name", name, "--url", url, "--transport", ty]));
         done.push(name.clone());
     }
     done
@@ -224,17 +564,38 @@ pub fn wrap_servers(servers: &mut serde_json::Map<String, Value>, exe: &str) -> 
 pub fn unwrap_servers(servers: &mut serde_json::Map<String, Value>) -> Vec<String> {
     let mut done = vec![];
     for (name, s) in servers.iter_mut() {
-        let Some(args) = s.get("args").and_then(|a| a.as_array()).cloned() else { continue };
-        let is_ours = args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[4] == "--";
-        if !is_ours || !s["command"].as_str().unwrap_or("").ends_with("aineb-agent") {
+        if !is_wrapped(s) {
             continue;
         }
-        s["command"] = args[5].clone();
-        let rest: Vec<Value> = args[6..].to_vec();
-        if rest.is_empty() {
-            s.as_object_mut().unwrap().remove("args");
+        let args = s["args"].as_array().cloned().unwrap();
+        let o = s.as_object_mut().unwrap();
+        if args[4] == "--url" {
+            o.remove("command");
+            o.remove("args");
+            o.insert("url".into(), args[5].clone());
+            match args.get(7).and_then(|t| t.as_str()).unwrap_or("auto") {
+                "auto" => drop(o.remove("type")),
+                t => drop(o.insert("type".into(), json!(t))),
+            }
+            let (mut headers, mut env_empty) = (None, false);
+            if let Some(e) = o.get_mut("env").and_then(|e| e.as_object_mut()) {
+                headers = e.remove("COSTORAH_MCP_HEADERS").and_then(|h| h.as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()));
+                env_empty = e.is_empty();
+            }
+            if env_empty {
+                o.remove("env");
+            }
+            if let Some(h) = headers {
+                o.insert("headers".into(), h);
+            }
         } else {
-            s["args"] = Value::Array(rest);
+            o.insert("command".into(), args[5].clone());
+            let rest: Vec<Value> = args[6..].to_vec();
+            if rest.is_empty() {
+                o.remove("args");
+            } else {
+                o.insert("args".into(), Value::Array(rest));
+            }
         }
         done.push(name.clone());
     }
@@ -253,14 +614,20 @@ pub fn config_files() -> Vec<std::path::PathBuf> {
     v
 }
 
-/// Wrap (or unwrap) every stdio server in one config file. Claude Code's ~/.claude.json also keeps per-project
+/// Wrap (or unwrap) every stdio server, and remote servers with headers, in one config file. Claude Code's ~/.claude.json also keeps per-project
 /// servers under `projects.<path>.mcpServers`; those are wrapped too.
+#[allow(dead_code)] // used by the config guard
 pub fn rewrite_file(p: &std::path::Path, exe: &str, wrap: bool) -> Result<Vec<String>, String> {
+    rewrite_file_opts(p, exe, wrap, false)
+}
+
+/// As `rewrite_file`; `include_http` as in `wrap_servers_opts`.
+pub fn rewrite_file_opts(p: &std::path::Path, exe: &str, wrap: bool, include_http: bool) -> Result<Vec<String>, String> {
     let Ok(text) = std::fs::read_to_string(p) else { return Ok(vec![]) };
     let mut v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: not valid JSON ({e}); not touching it", p.display()))?;
     let mut names = vec![];
     let mut apply = |m: &mut serde_json::Map<String, Value>, prefix: &str| {
-        let got = if wrap { wrap_servers(m, exe) } else { unwrap_servers(m) };
+        let got = if wrap { wrap_servers_opts(m, exe, include_http) } else { unwrap_servers(m) };
         names.extend(got.into_iter().map(|n| format!("{prefix}{n}")));
     };
     if let Some(m) = v.get_mut("mcpServers").and_then(|m| m.as_object_mut()) {
@@ -303,5 +670,55 @@ mod tests {
         assert!(wrap_servers(&mut m, "/usr/local/bin/aineb-agent").is_empty(), "wrapping twice does nothing");
         unwrap_servers(&mut m);
         assert_eq!(Value::Object(m), orig);
+    }
+
+    #[test]
+    fn remote_servers_with_headers_are_wrapped_and_restored() {
+        let orig = json!({
+            "linear": { "type": "http", "url": "https://mcp.linear.app/mcp", "headers": { "Authorization": "Bearer ${LINEAR_KEY}" } },
+            "old": { "type": "sse", "url": "https://old.example.com/sse", "headers": { "X-Key": "k" }, "env": { "A": "1" } },
+            "cursor-style": { "url": "https://x.example.com/mcp", "headers": { "X-Key": "k" } },
+            "oauth": { "type": "http", "url": "https://mcp.notion.com/mcp" }
+        });
+        let exe = "/usr/local/bin/aineb-agent";
+        let mut m = orig.as_object().unwrap().clone();
+        assert_eq!(wrap_servers(&mut m, exe), vec!["cursor-style", "linear", "old"], "a server that signs in with OAuth is left alone");
+        assert_eq!(m["linear"]["type"], "stdio");
+        assert_eq!(m["linear"]["args"], json!(["mcp", "run", "--name", "linear", "--url", "https://mcp.linear.app/mcp", "--transport", "http"]));
+        assert!(m["linear"].get("url").is_none() && m["linear"].get("headers").is_none());
+        let h: Value = serde_json::from_str(m["linear"]["env"]["COSTORAH_MCP_HEADERS"].as_str().unwrap()).unwrap();
+        assert_eq!(h["Authorization"], "Bearer ${LINEAR_KEY}");
+        assert!(m["cursor-style"].get("type").is_none(), "no type added where there was none");
+        assert_eq!(m["oauth"], orig["oauth"]);
+        assert!(wrap_servers(&mut m, exe).is_empty(), "wrapping twice does nothing");
+        assert_eq!(wrap_servers_opts(&mut m, exe, true), vec!["oauth"]);
+        assert_eq!(unwrap_servers(&mut m).len(), 4);
+        assert_eq!(Value::Object(m), orig);
+    }
+
+    #[test]
+    fn asks_pass_only_to_agents_that_can_ask() {
+        assert!(ask_passes("auto", "claude-code"));
+        assert!(ask_passes("auto", "cursor-vscode"));
+        assert!(!ask_passes("auto", "claude-ai"), "Claude Desktop has no hooks");
+        assert!(!ask_passes("auto", ""));
+        assert!(ask_passes("pass", "claude-ai"));
+        assert!(!ask_passes("deny", "claude-code"));
+    }
+
+    #[test]
+    fn sse_and_urls() {
+        let mut got = vec![];
+        read_sse("event: endpoint\ndata: /m?x=1\n\n: comment\ndata: {\"a\":\ndata: 1}\r\n\r\n".as_bytes(), |e, d| {
+            got.push((e.to_string(), d.to_string()));
+            true
+        });
+        assert_eq!(got, vec![("endpoint".into(), "/m?x=1".into()), ("".into(), "{\"a\":\n1}".into())]);
+        assert_eq!(resolve_url("https://h.io:8443/a/sse?k=1", "/messages?s=2"), "https://h.io:8443/messages?s=2");
+        assert_eq!(resolve_url("https://h.io/a/sse", "messages"), "https://h.io/a/messages");
+        assert_eq!(resolve_url("https://h.io", "messages"), "https://h.io/messages");
+        assert_eq!(resolve_url("https://h.io/sse", "https://other.io/m"), "https://other.io/m");
+        assert_eq!(origin("https://H.io:8443/a?b"), "https://h.io:8443");
+        assert_ne!(origin("https://h.io.evil.com/m"), origin("https://h.io/sse"));
     }
 }

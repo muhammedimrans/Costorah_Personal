@@ -57,6 +57,12 @@ fn b64(b: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+/// Decode every run of base64 characters of at least 24 in `payload`. '=' is a separator too: form bodies look
+/// like `blob=<base64>`; unpadded decoders handle the rest.
+fn b64_parts(payload: &[u8]) -> Vec<Vec<u8>> {
+    payload.split(|c| !(c.is_ascii_alphanumeric() || b"+/-_".contains(c))).filter(|p| p.len() >= 24).filter_map(b64).collect()
+}
+
 impl CanaryRegistry {
     pub fn new(key: [u8; 32]) -> Self {
         CanaryRegistry { key, minted: Mutex::new(HashMap::new()) }
@@ -109,15 +115,19 @@ impl CanaryRegistry {
         let mut hits = Vec::new();
         self.find(payload, "plain", &mut hits);
         self.find(&percent_decode(payload), "percent", &mut hits);
+        let mut decoded = Vec::new();
         if let Some(d) = b64(payload) {
             self.find(&d, "base64", &mut hits);
+            decoded.push(d);
         }
-        // '=' is a separator too: form bodies look like `blob=<base64>`; unpadded decoders handle the rest
-        for part in payload.split(|c| !(c.is_ascii_alphanumeric() || b"+/-_".contains(c))) {
-            if part.len() >= 24 {
-                if let Some(d) = b64(part) {
-                    self.find(&d, "base64-part", &mut hits);
-                }
+        for d in b64_parts(payload) {
+            self.find(&d, "base64-part", &mut hits);
+            decoded.push(d);
+        }
+        // one more level: base64 of text that itself holds base64, such as a whole PEM key file sent encoded
+        for d in &decoded {
+            for dd in b64_parts(d) {
+                self.find(&dd, "base64-twice", &mut hits);
             }
         }
         if let Some(d) = hex_decode(payload) {
