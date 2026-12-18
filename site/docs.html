@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docs · Costorah Personal</title>
+  <meta name="description" content="Costorah Personal docs: quick start, guides, every command, the answers you'll see, the words we use, what's been tested, and common questions.">
+  <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Docs · Costorah Personal">
+  <meta property="og:description" content="Costorah Personal docs: quick start, guides, every command, the answers you'll see, the words we use, what's been tested, and common questions.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap">
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Costorah Personal home">
+      <img src="/logo.svg" alt="" width="34" height="34">
+      <span>Costorah <span class="brand-sub">Personal</span></span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/how-it-works">How it works</a>
+      <a href="/technology">Technology</a>
+      <a href="/follow-a-session">Follow a session</a>
+      <a href="/install">Install</a>
+      <a href="/docs" aria-current="page">Docs</a>
+    </nav>
+    <div class="bar-actions">
+      <a class="btn btn-soft" href="/login">Log in</a>
+      <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="wrap page-hero">
+    <p class="pill"><span class="dot" aria-hidden="true"></span>Docs</p>
+    <h1>Everything you need to use Costorah Personal.</h1>
+    <p class="lead">Start with the install, look up a command, or read what each answer means.</p>
+  </section>
+
+  <section class="wrap grid g3">
+    <a class="card lime card-link" href="/install"><h2>Quick start</h2><p>Build it, connect your agent and check the install, in four steps.</p><span class="more">Install</span></a>
+    <a class="card card-link" href="/how-it-works"><h2>How it works</h2><p class="muted">The four checks every tool call goes through.</p><span class="more">Read it</span></a>
+    <a class="card card-link" href="/follow-a-session"><h2>Follow a session</h2><p class="muted">One made-up session, step by step, with the real messages.</p><span class="more">Follow it</span></a>
+  </section>
+
+  <section class="wrap block-title"><h2 class="section-title">Guides</h2><p class="muted">The full documentation lives with the code.</p></section>
+  <section class="wrap grid g3">
+    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/README.md"><h3>Start here</h3><p class="muted">What Costorah Personal is, how to install it, and every setting.</p><span class="more">Read on GitHub</span></a>
+    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/ARCHITECTURE.md"><h3>Architecture</h3><p class="muted">The laptop service, the connectors, the cloud and how they talk.</p><span class="more">Read on GitHub</span></a>
+    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/THREAT_MODEL.md"><h3>Threat model</h3><p class="muted">What it defends against, what it doesn't, and why.</p><span class="more">Read on GitHub</span></a>
+    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/deploy/gcp/README.md"><h3>Self-hosting on Google Cloud</h3><p class="muted">Run the cloud on one small VM for testing.</p><span class="more">Read on GitHub</span></a>
+    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/RELEASING.md"><h3>Releasing</h3><p class="muted">How releases are signed and how updates check them.</p><span class="more">Read on GitHub</span></a>
+    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/PLAN.md"><h3>Plan</h3><p class="muted">What's built, what's next, and what's not planned.</p><span class="more">Read on GitHub</span></a>
+  </section>
+
+  <section class="wrap block" id="commands">
+    <div class="card">
+      <h2>Commands</h2>
+      <p class="muted">Run <code>aineb-agent</code> with one of these.</p>
+      <dl class="defs">
+          <dt><code>serve</code></dt><dd>Run the local service on 127.0.0.1:7460.</dd>
+          <dt><code>install claude-code | cursor</code></dt><dd>Add Costorah's hooks to the agent. <code>uninstall</code> removes them.</dd>
+          <dt><code>service install</code></dt><dd>Start Costorah with your login (launchd on macOS, systemd on Linux).</dd>
+          <dt><code>status</code></dt><dd>Is it running, is the kill switch on, how big is the log.</dd>
+          <dt><code>doctor</code></dt><dd>Check the install and say how to fix what's wrong.</dd>
+          <dt><code>kill [--off]</code></dt><dd>Refuse every tool call, or turn that off again.</dd>
+          <dt><code>log [N]</code></dt><dd>The last N things your agents did (20 by default).</dd>
+          <dt><code>audit verify</code></dt><dd>Check every record and signature in the log.</dd>
+          <dt><code>dashboard</code></dt><dd>Open the local dashboard in your browser.</dd>
+          <dt><code>mcp wrap | unwrap</code></dt><dd>Run your MCP servers through Costorah, or undo it.</dd>
+          <dt><code>mcp pins</code></dt><dd>Pinned MCP tools, and changed ones waiting for you.</dd>
+          <dt><code>mcp approve SERVER TOOL</code></dt><dd>Trust a tool whose definition changed.</dd>
+          <dt><code>login [--server URL]</code></dt><dd>Connect this laptop to your account.</dd>
+          <dt><code>logout</code></dt><dd>Disconnect it. Local protection stays on.</dd>
+          <dt><code>cloud status | sync</code></dt><dd>The connection, and fetch rules set on the web now.</dd>
+          <dt><code>update [--check]</code></dt><dd>Install the newest signed release, or only check.</dd>
+          <dt><code>stats [DAYS]</code></dt><dd>How often Costorah asked or blocked.</dd>
+          <dt><code>false-alarm [last|N]</code></dt><dd>Mark a question as not needed. Kept on your laptop.</dd>
+          <dt><code>report [DAYS]</code></dt><dd>Counts for beta feedback. Printed, never sent.</dd>
+      </dl>
+    </div>
+  </section>
+  <section class="wrap grid g2">
+      <div class="card">
+        <h2>Answers you'll see</h2>
+        <dl class="defs">
+          <dt><span class="badge">No objection</span></dt><dd>Costorah prints nothing and your agent's own permission settings decide.</dd>
+          <dt><span class="badge warn">Ask</span></dt><dd>"Costorah wants your OK: …". Your phone asks first, if you have an account, then your agent's prompt.</dd>
+          <dt><span class="badge bad">Block</span></dt><dd>"Costorah blocked this: it …". The tool doesn't run.</dd>
+          <dt><span class="badge bad">Kill switch</span></dt><dd>"Costorah kill switch is on: no tool may run." Every tool call is refused.</dd>
+          <dt><span class="badge warn">Marked</span></dt><dd>The session read outside content. Risky actions now ask.</dd>
+          <dt><span class="badge info">Hidden</span></dt><dd>An MCP tool changed since it was pinned. Approve it with <code>mcp approve SERVER TOOL</code>.</dd>
+        </dl>
+      </div>
+      <div class="card dark">
+        <h2>Words we use</h2>
+        <dl class="defs">
+          <dt>Tool call</dt><dd>One thing an agent does: a shell command, a file edit, a web fetch, an MCP tool.</dd>
+          <dt>Hook</dt><dd>The place where Claude Code or Cursor asks before a tool call. Costorah answers there.</dd>
+          <dt>Outside content</dt><dd>A web page or an MCP tool result: text someone else may have written for your agent.</dd>
+          <dt>Kill switch</dt><dd>Refuses every tool call until you turn it off.</dd>
+          <dt>Pinning</dt><dd>Remembering an MCP tool's definition, so a later change is noticed.</dd>
+          <dt>Passkey</dt><dd>A sign-in key kept on your device. Nothing to type, nothing to leak.</dd>
+        </dl>
+      </div>
+  </section>
+
+  <section class="wrap block-title" id="tested"><h2 class="section-title">What's been tested</h2><p class="muted">Every test runs on Ubuntu and macOS for every change. The names are files in the repository.</p></section>
+  <section class="wrap grid g4">
+    <div class="card"><h3>Everyday commands</h3><dl class="defs"><dt>Quiet</dt><dd>89</dd><dt>Ask</dt><dd>27</dd><dt>Blocked</dt><dd>16</dd></dl><p class="small muted"><code>corpus_tests.rs</code></p></div>
+    <div class="card"><h3>Attacks on the laptop</h3><ul class="list"><li>Planted and encoded instructions</li><li>Secret exfiltration</li><li>Switching off the guardrails</li><li>Hidden destructive commands</li><li>A log that verifies</li></ul><p class="small muted"><code>attack_tests.rs</code>, <code>bas_tests.rs</code></p></div>
+    <div class="card"><h3>Attacks on the cloud</h3><ul class="list"><li>Stolen sessions adding a passkey</li><li>Guessing e-mail codes</li><li>Replayed and tampered requests</li><li>Cross-account access</li><li>Invite abuse</li></ul><p class="small muted"><code>costorah-cloud/tests/bas.rs</code></p></div>
+    <div class="card"><h3>Not tested yet</h3><ul class="list"><li>A live run with Claude Code on a real install</li><li>Cursor on a real install</li><li>An outside penetration test</li><li>Windows</li></ul></div>
+  </section>
+
+  <section class="wrap block-title"><h2 class="section-title">Questions</h2></section>
+  <section class="wrap grid g2">
+    <div class="card qa"><p>Does Costorah see my code?</p><p>It reads each tool call on your laptop to decide. Your code, files, prompts and the full log stay there. With an account, the cloud gets a one-line summary of what needs your OK, with known secrets removed.</p></div>
+    <div class="card qa"><p>Does it slow my agent down?</p><p>The check runs on your laptop, not over the internet. We haven't published timings yet. An ask waits up to 20 seconds for your phone before your agent's own prompt takes over.</p></div>
+    <div class="card qa"><p>What if Costorah isn't running?</p><p>The hook asks you instead of letting the call through, and tells you to start it with <code>aineb-agent serve</code>. You can make it block instead.</p></div>
+    <div class="card qa"><p>Does it work offline?</p><p>Yes. Every check runs on the laptop. Phone approvals and rules from the web need the internet.</p></div>
+    <div class="card qa"><p>Which agents does it work with?</p><p>Claude Code and Cursor through their hooks, and anything that uses MCP servers, such as Claude Desktop, through the proxy.</p></div>
+    <div class="card qa"><p>Windows?</p><p>macOS and Linux first. Windows comes after the beta.</p></div>
+    <div class="card qa"><p>Is the source public?</p><p>Yes, it's on GitHub. Read it, build it, and tell us what you find.</p></div>
+    <div class="card lime"><h3>Something not covered here?</h3><p>Ask on GitHub. Questions, bugs and ideas are all welcome during the beta.</p><div class="btns"><a class="btn btn-dark" href="https://github.com/muhammedimrans/Costorah_Personal/issues">Ask us</a></div></div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <div class="card foot">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
+      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta for macOS and Linux.</p>
+    </div>
+    <div>
+      <p class="foot-h">Product</p>
+      <a href="/how-it-works">How it works</a>
+      <a href="/technology">Technology</a>
+      <a href="/follow-a-session">Follow a session</a>
+      <a href="/login">Log in</a>
+    </div>
+    <div>
+      <p class="foot-h">Use it</p>
+      <a href="/install">Install</a>
+      <a href="/docs">Docs</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal">Source on GitHub</a>
+    </div>
+    <div>
+      <p class="foot-h">Talk to us</p>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Report a problem</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Suggest a feature</a>
+      <a href="https://costorah.com/">Costorah for companies</a>
+    </div>
+    <p class="small muted copy">© 2026 Costorah.</p>
+  </div>
+</footer>
+</body>
+</html>
