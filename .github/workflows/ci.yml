@@ -30,6 +30,12 @@ jobs:
           packaging/deb/build-deb.sh v0.0.0 /tmp/rel/bin/aineb-agent-linux-x86_64 /tmp/rel
           dpkg-deb -c /tmp/rel/costorah_0.0.0_amd64.deb > /tmp/rel/contents.txt
           grep -q usr/bin/aineb-agent /tmp/rel/contents.txt
+  site:
+    # the static website in site/ (Cloudflare Pages): local links, anchors, alt text, no scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: python3 scripts/check-site.py
   supply-chain:
     # known vulnerabilities, licences and crate sources (deny.toml says what is checked and what is accepted, and why)
     runs-on: ubuntu-latest

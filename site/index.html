@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Costorah Personal: a local guard for the AI agents on your laptop</title>
+  <meta name="description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a signed record. Private beta for macOS and Linux.">
+  <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Costorah Personal: a local guard for your AI agents">
+  <meta property="og:description" content="Checks every tool call Claude Code, Cursor and your MCP servers make, on your laptop, before it runs. Private beta for macOS and Linux.">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap">
+  <div class="bar">
+    <a class="brand" href="#top" aria-label="Costorah Personal home">
+      <img src="logo.svg" alt="" width="34" height="34">
+      <span>Costorah <span class="brand-sub">Personal</span></span>
+    </a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#features">What it catches</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#start">Get started</a>
+    </nav>
+    <div class="bar-actions">
+      <a class="btn btn-soft" href="https://app.costorah.com/">Sign in</a>
+      <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="wrap hero" id="top">
+    <div class="hero-copy">
+      <p class="pill"><span class="dot" aria-hidden="true"></span>Private beta · macOS and Linux</p>
+      <h1>Let your AI agents work. Keep your laptop safe.</h1>
+      <p class="lead">Costorah checks every tool call your agent makes, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a tamper-evident record of what happened. Everything stays on your computer.</p>
+      <ul class="chips" aria-label="Highlights">
+        <li>Runs on your laptop</li>
+        <li>Approve from your phone with a passkey</li>
+        <li>One-tap kill switch</li>
+      </ul>
+    </div>
+    <div class="hero-side">
+      <div class="card join">
+        <h2>Join the private beta</h2>
+        <a class="btn btn-dark btn-block" href="https://app.costorah.com/">Create your account</a>
+        <p class="small center">You sign in with a passkey. There is no password to leak.</p>
+        <p class="note">An account is optional: it adds phone approvals, the remote kill switch and rules on the web. During the beta, sign-up may ask for an invite code.</p>
+      </div>
+      <div class="card dark cta-row">
+        <div>
+          <p class="cta-title">Prefer the terminal?</p>
+          <p class="cta-sub">Build it and protect Claude Code today</p>
+        </div>
+        <a class="btn btn-lime" href="#start">Get started</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap bento" id="how" aria-labelledby="how-title">
+    <div class="card span-7">
+      <h2 id="how-title">Every tool call, checked before it runs</h2>
+      <p class="muted">The decision is made on your laptop, in milliseconds, by the <code>aineb-agent</code> service.</p>
+      <ol class="steps">
+        <li><span class="n">1</span><strong>Kill switch</strong><span>if it is on, the call is refused</span></li>
+        <li><span class="n">2</span><strong>Your rules</strong><span>built-in blocks and asks, plus your own</span></li>
+        <li><span class="n">3</span><strong>What it read</strong><span>after outside content, risky actions need your OK</span></li>
+        <li><span class="n">4</span><strong>Write it down</strong><span>in a signed, hash-chained log</span></li>
+      </ol>
+      <p class="small muted">When Costorah has no objection, your agent's own permission prompts stay in charge.</p>
+    </div>
+    <div class="card grad span-5 stat-card">
+      <h2>Kill switch</h2>
+      <p>Stop every agent tool call: <code>aineb-agent kill</code> or the dashboard on the laptop, or the red button on your phone for all your connected laptops at once.</p>
+      <p class="big">1 tap</p>
+      <p class="small">From the phone, turning agents back on needs your passkey.</p>
+    </div>
+
+    <div class="card span-4">
+      <h2>Stops agents that read something sneaky</h2>
+      <p class="muted">Once a session has read a web page, a README or a tool result that could carry planted instructions, deletes, payments and other irreversible actions wait for your yes. That never goes down within the session, even after a restart.</p>
+    </div>
+    <div class="card dark span-4">
+      <h2>Your keys stay yours</h2>
+      <p class="muted-on-dark">Known API key formats, <code>.env</code> files, SSH keys and cloud credentials are blocked from leaving the machine. Reading credential files is blocked or asked about.</p>
+    </div>
+    <div class="card lime span-4">
+      <h2>Works with what you run</h2>
+      <ul class="tags">
+        <li>Claude Code</li>
+        <li>Cursor</li>
+        <li>MCP servers</li>
+        <li>Claude Desktop (MCP)</li>
+        <li>macOS</li>
+        <li>Linux</li>
+      </ul>
+      <p class="small">Windows comes after the beta.</p>
+    </div>
+
+    <div class="card span-6 shot">
+      <div>
+        <h2>Approve from your phone</h2>
+        <p class="muted">When an agent wants something that needs your OK, your phone gets a notification. Approving asks for your passkey, and the laptop checks that signature itself before the call runs. No answer in 20 seconds? Your agent's own prompt asks as before.</p>
+      </div>
+      <figure class="phone">
+        <img src="img/phone-approval.webp" width="780" height="1160" loading="lazy" decoding="async" alt="Phone screen titled Waiting for you: Alex MacBook Pro wants to run mcp__stripe__create_payment for 120 US dollars, over the limit of 50 per payment, with Approve with passkey and Deny buttons.">
+      </figure>
+    </div>
+    <div class="card span-6">
+      <h2>Spending limits and tool pinning</h2>
+      <p class="muted">Set a limit per payment and per day for payment APIs and money-moving MCP tools. Payments inside the limits go through; above them, or when the amount can't be read, Costorah asks you.</p>
+      <pre class="code" tabindex="0"><code>{ "limits": [ { "tool": "mcp__stripe__*",
+  "per_call": 50, "per_day": 200, "currency": "USD" } ] }</code></pre>
+      <p class="muted">Each MCP server's tools are pinned on first use. If a tool's description changes later, it is hidden until you approve it with <code>aineb-agent mcp approve</code>.</p>
+    </div>
+  </section>
+
+  <section class="wrap" id="features" aria-labelledby="features-title">
+    <div class="card">
+      <h2 id="features-title" class="section-title">What it catches</h2>
+      <div class="table-wrap" role="region" aria-label="What Costorah catches" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">The worry</th><th scope="col" class="hl">What Costorah does</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">The agent runs something destructive (<code>rm -rf ~</code>, force push, dropping a database)</th><td class="hl">Blocks the worst outright and asks you about the rest</td></tr>
+            <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td class="hl">Blocks known key formats and credential files leaving the machine</td></tr>
+            <tr><th scope="row">A web page or tool output hijacks it (prompt injection)</th><td class="hl">Marks the session as tainted; from then on risky actions need your OK</td></tr>
+            <tr><th scope="row">It spends money</th><td class="hl">Payment APIs and money-moving MCP tools need your OK, or stay inside your limits</td></tr>
+            <tr><th scope="row">An MCP server changes a tool after you trusted it</th><td class="hl">The changed tool is hidden until you approve it</td></tr>
+            <tr><th scope="row">"What did it do while I was away?"</th><td class="hl">A signed, hash-chained log in plain language; <code>aineb-agent audit verify</code> checks it</td></tr>
+            <tr><th scope="row">"Stop it now"</th><td class="hl">The kill switch, on the laptop or from your phone</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap gallery" aria-labelledby="see-title">
+    <h2 id="see-title" class="section-title">See it work</h2>
+    <p class="muted">Screens from a test build with made-up data.</p>
+    <div class="bento">
+      <figure class="card span-6">
+        <img src="img/hook-blocks.webp" width="1400" height="607" loading="lazy" decoding="async" alt="Terminal output: Costorah denies Claude Code's request to run rm -rf ~ because it deletes your home folder, and denies reading ~/.aws/credentials because it is a credential file.">
+        <figcaption>What Claude Code is told when Costorah blocks <code>rm -rf ~</code> and a read of <code>~/.aws/credentials</code>.</figcaption>
+      </figure>
+      <figure class="card span-6">
+        <img src="img/terminal-log.webp" width="1400" height="552" loading="lazy" decoding="async" alt="Terminal output of aineb-agent log 12, listing allowed actions, blocked reads of credentials, phone timeouts, a payment within the daily limit, and the kill switch turned on and off.">
+        <figcaption><code>aineb-agent log</code>: what your agents did, in plain words.</figcaption>
+      </figure>
+      <figure class="card span-12">
+        <img src="img/dashboard-activity.webp" width="1400" height="657" loading="lazy" decoding="async" alt="The local dashboard: kill switch state, records in the signed log, tainted sessions, spending today, and a recent activity table with deny and kill switch entries and Always allow, Always ask and Always block buttons.">
+        <figcaption>The local dashboard, served only on your laptop by <code>aineb-agent dashboard</code>.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="wrap bento" id="privacy" aria-labelledby="privacy-title">
+    <div class="card dark span-6">
+      <p class="eyebrow">Local-first</p>
+      <h2 id="privacy-title">Stays on your laptop</h2>
+      <ul class="list on-dark">
+        <li>Your prompts, files and code</li>
+        <li>Tool input and output</li>
+        <li>The full audit log</li>
+        <li>Your device key</li>
+      </ul>
+      <p class="muted-on-dark">The local service listens on your own machine only, and everything works without an account.</p>
+    </div>
+    <div class="card span-6">
+      <p class="eyebrow">If you make an account</p>
+      <h2>What the cloud keeps</h2>
+      <ul class="list">
+        <li>Your account: e-mail and passkey public keys</li>
+        <li>Your laptops' names and public keys</li>
+        <li>Approval requests: a one-line summary with known secret formats removed, a hash of the action and your answer, for 30 days</li>
+        <li>Kill switch signals, and the rules and limits you set on the web</li>
+      </ul>
+      <p class="muted">Rules set on the web are signed by the cloud and checked on the laptop. They can only add restrictions; they can't lift a built-in block. No analytics or trackers on this page either.</p>
+    </div>
+  </section>
+
+  <section class="wrap" id="start" aria-labelledby="start-title">
+    <div class="card start">
+      <div>
+        <h2 id="start-title" class="section-title">Get started</h2>
+        <p class="muted">Signed releases (install script, Homebrew and a <code>.deb</code>) come with the first release. Until then, build it with Rust:</p>
+        <pre class="code" tabindex="0"><code>git clone https://github.com/muhammedimrans/Costorah_Personal
+cd Costorah_Personal
+cargo build --release
+./target/release/aineb-agent install claude-code   # or: install cursor
+./target/release/aineb-agent service install       # start with your login
+./target/release/aineb-agent doctor                # checks the install</code></pre>
+        <p class="muted">Then use Claude Code as usual. A few commands you'll use:</p>
+        <pre class="code" tabindex="0"><code>aineb-agent log 20        # what did my agents do?
+aineb-agent kill          # stop every agent tool call now
+aineb-agent kill --off
+aineb-agent audit verify  # check the record has not been altered
+aineb-agent mcp wrap      # put your MCP servers behind Costorah</code></pre>
+      </div>
+      <div class="start-side">
+        <div class="card soft">
+          <h3>Add your phone</h3>
+          <p class="muted">Create an account, then connect your laptop. Check that the page shows the same key fingerprint as your terminal, and approve.</p>
+          <pre class="code" tabindex="0"><code>aineb-agent login --server https://app.costorah.com</code></pre>
+          <a class="btn btn-dark btn-block" href="https://app.costorah.com/">Create your account</a>
+        </div>
+        <div class="card lime">
+          <h3>Help shape the beta</h3>
+          <p>When Costorah asks about something it didn't need to, run <code>aineb-agent false-alarm last</code>. <code>aineb-agent report</code> prints counts you can share with your feedback. Nothing is sent for you.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="limits-title">
+    <div class="card">
+      <h2 id="limits-title" class="section-title">What it does not do yet</h2>
+      <ul class="list two-col">
+        <li><strong>Protection is cooperative.</strong> Costorah sees what goes through the agent's hooks and the MCP proxy. A program that deliberately goes around them is not stopped. A Linux hard lock is planned.</li>
+        <li><strong>HTTPS traffic is not inspected.</strong> Costorah reads the tool calls, not the network.</li>
+        <li><strong>No Windows yet.</strong> macOS and Linux first; Windows after the beta.</li>
+        <li><strong>No account recovery yet.</strong> Add a second passkey so you can still sign in if you lose a device.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <div class="card foot">
+    <div class="foot-brand">
+      <a class="brand" href="#top"><img src="logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
+      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta.</p>
+    </div>
+    <div>
+      <p class="foot-h">Product</p>
+      <a href="#how">How it works</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#start">Get started</a>
+    </div>
+    <div>
+      <p class="foot-h">Use it</p>
+      <a href="https://app.costorah.com/">Sign in</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal">Source on GitHub</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Report a problem</a>
+    </div>
+    <div>
+      <p class="foot-h">For companies</p>
+      <a href="https://costorah.com/">Costorah</a>
+    </div>
+    <p class="small muted copy">© 2026 Costorah.</p>
+  </div>
+</footer>
+</body>
+</html>
