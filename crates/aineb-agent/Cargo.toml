@@ -8,6 +8,11 @@ description = "Costorah personal: local background service + Claude Code hooks"
 name = "aineb-agent"
 path = "src/main.rs"
 
+[features]
+# `aineb-agent ext policy|status` for the macOS Costorah Guard system extensions (packaging/macos/extensions), which
+# need entitlements that Apple grants per developer account
+macos-extensions = []
+
 [dependencies]
 aineb-core = { path = "../aineb-core" }
 ed25519-dalek = { version = "=2.1.1", features = ["rand_core"] }

@@ -125,8 +125,9 @@ the person turns on `auto_allow`).
 
 Protection through hooks and the MCP proxy is **cooperative**: a process that goes around them is not stopped. The
 Linux hard lock (`aineb-run`: network namespace, Landlock, seccomp) is the non-cooperative layer, planned after
-launch. Hard confinement on macOS needs an Apple Network Extension or Endpoint Security entitlement. HTTPS traffic is
-not inspected.
+launch. Hard confinement on macOS is Costorah Guard (`packaging/macos/extensions`): a Network Extension content filter
+and an Endpoint Security client for agent processes and what they start. It is written and compiled in CI but not
+shipped until Apple grants the entitlements. HTTPS traffic is not inspected; the filter reads only the server name.
 
 ## Repository layout
 

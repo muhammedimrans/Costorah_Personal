@@ -65,6 +65,13 @@ arguments such as `url`. A host that is not on the list is refused once the conv
 your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses.
 This checks what agents ask to do; `aineb-run` on Linux also enforces the list on the programs they start.
 
+## Costorah Guard for macOS (not released yet)
+
+`packaging/macos/extensions` holds a network filter and an Endpoint Security client that enforce the allowlist and
+protect config files for everything Claude Code and Cursor's agent start, even outside the hooks. They need
+entitlements that Apple grants per developer account, so they are built and tested in CI but not shipped yet. See
+[packaging/macos/extensions/README.md](packaging/macos/extensions/README.md).
+
 ## Spending limits
 
 Put a `limits.json` in the state folder:

@@ -20,10 +20,17 @@ jobs:
       - run: cargo test --all
         env:
           COSTORAH_KEYSTORE: file
+      - name: aineb-agent with the macOS extensions feature
+        run: cargo test -p aineb-agent --features macos-extensions macext
+        env:
+          COSTORAH_KEYSTORE: file
+      - name: macOS Costorah Guard extensions (compiled and tested, not signed)
+        if: runner.os == 'macOS'
+        run: packaging/macos/extensions/build.sh --check
       - name: Release scripts and .deb build
         if: runner.os == 'Linux'
         run: |
-          for f in scripts/*.sh packaging/*/*.sh deploy/*/*.sh; do bash -n "$f"; done
+          for f in scripts/*.sh packaging/*/*.sh packaging/macos/extensions/build.sh deploy/*/*.sh; do bash -n "$f"; done
           shellcheck deploy/gcp/*.sh
           sh -n scripts/install.sh
           mkdir -p /tmp/rel/bin && cp target/debug/aineb-agent /tmp/rel/bin/aineb-agent-linux-x86_64

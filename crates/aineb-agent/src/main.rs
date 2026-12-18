@@ -7,6 +7,8 @@ mod egress;
 mod hook;
 mod install;
 mod keystore;
+#[cfg(feature = "macos-extensions")]
+mod macext;
 mod mcpproxy;
 mod policy;
 mod rules;
@@ -42,6 +44,7 @@ USAGE:
   aineb-agent egress allow|remove HOST... add or remove hosts (*.example.com for subdomains)
   aineb-agent egress mode tainted|ask|deny|off   how strictly other hosts are handled (default: tainted)
   aineb-agent egress reset                back to the default list
+  aineb-agent ext policy|status           macOS Costorah Guard extensions: their policy (JSON), or whether they are installed
   aineb-agent dashboard                   open the local dashboard in your browser
   aineb-agent login [--server URL] [--name NAME] [--server-key KEY] [--no-browser]
                                           connect this laptop to your Costorah account (approve it on the web)
@@ -243,6 +246,19 @@ fn main() {
             egress::save(&state::state_dir(), &egress::EgressFile::default()).unwrap_or_else(|e| die(&e));
             println!("Allowed hosts and mode are back to the defaults.");
         }
+        #[cfg(feature = "macos-extensions")]
+        ["ext", "policy"] => {
+            let p = macext::policy(&state::state_dir(), std::env::current_exe().ok().as_deref());
+            println!("{}", serde_json::to_string_pretty(&p).unwrap());
+        }
+        #[cfg(feature = "macos-extensions")]
+        ["ext", "status"] => match macext::status() {
+            Ok(lines) if lines.is_empty() => println!("Costorah Guard extensions are not installed. See packaging/macos/extensions/README.md."),
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => die(&e),
+        },
+        #[cfg(not(feature = "macos-extensions"))]
+        ["ext", ..] => die("this aineb-agent was built without the macOS extensions; build it with `cargo build --release --features macos-extensions`"),
         ["status"] => match call("GET", "/v1/status", b"") {
             Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap()),
             Err(e) => die(&format!("service not reachable: {e}")),
