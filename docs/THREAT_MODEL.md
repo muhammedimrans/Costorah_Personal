@@ -47,6 +47,7 @@ compromised phone or passkey provider.
 | Agent goes around the hooks (a process the hooks never see, a raw socket) | **open**: hooks are cooperative; the Linux hard lock (`aineb-run`) is planned after launch | ignored tests in `attack_tests.rs` |
 | Agent edits the audit log | HMAC hash chain plus checkpoints signed with the device key; `audit verify` | `auditstore.rs` |
 | MCP server changes a tool after first use | tool pinning; changed tools hidden until the person approves | `tests/mcp_proxy.rs` |
+| MCP tool call while the service is down, or one that needs an OK from an agent with no hooks (Claude Desktop) | the proxy refuses it (fail closed); remote HTTP/SSE servers go through the same proxy | `tests/mcp_proxy.rs` |
 | Another local process calls the service | listens on loopback only; token file mode 0600, constant-time compare | `service.rs` |
 | Agent reads the service token and calls the service itself (turns the kill switch off, adds an allow rule) | built-in deny: reading or searching Costorah's token and keys, and any command that names the token header or the service's port | `bas_tests.rs` (A4) |
 | Rules from the web lift a built-in block | web rules can only raise a verdict (ask, deny), never lower one; only rules set on the laptop can turn a built-in ask into allow | `bas_tests.rs` (A1), `rules.rs` |

@@ -34,7 +34,7 @@ USAGE:
   aineb-agent audit verify                check the audit chain, every record and every signature
   aineb-agent install cursor              add Costorah's hooks to ~/.cursor/hooks.json
   aineb-agent uninstall cursor            remove them again
-  aineb-agent mcp wrap                    run every stdio MCP server (Claude Code, Claude Desktop, Cursor) through Costorah
+  aineb-agent mcp wrap [--include-http]   run every MCP server (Claude Code, Claude Desktop, Cursor) through Costorah
   aineb-agent mcp unwrap                  undo that
   aineb-agent mcp pins                    tools pinned per MCP server, and changed ones waiting for you
   aineb-agent mcp approve SERVER TOOL     trust a tool whose definition changed
@@ -52,6 +52,7 @@ USAGE:
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
   aineb-agent hook cursor EVENT           (run by Cursor)
   aineb-agent mcp run --name N -- CMD...  (run by your agent instead of the MCP server)
+  aineb-agent mcp run --name N --url URL [--transport http|sse|auto]  (same, for a remote server)
 
 State lives in ~/Library/Application Support/Costorah (macOS) or ~/.local/share/costorah (Linux); set COSTORAH_HOME to move it.";
 
@@ -156,15 +157,18 @@ fn main() {
             let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
             std::process::exit(mcpproxy::run(name, cmd, &rest));
         }
-        ["mcp", "wrap"] | ["mcp", "unwrap"] => {
+        ["mcp", "run", "--name", name, "--url", url] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::Auto)),
+        ["mcp", "run", "--name", name, "--url", url, "--transport", t] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::from_type(t))),
+        ["mcp", "wrap"] | ["mcp", "wrap", "--include-http"] | ["mcp", "unwrap"] => {
             let wrap = a[1] == "wrap";
+            let include_http = a.get(2) == Some(&"--include-http");
             let mut any = false;
             if !wrap {
                 // first stop the guard re-wrapping them, then restore
                 guard::update(&state::state_dir(), |e| e.mcp_files.clear()).unwrap_or_else(|e| die(&e));
             }
             for p in mcpproxy::config_files() {
-                match mcpproxy::rewrite_file(&p, &exe(), wrap) {
+                match mcpproxy::rewrite_file_opts(&p, &exe(), wrap, include_http) {
                     Ok(n) if !n.is_empty() => {
                         any = true;
                         println!("{} {}: {}", if wrap { "Wrapped" } else { "Restored" }, p.display(), n.join(", "));
@@ -183,9 +187,12 @@ fn main() {
                 guard::update(&state::state_dir(), |e| e.mcp_files.extend(files)).unwrap_or_else(|e| die(&e));
             }
             if !any {
-                println!("No stdio MCP servers to {} were found.", a[1]);
+                println!("No MCP servers to {} were found.", a[1]);
             } else {
-                println!("Restart your agents so they start the servers again. HTTP MCP servers are not wrapped yet.");
+                println!("Restart your agents so they start the servers again.");
+            }
+            if wrap && !include_http {
+                println!("Remote (HTTP/SSE) servers without fixed headers were left alone, since they may sign in through your agent. `aineb-agent mcp wrap --include-http` wraps them too.");
             }
         }
         ["mcp", "pins"] => {

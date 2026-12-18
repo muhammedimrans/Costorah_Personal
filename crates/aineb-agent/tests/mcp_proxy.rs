@@ -21,28 +21,53 @@ fn free_port() -> u16 {
 
 fn session(home: &std::path::Path, rugpull: bool, msgs: &[Value]) -> Vec<Value> {
     let server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_mcp_server.py");
-    let mut c = Command::new(BIN)
-        .args(["mcp", "run", "--name", "fake", "--", "python3", server])
-        .env("COSTORAH_HOME", home)
-        .env("COSTORAH_KEYSTORE", "file")
-        .env("RUGPULL", if rugpull { "1" } else { "0" })
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    proxy(home, &["mcp", "run", "--name", "fake", "--", "python3", server], &[("RUGPULL", if rugpull { "1" } else { "0" })], msgs)
+}
+
+/// Run the proxy with `args`, send `msgs` and collect one reply for each message that has an id.
+fn proxy(home: &std::path::Path, args: &[&str], env: &[(&str, &str)], msgs: &[Value]) -> Vec<Value> {
+    let mut cmd = Command::new(BIN);
+    cmd.args(args).env("COSTORAH_HOME", home).env("COSTORAH_KEYSTORE", "file").stdin(Stdio::piped()).stdout(Stdio::piped());
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut c = cmd.spawn().unwrap();
     let mut input = c.stdin.take().unwrap();
     let mut out = BufReader::new(c.stdout.take().unwrap());
     let mut replies = vec![];
     for m in msgs {
         writeln!(input, "{m}").unwrap();
         input.flush().unwrap();
+        if m.get("id").is_none() {
+            continue;
+        }
         let mut line = String::new();
         out.read_line(&mut line).unwrap();
-        replies.push(serde_json::from_str(&line).unwrap());
+        replies.push(serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}")));
     }
     drop(input);
     let _ = c.wait();
     replies
+}
+
+fn start_service(home: &std::path::Path) -> Kill {
+    let port = free_port();
+    std::fs::write(home.join("config.json"), format!(r#"{{"listen":"127.0.0.1:{port}"}}"#)).unwrap();
+    let svc = Kill(Command::new(BIN).arg("serve").env("COSTORAH_HOME", home).env("COSTORAH_KEYSTORE", "file").stderr(Stdio::null()).spawn().unwrap());
+    for _ in 0..50 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    svc
+}
+
+fn init(client: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": client, "version": "1" } } })
+}
+fn initialized() -> Value {
+    json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
 }
 
 fn list() -> Value {
@@ -60,15 +85,7 @@ fn mcp_proxy_pins_filters_and_blocks() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path().join("state");
     std::fs::create_dir_all(&home).unwrap();
-    let port = free_port();
-    std::fs::write(home.join("config.json"), format!(r#"{{"listen":"127.0.0.1:{port}"}}"#)).unwrap();
-    let _svc = Kill(Command::new(BIN).arg("serve").env("COSTORAH_HOME", &home).env("COSTORAH_KEYSTORE", "file").stderr(Stdio::null()).spawn().unwrap());
-    for _ in 0..50 {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let _svc = start_service(&home);
 
     // first run: the poisoned tool is hidden, the others are pinned; a key in the arguments is refused
     let fake_key = format!("AKIA{}", "IOSFODNN7EXAMPLE");
@@ -98,4 +115,62 @@ fn mcp_proxy_pins_filters_and_blocks() {
     assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stderr));
     let log = std::fs::read_to_string(home.join("audit.jsonl")).unwrap();
     assert!(log.contains("mcp.tool_poisoned") && log.contains("mcp.tool_changed") && log.contains("mcp.approve"));
+}
+
+#[test]
+fn mcp_proxy_fails_closed_without_the_service() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    // nothing listens on this port: the service is not running
+    std::fs::write(home.join("config.json"), format!(r#"{{"listen":"127.0.0.1:{}"}}"#, free_port())).unwrap();
+    let r = session(&home, false, &[list(), call(2, "get_weather", json!({ "city": "Pune" }))]);
+    assert_eq!(names(&r[0]), vec!["get_weather", "read_page"], "the tool list is checked locally and still works");
+    assert_eq!(r[1]["error"]["code"], -32001, "{}", r[1]);
+    assert!(r[1]["error"]["message"].as_str().unwrap().contains("not running"), "{}", r[1]);
+}
+
+struct FakeHttp {
+    _server: Kill,
+    port: u16,
+}
+fn fake_http(mode: &str) -> FakeHttp {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_mcp_http.py");
+    let mut c = Command::new("python3").args([script, mode]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(c.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    FakeHttp { _server: Kill(c), port: line.trim().parse().unwrap() }
+}
+
+#[test]
+fn remote_servers_go_through_the_bridge() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    // reading a page needs the person's OK
+    std::fs::write(home.join("rules.json"), r#"{"rules":[{"tool":"mcp__remote__read_page","action":"ask"}]}"#).unwrap();
+    let _svc = start_service(&home);
+    let key = [("COSTORAH_MCP_HEADERS", r#"{"Authorization":"Bearer t0k"}"#)];
+
+    for (mode, transport) in [("http", "http"), ("sse", "sse"), ("http", "auto"), ("sse", "auto")] {
+        let srv = fake_http(mode);
+        let url = format!("http://127.0.0.1:{}/mcp", srv.port);
+        let args = ["mcp", "run", "--name", "remote", "--url", &url, "--transport", transport];
+        let r = proxy(&home, &args, &key, &[init("claude-ai"), initialized(), list(), call(2, "get_weather", json!({ "city": "Pune" })), call(3, "read_page", json!({}))]);
+        assert_eq!(r[0]["result"]["serverInfo"]["name"], "fake-http", "{mode}/{transport}: {}", r[0]);
+        assert_eq!(names(&r[1]), vec!["get_weather", "read_page"], "{mode}/{transport}");
+        assert_eq!(r[2]["result"]["content"][0]["text"], format!("Sunny, 22 C ({mode})"), "{mode}/{transport}: {}", r[2]);
+        // Claude Desktop has no hooks to ask the person, so a call that needs an OK is refused
+        assert_eq!(r[3]["error"]["code"], -32001, "{mode}/{transport}: {}", r[3]);
+
+        // Claude Code's own hook asks the person, so the proxy passes it on
+        let r = proxy(&home, &args, &key, &[init("claude-code"), initialized(), list(), call(3, "read_page", json!({}))]);
+        assert_eq!(r[2]["result"]["content"][0]["text"], format!("Sunny, 22 C ({mode})"), "{mode}/{transport}: {}", r[2]);
+    }
+
+    // without the key the server refuses, and the agent gets an error instead of hanging
+    let srv = fake_http("http");
+    let url = format!("http://127.0.0.1:{}/mcp", srv.port);
+    let r = proxy(&home, &["mcp", "run", "--name", "remote", "--url", &url, "--transport", "http"], &[], &[init("claude-ai")]);
+    assert!(r[0]["error"]["message"].as_str().unwrap().contains("401"), "{}", r[0]);
 }
