@@ -567,6 +567,13 @@ impl Service {
                 }
                 Err(e) => e,
             },
+            ("POST", "/v1/run/event") => match body() {
+                Ok(v) => {
+                    self.audit_plain("aineb-run", &format!("run.{}", v["what"].as_str().unwrap_or("event")), v["decision"].as_str().unwrap_or("noted"), v["detail"].as_str().unwrap_or(""));
+                    (200, json!({ "ok": true }))
+                }
+                Err(e) => e,
+            },
             ("GET", "/v1/status") => (200, self.status()),
             ("POST", "/v1/kill") => match body() {
                 Ok(v) => {

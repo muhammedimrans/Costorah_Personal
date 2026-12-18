@@ -64,6 +64,8 @@ if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/aineb-agent"
 mkdir -p "$BIN_DIR"
 chmod 755 "$tmp/aineb-agent"
 mv "$tmp/aineb-agent" "$BIN_DIR/aineb-agent"
+# `aineb-run CMD` is the Linux hard lock (the same program)
+if [ "$(uname -s)" = Linux ]; then ln -sf aineb-agent "$BIN_DIR/aineb-run"; fi
 say "Installed $BIN_DIR/aineb-agent ($("$BIN_DIR/aineb-agent" version 2>/dev/null || echo installed))."
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "Add $BIN_DIR to your PATH." ;; esac
 say ""

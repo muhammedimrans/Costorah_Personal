@@ -1,0 +1,15 @@
+# AppArmor profile for Costorah's hard lock (`aineb-run`, `aineb-agent run`).
+#
+# Ubuntu 23.10 and later stop ordinary programs from making user namespaces unless an AppArmor profile allows it.
+# This profile allows exactly that for aineb-agent and changes nothing else (the program stays unconfined).
+# The .deb installs it for /usr/bin/aineb-agent. For another path, replace @EXE@ with the full path, then:
+#   sudo cp aineb-agent /etc/apparmor.d/costorah-aineb-agent
+#   sudo apparmor_parser -r /etc/apparmor.d/costorah-aineb-agent
+abi <abi/4.0>,
+include <tunables/global>
+
+profile costorah-aineb-agent @EXE@ flags=(unconfined) {
+  userns,
+
+  include if exists <local/costorah-aineb-agent>
+}

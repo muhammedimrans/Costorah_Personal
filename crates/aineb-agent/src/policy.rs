@@ -4,7 +4,7 @@
 //! The rule verdict and the engine decision are combined by the server; the most restrictive one wins. Rules here are
 //! deliberately conservative heuristics over the command text. They are cooperative protection: an agent that wants
 //! to hide a destructive command (base64 into `sh`, a script file it wrote earlier) can get past text rules. The Linux
-//! hard lock (`aineb-run`, later step) is the non-cooperative layer.
+//! hard lock (`aineb-run`, hardlock.rs) is the non-cooperative layer.
 
 use aineb_core::dlp;
 use aineb_core::taint::Effect;
