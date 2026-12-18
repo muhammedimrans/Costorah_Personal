@@ -78,6 +78,7 @@
           <dt><code>mcp wrap | unwrap</code></dt><dd>Run your MCP servers through Costorah, or undo it. Remote servers that sign in through your agent are left alone unless you add <code>--include-http</code>.</dd>
           <dt><code>mcp pins</code></dt><dd>Pinned MCP tools, and changed ones waiting for you.</dd>
           <dt><code>mcp approve SERVER TOOL</code></dt><dd>Trust a tool whose definition changed.</dd>
+          <dt><code>egress allow | remove HOST</code></dt><dd>Hosts your agents may reach. Others are refused once a conversation has seen secrets.</dd>
           <dt><code>canary plant | list | remove</code></dt><dd>Decoy credentials. An agent that sends one anywhere is stopped.</dd>
           <dt><code>login [--server URL]</code></dt><dd>Connect this laptop to your account.</dd>
           <dt><code>logout</code></dt><dd>Disconnect it. Local protection stays on.</dd>

@@ -52,6 +52,19 @@ aineb-agent mcp approve SERVER TOOL   # accept a tool whose description changed
 aineb-agent dashboard           # open the local dashboard
 ```
 
+## Allowed hosts (egress)
+
+```sh
+aineb-agent egress                     # the mode and the hosts agents may reach
+aineb-agent egress allow api.example.com '*.mycompany.com'
+aineb-agent egress mode ask            # tainted (default), ask, deny or off
+```
+
+Costorah reads the host from web fetches, shell commands (`curl`, `scp`, `ssh`, `nc`, git URLs) and MCP tool
+arguments such as `url`. A host that is not on the list is refused once the conversation has seen secrets, and needs
+your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses.
+This checks what agents ask to do; `aineb-run` on Linux also enforces the list on the programs they start.
+
 ## Canaries
 
 ```sh

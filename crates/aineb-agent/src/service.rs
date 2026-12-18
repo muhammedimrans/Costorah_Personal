@@ -261,6 +261,16 @@ impl Service {
         let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
         let sess = session_key(agent, session_id);
         let mut a = policy::assess(tool, &tool_input, &self.protected);
+        // allowed hosts: stricter the more the conversation has seen; the person's own rules below may still loosen
+        // an "ask"
+        let seen = self.engine.session_snapshot(&sess);
+        let eg = crate::egress::load(&self.dir);
+        if let Some((v, why)) = crate::egress::check(&eg, tool, &tool_input, a.outbound, crate::egress::Seen { outside: seen.untrusted_seen, secrets: seen.sensitive_seen }) {
+            if v > a.verdict {
+                a.verdict = v;
+            }
+            a.reasons.push(why);
+        }
         let (user_rules, _) = self.rules.current();
         let (web_rules, _) = self.cloud_rules.current();
         let subject = policy::subject(tool, &tool_input);
@@ -309,11 +319,17 @@ impl Service {
             self.audit_plain(&sess_label(&sess), "action", "deny:killswitch", &detail);
             return Answer::Deny("Costorah kill switch is on: no tool may run. Turn it off with `aineb-agent kill --off`.".into());
         }
-        if a.verdict == Verdict::Deny {
+        let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
+        // a call that carries a planted decoy goes to the engine even when a rule refuses it (an unlisted host, say),
+        // so the conversation is quarantined and not only this one call refused
+        let mut probe = act.path.as_bytes().to_vec();
+        probe.push(b'\n');
+        probe.extend_from_slice(&act.body);
+        let leaks_decoy = !self.engine.canary.scan(&probe).is_empty();
+        if a.verdict == Verdict::Deny && !leaks_decoy {
             self.audit_plain(&sess_label(&sess), "action", "deny:rule", &format!("{detail} | {}", a.reasons.join("; ")));
             return Answer::Deny(format!("Costorah blocked this: it {}.", a.reasons.join("; ")));
         }
-        let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
         let out = self.engine.authorize_with(sess, &act, None, now(), a.verdict == Verdict::Ask);
         self.persist();
         if matches!(out.decision, Decision::Sink) {
@@ -437,6 +453,7 @@ impl Service {
             "state_dir": self.dir,
             "auto_allow": self.cfg.auto_allow,
             "user_rules": self.rules.current().0.len(),
+            "egress_mode": crate::egress::load(&self.dir).mode,
             "canaries": crate::canaries::load(&self.dir).planted.len(),
             "rules_error": self.rules.current().1,
             "cloud": self.cloud_status(),
