@@ -143,4 +143,4 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture and [docs/
   the corporate Costorah AINEB code. Changes are marked `PERSONAL:`.
 - `crates/aineb-agent`: the local service, the hook program, the installer and the CLI.
 - `crates/costorah-cloud`: the optional account service and web app (passkeys, device login, signed rules).
-- `site/`: the public landing page (static, for Cloudflare Pages); see [docs/WEBSITE.md](docs/WEBSITE.md).
+- `site/`: the public website, eight static pages (for Cloudflare Pages); see [docs/WEBSITE.md](docs/WEBSITE.md).

@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Technology · Costorah Personal</title>
+  <meta name="description" content="The technology behind Costorah Personal in plain words: local checks, rules, session marking, secret scanning, MCP pinning, phone approvals with passkeys, a signed log, and the tests behind each.">
+  <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Technology · Costorah Personal">
+  <meta property="og:description" content="The technology behind Costorah Personal in plain words: local checks, rules, session marking, secret scanning, MCP pinning, phone approvals with passkeys, a signed log, and the tests behind each.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap">
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Costorah Personal home">
+      <img src="/logo.svg" alt="" width="34" height="34">
+      <span>Costorah <span class="brand-sub">Personal</span></span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/how-it-works">How it works</a>
+      <a href="/technology" aria-current="page">Technology</a>
+      <a href="/follow-a-session">Follow a session</a>
+      <a href="/install">Install</a>
+      <a href="/docs">Docs</a>
+    </nav>
+    <div class="bar-actions">
+      <a class="btn btn-soft" href="/login">Log in</a>
+      <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="wrap page-hero">
+    <p class="pill"><span class="dot" aria-hidden="true"></span>Technology</p>
+    <h1>The technology, in plain words.</h1>
+    <p class="lead">What each part does, what it's built on, and the test that checks it. Every test named here is in the public repository.</p>
+  </section>
+
+  <section class="wrap block">
+    <div class="card diagram">
+      <div>
+        <h2>The cloud can't approve for you</h2>
+        <p class="muted">When you approve from your phone, the answer is signed by your passkey over the exact action. Your laptop checks that signature itself.</p>
+        <p class="muted">The cloud only carries the request and the answer. It can't forge a yes, and it never sees your code or your files, only a short summary of the action with known secrets removed.</p>
+        <a class="more" href="/follow-a-session">See it in a session</a>
+      </div>
+      <svg viewBox="0 0 520 330" role="img" aria-labelledby="dg-t dg-d">
+          <title id="dg-t">How a phone approval travels</title>
+          <desc id="dg-d">1: the laptop sends the request to the cloud. 2: the cloud sends an empty push to your phone. 3: you approve with your passkey. 4: the cloud passes the signed answer back. 5: the laptop checks the signature itself before the tool runs.</desc>
+          <rect class="box-dark" fill="#141414" x="10" y="20" width="150" height="80" rx="18"/>
+          <text class="on-dark" fill="#f2f1ee" x="85" y="56" text-anchor="middle" font-size="16" font-weight="700">Your laptop</text>
+          <text class="on-dark" fill="#f2f1ee" x="85" y="78" text-anchor="middle" font-size="12">aineb-agent</text>
+          <rect class="box" fill="#f2f1ee" x="360" y="20" width="150" height="80" rx="18"/>
+          <text fill="#141414" x="435" y="56" text-anchor="middle" font-size="16" font-weight="700">Cloud</text>
+          <text fill="#141414" x="435" y="78" text-anchor="middle" font-size="12">app.costorah.com</text>
+          <rect class="box" fill="#f2f1ee" x="360" y="230" width="150" height="80" rx="18"/>
+          <text fill="#141414" x="435" y="266" text-anchor="middle" font-size="16" font-weight="700">Your phone</text>
+          <text fill="#141414" x="435" y="288" text-anchor="middle" font-size="12">passkey</text>
+          <path class="line" fill="none" stroke="#141414" stroke-width="2" d="M165 40 H352"/>
+          <path class="line" fill="none" stroke="#141414" stroke-width="2" d="M352 80 H165"/>
+          <path class="line" fill="none" stroke="#141414" stroke-width="2" d="M420 105 V222"/>
+          <path class="line" fill="none" stroke="#141414" stroke-width="2" d="M450 222 V105"/>
+          <circle class="num" fill="#141414" cx="258" cy="40" r="13"/><text class="num-t" fill="#ffffff" font-weight="700" x="258" y="45" text-anchor="middle" font-size="13">1</text>
+          <circle class="num" fill="#141414" cx="400" cy="150" r="13"/><text class="num-t" fill="#ffffff" font-weight="700" x="400" y="155" text-anchor="middle" font-size="13">2</text>
+          <circle class="num" fill="#141414" cx="470" cy="190" r="13"/><text class="num-t" fill="#ffffff" font-weight="700" x="470" y="195" text-anchor="middle" font-size="13">3</text>
+          <circle class="num" fill="#141414" cx="258" cy="80" r="13"/><text class="num-t" fill="#ffffff" font-weight="700" x="258" y="85" text-anchor="middle" font-size="13">4</text>
+          <circle class="num" fill="#141414" cx="85" cy="150" r="13"/><text class="num-t" fill="#ffffff" font-weight="700" x="85" y="155" text-anchor="middle" font-size="13">5</text>
+          <path class="line" fill="none" stroke="#141414" stroke-width="2" d="M85 105 V135"/>
+          <text fill="#141414" x="85" y="190" text-anchor="middle" font-size="13">checks the</text>
+          <text fill="#141414" x="85" y="208" text-anchor="middle" font-size="13">signature itself</text>
+        </svg>
+    </div>
+  </section>
+
+  <section class="wrap grid g3">
+      <div class="card">
+        <h3>The check runs on your laptop</h3>
+        <p class="muted">A small service on your own computer answers every hook call. Nothing about the tool call leaves the machine to make the decision.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li><code>aineb-agent serve</code> listens on <code>127.0.0.1:7460</code> only</li>
+          <li>Hooks prove themselves with a token in a file only you can read (mode 0600), compared in constant time</li>
+          <li>Starts with your login through launchd on macOS or systemd on Linux</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>bas_tests.rs</code> A4: a request without the local token is refused.</p>
+      </div>
+      <div class="card">
+        <h3>Rules for shell commands and files</h3>
+        <p class="muted">Built-in rules know the commands that destroy data, leak secrets or can't be undone. Your own rules can add to them.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>Regular expressions over the command, including pipes and <code>sudo</code></li>
+          <li>Three answers: no objection, ask, block. The strictest answer wins</li>
+          <li><code>rules.json</code> on the laptop, plus signed rules from the web that can only make things stricter</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>corpus_tests.rs</code>: 132 real commands, 89 pass quietly, 27 ask, 16 are blocked.</p>
+      </div>
+      <div class="card">
+        <h3>Sessions that read something sneaky</h3>
+        <p class="muted">Costorah remembers what each session has read. After outside content, the session needs your OK for risky actions.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>A per-session mark that only goes up and is saved to disk, so a restart doesn't clear it</li>
+          <li>Outside content plus secrets: anything outbound needs your OK</li>
+          <li>A scan for planted instructions, also in percent-encoded and base64 text</li>
+          <li>Planted canary strings: if one leaves, the session is quarantined</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: injections in local files, hidden and encoded injections, web content, and the untrusted plus secret plus outbound case.</p>
+      </div>
+      <div class="card">
+        <h3>Secrets stay on the machine</h3>
+        <p class="muted">Known API key formats, <code>.env</code> files, SSH keys and cloud credentials are not allowed to leave through a command.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>Outbound scan of commands that talk to the network</li>
+          <li>Sending a credential file or your environment variables is blocked; reading a credential file asks</li>
+          <li>Known secret formats are replaced with <code>[REDACTED:…]</code> before an approval summary goes to your phone</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: secrets never reach the approval summary.</p>
+      </div>
+      <div class="card">
+        <h3>MCP tools are pinned</h3>
+        <p class="muted">Each MCP server's tools are remembered the first time you use them. If a tool changes later, it is hidden until you approve it.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>SHA-256 of each tool's full definition, trusted on first use</li>
+          <li><code>aineb-agent mcp pins</code> lists them, <code>mcp approve SERVER TOOL</code> accepts a change</li>
+          <li>Tool results from MCP servers count as outside content</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>tests/mcp_proxy.rs</code> against a fake MCP server.</p>
+      </div>
+      <div class="card">
+        <h3>Spending limits</h3>
+        <p class="muted">Payment tools can spend up to a limit per payment and per day. Above that, or when the amount can't be read, Costorah asks.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>Reads the amount and currency from the tool call</li>
+          <li>Daily totals kept on the laptop</li>
+          <li>Limits from the web apply together with your local ones</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>spend.rs</code>: reading amounts, per-payment and per-day limits, and web limits on top of local ones.</p>
+      </div>
+      <div class="card">
+        <h3>Approve with your phone</h3>
+        <p class="muted">Your phone shows what the agent wants. Approving asks for your passkey, and your laptop checks the signature itself.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>A WebAuthn passkey signs the laptop, the request and a hash of the exact action</li>
+          <li>The laptop verifies that signature with P-256 before the call runs</li>
+          <li>Web Push with no content in it: the phone fetches the details after you sign in</li>
+          <li>No answer in 20 seconds: your agent's own prompt asks</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/flow.rs</code>: phone approvals and the remote kill switch, end to end.</p>
+      </div>
+      <div class="card">
+        <h3>The kill switch</h3>
+        <p class="muted">One command, one button on the dashboard or one tap on your phone stops every tool call.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>Checked first, before any rule</li>
+          <li>Remote kill signals are signed with the cloud's key, which the laptop pinned when you connected it</li>
+          <li>Switching it back on from the phone needs your passkey</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: the agent can't switch its guardrails off, and <code>flow.rs</code>: remote kill.</p>
+      </div>
+      <div class="card">
+        <h3>A record you can check</h3>
+        <p class="muted">Every decision is written down with its reason. You can prove later that nobody changed it.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>SQLite log on your laptop, each entry chained to the last with HMAC-SHA256</li>
+          <li>Checkpoints signed with your laptop's Ed25519 key</li>
+          <li><code>aineb-agent audit verify</code> checks the whole chain</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: every decision lands in a log that verifies.</p>
+      </div>
+      <div class="card">
+        <h3>Accounts without passwords</h3>
+        <p class="muted">You sign up with an e-mail code and a passkey. Your laptop joins with a short code and its own key.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>E-mail codes are stored hashed, allow 5 guesses and expire in 15 minutes</li>
+          <li>Device login is bound to the laptop's key, and the page shows its fingerprint so you can compare</li>
+          <li>Rules and kill signals from the cloud are signed, and their version can only go up</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/bas.rs</code>: guessing codes, replayed and tampered requests, cross-account access, invite abuse.</p>
+      </div>
+      <div class="card">
+        <h3>Signed updates</h3>
+        <p class="muted">Updates are only installed if they are signed with the release key and newer than what you run.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>Signed manifest with a SHA-256 for each file</li>
+          <li>Newer versions only, and a manifest older than 90 days is refused</li>
+          <li>Package-manager installs are left to the package manager</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> <code>update.rs</code>: only the release key counts, and the release scripts make signatures the code accepts.</p>
+      </div>
+      <div class="card dark">
+        <h3>Attacked by us first</h3>
+        <p class="muted">Before each release we attack our own build the way an agent or an outsider would. An outside test hasn't been done yet.</p>
+        <h4>Under the hood</h4>
+        <ul class="list">
+          <li>Breach and attack simulation tests for the laptop and the cloud</li>
+          <li>Supply-chain checks on dependencies in every CI run</li>
+          <li>Known gap kept as an ignored test: a script written earlier and run later</li>
+          <li>Still to do: a live Claude Code run, a Cursor check, and an outside penetration test</li>
+        </ul>
+        <p class="tested"><strong>Tested.</strong> Runs on Ubuntu and macOS for every change.</p>
+      </div>
+  </section>
+
+  <section class="wrap block">
+    <div class="card">
+      <h2>Built on open standards</h2>
+      <ul class="tags">
+        <li>Rust</li><li>Ed25519</li><li>P-256</li><li>SHA-256</li><li>HMAC-SHA256</li><li>WebAuthn passkeys</li>
+        <li>Web Push</li><li>Model Context Protocol</li><li>Claude Code hooks</li><li>Cursor hooks</li><li>SQLite</li><li>launchd</li><li>systemd</li>
+      </ul>
+      <p class="links"><a href="https://github.com/muhammedimrans/Costorah_Personal">Read the source</a><a href="/docs#tested">Everything that's tested</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <div class="card foot">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
+      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta for macOS and Linux.</p>
+    </div>
+    <div>
+      <p class="foot-h">Product</p>
+      <a href="/how-it-works">How it works</a>
+      <a href="/technology">Technology</a>
+      <a href="/follow-a-session">Follow a session</a>
+      <a href="/login">Log in</a>
+    </div>
+    <div>
+      <p class="foot-h">Use it</p>
+      <a href="/install">Install</a>
+      <a href="/docs">Docs</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal">Source on GitHub</a>
+    </div>
+    <div>
+      <p class="foot-h">Talk to us</p>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Report a problem</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Suggest a feature</a>
+      <a href="https://costorah.com/">Costorah for companies</a>
+    </div>
+    <p class="small muted copy">© 2026 Costorah.</p>
+  </div>
+</footer>
+</body>
+</html>
