@@ -140,7 +140,8 @@ impl Service {
             guard_lock: Mutex::new(()),
         };
         let restored = svc.load_sessions();
-        svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {}, {restored} tainted sessions restored)", if killed { "ON" } else { "off" }));
+        let decoys = crate::canaries::register(&svc.dir, &svc.engine.canary);
+        svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {}, {restored} tainted sessions restored, {decoys} canaries)", if killed { "ON" } else { "off" }));
         if let (_, Some(e)) = svc.rules.current() {
             svc.audit_plain("service", "rules", "error", &e);
         }
@@ -370,7 +371,12 @@ impl Service {
         let untrusted = from_outside || !inj_high.is_empty();
         let secrets = aineb_core::dlp::scan_secrets(&text, false).iter().any(|h| h.severity == aineb_core::dlp::Severity::High);
         let a = policy::assess(tool, &tool_input, &self.protected);
-        let sensitive = secrets || a.sensitive_read;
+        // the agent saw a planted decoy credential: it is now holding "secrets", and the person should know
+        let decoy_hits = self.engine.canary.scan(text.as_bytes());
+        for h in &decoy_hits {
+            self.audit_plain(&sess_label(&sess), "canary.seen", "tainted", &format!("{tool} {} showed the decoy in ~/{}; if this agent sends it anywhere, the conversation is quarantined", a.target, h.label));
+        }
+        let sensitive = secrets || a.sensitive_read || !decoy_hits.is_empty();
         // a file edit that Costorah would have refused ran anyway: the agent has no hook before an edit (Cursor), or
         // the hook was taken out. Quarantine the session and put the agent's config files back at once.
         if matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit") && a.verdict == Verdict::Deny {
@@ -431,6 +437,7 @@ impl Service {
             "state_dir": self.dir,
             "auto_allow": self.cfg.auto_allow,
             "user_rules": self.rules.current().0.len(),
+            "canaries": crate::canaries::load(&self.dir).planted.len(),
             "rules_error": self.rules.current().1,
             "cloud": self.cloud_status(),
             "guard": crate::guard::load(&self.dir).map(|e| serde_json::to_value(crate::guard::describe(&e)).unwrap_or(Value::Null)),
@@ -585,6 +592,11 @@ impl Service {
                 Err(e) => e,
             },
             ("GET", "/v1/status") => (200, self.status()),
+            ("POST", "/v1/canary/reload") => {
+                let n = crate::canaries::register(&self.dir, &self.engine.canary);
+                self.audit_plain("person", "canary.plant", "ok", &format!("{n} canaries watched"));
+                (200, json!({ "canaries": n }))
+            }
             ("POST", "/v1/kill") => match body() {
                 Ok(v) => {
                     let on = v.get("on").and_then(|x| x.as_bool()).unwrap_or(true);

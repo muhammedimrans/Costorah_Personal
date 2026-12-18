@@ -155,7 +155,7 @@ fn rules() -> &'static Rules {
         local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
         hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/|\.cursor/hooks\.json|\.gemini/settings\.json|com\.costorah\.agent\.plist|costorah-agent\.service"),
         mcp_config: re(r"(?i)\.claude\.json\b|(?:^|[\s/~'\x22=@>])\.mcp\.json\b|\.cursor/mcp\.json|claude_desktop_config\.json|\.vscode/mcp\.json|windsurf/mcp_config\.json"),
-        self_tamper: re(r"\baineb-agent\s+(?:uninstall|kill\s+--off|resume|service\s+(?:stop|uninstall)|mcp\s+unwrap)\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
+        self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall)|mcp\s+unwrap)\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
     })
 }
 

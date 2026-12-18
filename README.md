@@ -52,6 +52,17 @@ aineb-agent mcp approve SERVER TOOL   # accept a tool whose description changed
 aineb-agent dashboard           # open the local dashboard
 ```
 
+## Canaries
+
+```sh
+aineb-agent canary plant        # decoy credentials in ~/.aws/credentials, ~/.netrc, ~/.ssh/deploy_key_old (only where no file exists)
+aineb-agent canary list         # where they are
+aineb-agent canary remove       # delete them again (only files still exactly as planted)
+```
+
+Each decoy holds a secret token. If an agent sends one anywhere (a command, an MCP call, a file), even base64 or hex
+encoded, Costorah stops that conversation. Reading one is allowed but logged.
+
 ## Spending limits
 
 Put a `limits.json` in the state folder:
