@@ -26,6 +26,8 @@ cheap to make).
 ## Before the beta starts
 
 - [ ] **(Khan)** Choose where the cloud runs and its domain (any host that runs one binary behind TLS; see the README)
+      - A ready test setup for Google Cloud (one VM, nginx with the per-IP limit below, Let's Encrypt, msmtp,
+        daily disk snapshots) is in [deploy/gcp](../deploy/gcp/README.md)
 - [ ] **(Khan)** Set up e-mail sending for sign-up codes (`COSTORAH_MAIL`, a sendmail-compatible relay)
 - [ ] **(Khan)** Put a per-client request limit in the reverse proxy in front of the cloud (for example 30 requests a
       minute per IP on `/v1/signup/*`, `/v1/login/*` and `/v1/device/code`). The cloud's own caps (`COSTORAH_MAX_*`,

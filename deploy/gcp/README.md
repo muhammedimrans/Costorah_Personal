@@ -1,0 +1,155 @@
+# Test deployment on Google Cloud
+
+This puts the Costorah cloud (accounts, passkeys, laptop login, phone approvals) on one small Google Cloud VM at a
+name you own, such as `https://app.costorah.com`, for **testing and the private beta**. It is not a production setup:
+one VM, no failover, and the database is a single SQLite file.
+
+Only the cloud part runs here. The laptop agent (`aineb-agent`) still runs on each tester's own machine and talks to
+this server with `aineb-agent login --server https://app.costorah.com`.
+
+```
+tester's browser / laptop ──HTTPS──> [Cloudflare DNS, optional proxy] ──> VM: nginx :443 ──> costorah-cloud 127.0.0.1:8787
+                                                                              (TLS, per-IP limit)   (SQLite on its own disk)
+```
+
+## Why not Cloudflare Pages
+
+Pages builds static web sites with `npm run build`. The Costorah cloud is a Rust server with a database, so Pages
+has nothing to build (that is the `package.json` error) and could not run it anyway. Keep Cloudflare for DNS (and,
+if you like, its proxy) in front of the VM. A separate marketing or features site can still live on Pages at
+`costorah.com` or `www.costorah.com`; `app.costorah.com` must point at the VM.
+
+## What the script creates
+
+All in one GCP project, named so `teardown.sh` can find them:
+
+| Resource | Name | Notes |
+|---|---|---|
+| VPC network | `costorah-net` | its own network, so the firewall holds only the two rules below |
+| Firewall | `costorah-allow-web` | TCP 80 and 443 from anywhere |
+| Firewall | `costorah-allow-iap-ssh` | TCP 22 only from Google's IAP range (`35.235.240.0/20`): SSH works through `gcloud compute ssh --tunnel-through-iap`, port 22 is closed to the internet |
+| Static IP | `costorah-ip` | the address the DNS record points at |
+| Disk | `costorah-data` (10 GB) | holds `costorah-cloud.db` and `costorah-cloud.key`; survives deleting or rebuilding the VM |
+| Snapshot schedule | `costorah-daily-snapshots` | daily snapshot of the data disk at 02:30 IST, kept 7 days |
+| VM | `costorah-vm` | `e2-small`, Debian 12, Shielded VM, OS Login, no Google service account (the VM needs no GCP API access) |
+
+Everything that Google bills for (IP, disk, snapshot schedule, VM) waits for your `y` first. The GCP pricing
+calculator gives the current monthly cost for your region; an `e2-small` with a 20 GB boot disk and a 10 GB data disk
+is a small monthly amount, and deleting it all with `teardown.sh` stops the charges (snapshots excepted, see below).
+
+On the VM, `provision.sh` installs from Debian's own packages: nginx, certbot, msmtp and sqlite3, plus the Rust
+toolchain (rustup, as an unprivileged build user) to build `costorah-cloud` from the exact commit you deployed. The
+server runs as its own `costorah` user under a locked-down systemd unit (`ProtectSystem=strict`, no capabilities,
+write access only to `/var/lib/costorah`). Automatic Debian security updates stay on.
+
+## Deploy
+
+1. Open [Google Cloud Shell](https://shell.cloud.google.com) (it is already signed in as you; nothing to paste).
+2. Get the code and run the script:
+
+   ```sh
+   git clone https://github.com/muhammedimrans/Costorah_Personal.git
+   cd Costorah_Personal
+   gcloud billing accounts list          # note the ID if you want a new project
+   PROJECT_ID=costorah-test-$RANDOM BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX deploy/gcp/deploy.sh
+   ```
+
+   Use an existing project instead by giving its id and leaving out `BILLING_ACCOUNT`. Other settings are listed at the
+   top of `deploy.sh` (`DOMAIN`, `REGION`, `ZONE`, `MACHINE_TYPE`, `SIGNUP`, `LE_EMAIL`).
+3. When the script prints the static IP, set up DNS in Cloudflare (next section), then press Enter in Cloud Shell.
+4. On the VM, certbot asks you to agree to the Let's Encrypt terms and for an e-mail for expiry notices. The first
+   build takes 10 to 20 minutes on an `e2-small`.
+5. Open `https://app.costorah.com`. You should see the Costorah sign-in page.
+
+Run the same command again at any time: it keeps what exists, and after `git pull` it deploys the new commit
+(it rebuilds only when the commit changed).
+
+## Cloudflare DNS for app.costorah.com
+
+1. If `app.costorah.com` is attached to your Cloudflare Pages project, remove it there first
+   (**Workers & Pages** > the project > **Custom domains**), otherwise Pages keeps its own record for the name.
+2. **DNS** > **Records** > add (or edit):
+   - Type `A`, Name `app`, IPv4 address: the static IP the script printed
+   - Proxy status: **DNS only** (grey cloud)
+3. Wait until the script sees the name resolve to the IP and gets the certificate.
+
+Turning the orange-cloud proxy on afterwards is optional:
+
+- Set **SSL/TLS** > **Overview** to **Full (strict)**. Anything less sends traffic from Cloudflare to the VM without
+  checking the VM's certificate.
+- The per-IP limit keeps working: nginx takes the client address from `CF-Connecting-IP`, but only on requests that
+  come from Cloudflare's published ranges (fetched each time `provision.sh` runs), so nobody can fake it by sending
+  that header straight to the VM.
+- Certificate renewal keeps working with the proxy on, also with **Always Use HTTPS**, because the challenge path is
+  answered on both port 80 and 443.
+- Passkeys are tied to `app.costorah.com` (the WebAuthn relying party is the host of `COSTORAH_CLOUD_ORIGIN`), not
+  to the IP or to whether the proxy is on. If you later move the app to another name, existing passkeys stop working
+  there and testers make new ones.
+
+## E-mail for sign-up codes
+
+Until mail is set up, the cloud writes each sign-up code to its log instead of sending it (fine for your own first
+test: `sudo journalctl -u costorah-cloud | grep -A3 "mail to"`). For testers, set up sending:
+
+```sh
+gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID -- -t sudo costorah-mail-setup
+```
+
+It asks for your mail provider's SMTP server, port, user name, the From address and the password (not shown, not
+sent anywhere but `/etc/msmtprc` on the VM, readable only by root and the `costorah` group), can send a test message,
+and restarts the cloud. **Google Cloud blocks outgoing port 25**, so use the provider's submission port 587 (or 465).
+Any SMTP relay works (for example Brevo, Mailgun, Amazon SES, or Google Workspace's SMTP relay). The From address
+must be one the provider lets you send as; set up its SPF/DKIM records for `costorah.com` in Cloudflare as the
+provider describes, or the codes land in spam.
+
+## Running the beta
+
+```sh
+# on the VM (gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID)
+sudo costorah-admin invite create --count 5 --days 28 --note "first testers"   # codes are shown only once
+sudo costorah-admin invite list
+sudo costorah-admin stats
+sudo journalctl -u costorah-cloud -f                                           # server log
+sudoedit /etc/costorah/cloud.env && sudo systemctl restart costorah-cloud      # settings
+```
+
+The deployment starts with `COSTORAH_SIGNUP=invite`, so only people with a code can sign up. Send them
+`https://app.costorah.com/?invite=CST-XXXX-XXXX-XXXX`. Set `COSTORAH_SIGNUP=open` in `/etc/costorah/cloud.env` to
+let anyone sign up. Billing stays off (every account gets every feature) until the Stripe settings are added; see the
+README and `docs/LAUNCH.md`.
+
+## Backups
+
+- **Automatic:** the data disk is snapshotted every day and each snapshot is kept 7 days
+  (Compute Engine > Snapshots). To restore: create a disk from a snapshot, stop the VM, swap it in for
+  `costorah-data` (same device name), start the VM.
+- **A copy you download:** SQLite can be copied safely while the server runs with its own backup command.
+
+  ```sh
+  gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID -- \
+    'sudo -u costorah sqlite3 /var/lib/costorah/costorah-cloud.db ".backup /tmp/costorah-backup.db"'
+  gcloud compute scp --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID costorah-vm:/tmp/costorah-backup.db .
+  gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID -- 'sudo rm -f /tmp/costorah-backup.db'
+  ```
+
+- **The signing key** `/var/lib/costorah/costorah-cloud.key` signs the rules the laptops check. If it is lost, every
+  laptop has to log in again. The disk snapshots include it; if you copy it anywhere else, keep it as secret as a
+  password.
+
+## Remove it all
+
+```sh
+PROJECT_ID=... deploy/gcp/teardown.sh                  # asks before each deletion; the database disk only if you type its name
+PROJECT_ID=... deploy/gcp/teardown.sh --whole-project  # or shut down the whole project (restorable for about 30 days)
+```
+
+Snapshots already taken are kept until you delete them (the script lists them). Remove the `app` record in
+Cloudflare too.
+
+## Notes and limits
+
+- The cloud listens only on `127.0.0.1:8787`; nginx is the only thing on the public ports.
+- nginx limits `/v1/signup/*`, `/v1/login/*` and `/v1/device/code` to about 30 requests a minute per client IP
+  (burst 10), answering 429 above that, as `docs/LAUNCH.md` asks. The cloud's own caps (`COSTORAH_MAX_*`) still apply.
+- Requests to any other host name, or to the bare IP, are dropped.
+- HSTS is sent with a one-day lifetime while this is a test; raise it once the name is settled.
