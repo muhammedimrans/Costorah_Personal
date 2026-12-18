@@ -78,6 +78,8 @@ fn unreachable_answer(cfg: &Config, why: &str) -> Option<Value> {
 ///   beforeReadFile       {file_path, content}       -> Read (no "ask" here: Costorah's ask becomes deny)
 ///   afterShellExecution  {command, output?}          -> recorded (GUESS: output field name not confirmed)
 ///   afterMCPExecution    {tool_name, tool_input, mcp_server_name, result_json} -> recorded
+///   afterFileEdit        {file_path, edits}         -> recorded as Edit (GUESS: field names from Cursor's docs, not
+///                        checked against a real install); an edit to a protected file quarantines the conversation
 /// common: conversation_id (our session), generation_id, hook_event_name.
 /// Output: {"permission": "allow"|"deny"|"ask", "user_message", "agent_message"}. Exit 2 = deny.
 pub fn cursor_normalize(event: &str, v: &Value) -> Option<(bool, Value)> {
@@ -90,6 +92,7 @@ pub fn cursor_normalize(event: &str, v: &Value) -> Option<(bool, Value)> {
         "read" => (true, "Read".to_string(), json!({ "file_path": s("file_path") }), Value::Null),
         "shell-after" => (false, "Bash".to_string(), json!({ "command": s("command") }), v.get("output").or(v.get("stdout")).cloned().unwrap_or(Value::Null)),
         "mcp-after" => (false, mcp_name(), v["tool_input"].clone(), v.get("result_json").cloned().unwrap_or(Value::Null)),
+        "edit-after" => (false, "Edit".to_string(), json!({ "file_path": s("file_path") }), Value::Null),
         _ => return None,
     };
     Some((pre, json!({ "session_id": sid, "tool_name": tool, "tool_input": input, "tool_response": resp })))

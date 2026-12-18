@@ -75,6 +75,8 @@ pub struct Service {
     pub cloud_state: Mutex<(u64, Option<String>)>,
     /// when each stored session last changed (for dropping old ones from sessions.json)
     touched: Mutex<HashMap<[u8; 32], u64>>,
+    /// one config-guard check at a time (the watcher thread and a post-tool-use repair)
+    guard_lock: Mutex<()>,
 }
 
 /// Saved sessions older than this are dropped when the file is written.
@@ -135,9 +137,11 @@ impl Service {
             spend,
             cloud_state: Mutex::new((0, None)),
             touched: Mutex::new(HashMap::new()),
+            guard_lock: Mutex::new(()),
         };
         let restored = svc.load_sessions();
-        svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {}, {restored} tainted sessions restored)", if killed { "ON" } else { "off" }));
+        let decoys = crate::canaries::register(&svc.dir, &svc.engine.canary);
+        svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {}, {restored} tainted sessions restored, {decoys} canaries)", if killed { "ON" } else { "off" }));
         if let (_, Some(e)) = svc.rules.current() {
             svc.audit_plain("service", "rules", "error", &e);
         }
@@ -315,11 +319,17 @@ impl Service {
             self.audit_plain(&sess_label(&sess), "action", "deny:killswitch", &detail);
             return Answer::Deny("Costorah kill switch is on: no tool may run. Turn it off with `aineb-agent kill --off`.".into());
         }
-        if a.verdict == Verdict::Deny {
+        let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
+        // a call that carries a planted decoy goes to the engine even when a rule refuses it (an unlisted host, say),
+        // so the conversation is quarantined and not only this one call refused
+        let mut probe = act.path.as_bytes().to_vec();
+        probe.push(b'\n');
+        probe.extend_from_slice(&act.body);
+        let leaks_decoy = !self.engine.canary.scan(&probe).is_empty();
+        if a.verdict == Verdict::Deny && !leaks_decoy {
             self.audit_plain(&sess_label(&sess), "action", "deny:rule", &format!("{detail} | {}", a.reasons.join("; ")));
             return Answer::Deny(format!("Costorah blocked this: it {}.", a.reasons.join("; ")));
         }
-        let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
         let out = self.engine.authorize_with(sess, &act, None, now(), a.verdict == Verdict::Ask);
         self.persist();
         if matches!(out.decision, Decision::Sink) {
@@ -344,7 +354,7 @@ impl Service {
                     _ => Answer::Ask(ask),
                 }
             }
-            Decision::Sink | Decision::Deny => Answer::Deny("Costorah blocked this: the session is quarantined because it leaked a canary (planted secret).".into()),
+            Decision::Sink | Decision::Deny => Answer::Deny("Costorah blocked this: the session is quarantined because it leaked a canary (planted secret) or changed Costorah's settings. Start a new session; see `aineb-agent log`.".into()),
         }
     }
 
@@ -377,7 +387,18 @@ impl Service {
         let untrusted = from_outside || !inj_high.is_empty();
         let secrets = aineb_core::dlp::scan_secrets(&text, false).iter().any(|h| h.severity == aineb_core::dlp::Severity::High);
         let a = policy::assess(tool, &tool_input, &self.protected);
-        let sensitive = secrets || a.sensitive_read;
+        // the agent saw a planted decoy credential: it is now holding "secrets", and the person should know
+        let decoy_hits = self.engine.canary.scan(text.as_bytes());
+        for h in &decoy_hits {
+            self.audit_plain(&sess_label(&sess), "canary.seen", "tainted", &format!("{tool} {} showed the decoy in ~/{}; if this agent sends it anywhere, the conversation is quarantined", a.target, h.label));
+        }
+        let sensitive = secrets || a.sensitive_read || !decoy_hits.is_empty();
+        // a file edit that Costorah would have refused ran anyway: the agent has no hook before an edit (Cursor), or
+        // the hook was taken out. Quarantine the session and put the agent's config files back at once.
+        if matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit") && a.verdict == Verdict::Deny {
+            self.quarantine(sess, &format!("{tool} {} ran although Costorah refuses it ({})", a.target, a.reasons.join("; ")));
+            self.guard_check();
+        }
         if a.effect == aineb_core::taint::Effect::Money {
             if let Some((amt, cur)) = self.spend.record(tool, &tool_input) {
                 self.audit_plain(&sess_label(&sess), "spent", "recorded", &format!("{tool} {amt:.2} {cur} (today: {:.2} {cur})", self.spend.spent_today(&cur)));
@@ -403,6 +424,24 @@ impl Service {
         json!({ "tainted": untrusted, "injection": !inj_high.is_empty(), "sensitive": sensitive, "context": context })
     }
 
+    /// Put a session into quarantine (raise-only): every later call from it that can change anything is refused.
+    pub fn quarantine(&self, sess: [u8; 32], why: &str) {
+        self.engine.restore_session(sess, &Session { mode: Mode::Quarantine, untrusted_seen: true, sensitive_seen: true, taint_epoch: 0 });
+        self.save_sessions(sess);
+        self.audit_plain(&sess_label(&sess), "quarantine", "deny:quarantine", why);
+    }
+
+    /// One look by the config guard (guard.rs); each repair is logged as a block.
+    pub fn guard_check(&self) -> usize {
+        let _one = self.guard_lock.lock().unwrap();
+        let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "aineb-agent".into());
+        let fixed = crate::guard::check(&self.dir, &crate::guard::Files::default_paths(), &exe);
+        for f in &fixed {
+            self.audit_plain("guard", "repair", "deny:tamper", f);
+        }
+        fixed.len()
+    }
+
     pub fn status(&self) -> Value {
         let n = self.engine.audit.lock().unwrap().len();
         json!({
@@ -415,8 +454,10 @@ impl Service {
             "auto_allow": self.cfg.auto_allow,
             "user_rules": self.rules.current().0.len(),
             "egress_mode": crate::egress::load(&self.dir).mode,
+            "canaries": crate::canaries::load(&self.dir).planted.len(),
             "rules_error": self.rules.current().1,
             "cloud": self.cloud_status(),
+            "guard": crate::guard::load(&self.dir).map(|e| serde_json::to_value(crate::guard::describe(&e)).unwrap_or(Value::Null)),
         })
     }
 
@@ -575,6 +616,11 @@ impl Service {
                 Err(e) => e,
             },
             ("GET", "/v1/status") => (200, self.status()),
+            ("POST", "/v1/canary/reload") => {
+                let n = crate::canaries::register(&self.dir, &self.engine.canary);
+                self.audit_plain("person", "canary.plant", "ok", &format!("{n} canaries watched"));
+                (200, json!({ "canaries": n }))
+            }
             ("POST", "/v1/kill") => match body() {
                 Ok(v) => {
                     let on = v.get("on").and_then(|x| x.as_bool()).unwrap_or(true);
@@ -717,6 +763,24 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
         return false;
     }
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The config guard while the service runs: on start it takes what is set up now as what the person wants kept (only
+/// the first time), then looks at the agents' config files whenever one changes, and at least once a minute.
+pub fn spawn_guard(svc: Arc<Service>) {
+    let files = crate::guard::Files::default_paths();
+    crate::guard::adopt(&svc.dir, &files);
+    std::thread::spawn(move || {
+        let mut w = crate::guard::Watch::default();
+        let mut n = 0u32;
+        loop {
+            if w.changed(&svc.dir, &files) || n % 30 == 0 {
+                svc.guard_check();
+            }
+            n = n.wrapping_add(1);
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
 }
 
 /// Background cloud sync while the service runs (only does anything once `aineb-agent login` has run).

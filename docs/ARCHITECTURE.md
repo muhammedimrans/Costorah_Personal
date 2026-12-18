@@ -67,7 +67,9 @@ A background service started at login (launchd on macOS, a systemd user unit on 
 - **Claude Code hooks** (built): PreToolUse decides, PostToolUse records what came back (taint).
 - **Cursor hooks** (next): same pattern.
 - **MCP proxy**: `aineb-agent mcp wrap` rewrites MCP client configs so every server runs behind `aineb-core::mcp`
-  tool pinning and per-tool rules. Covers agents without a hook system.
+  tool pinning and per-tool rules. Covers agents without a hook system. Remote (HTTP/SSE) servers with fixed
+  headers go through a stdio-to-HTTP bridge (`mcp run --url`). If the service is down, tool calls are refused
+  (fail closed); a call that needs the person's OK passes only to agents whose own hooks ask (`mcp_ask: auto`).
 - **SDK guard**: a small Python / TypeScript library for people who write their own agents.
 
 ### 3. Local dashboard (laptop)

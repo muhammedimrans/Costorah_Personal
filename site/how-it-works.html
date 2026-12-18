@@ -70,7 +70,7 @@
   <section class="wrap block">
     <div class="card">
       <h2>Agents without hooks</h2>
-      <p class="muted">Anything that talks to MCP servers, such as Claude Desktop, can go through Costorah's MCP proxy instead. <code>aineb-agent mcp wrap</code> puts each MCP server in your Claude Code, Cursor and Claude Desktop settings behind the proxy, and <code>aineb-agent mcp unwrap</code> puts them back. The proxy checks each tool call the same way, and pins each server's tool descriptions the first time it sees them.</p>
+      <p class="muted">Anything that talks to MCP servers, such as Claude Desktop, can go through Costorah's MCP proxy instead. <code>aineb-agent mcp wrap</code> puts each MCP server in your Claude Code, Cursor and Claude Desktop settings behind the proxy, and <code>aineb-agent mcp unwrap</code> puts them back. The proxy checks each tool call the same way, and pins each server's tool descriptions the first time it sees them. Remote MCP servers that use an API key are wrapped too. If Costorah isn't running, the proxy refuses tool calls rather than letting them through.</p>
     </div>
   </section>
 

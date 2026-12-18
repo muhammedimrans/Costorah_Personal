@@ -95,6 +95,17 @@ settings changes (such as "don't ask again") while it runs in the box.
 Ubuntu 23.10 and later allow user namespaces only through an AppArmor profile. The .deb installs one; for a copy
 elsewhere, put the full path into `packaging/linux/apparmor/aineb-agent` and load it with `apparmor_parser -r`.
 
+## Canaries
+
+```sh
+aineb-agent canary plant        # decoy credentials in ~/.aws/credentials, ~/.netrc, ~/.ssh/deploy_key_old (only where no file exists)
+aineb-agent canary list         # where they are
+aineb-agent canary remove       # delete them again (only files still exactly as planted)
+```
+
+Each decoy holds a secret token. If an agent sends one anywhere (a command, an MCP call, a file), even base64 or hex
+encoded, Costorah stops that conversation. Reading one is allowed but logged.
+
 ## Spending limits
 
 Put a `limits.json` in the state folder:
