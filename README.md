@@ -65,6 +65,47 @@ arguments such as `url`. A host that is not on the list is refused once the conv
 your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses.
 This checks what agents ask to do; `aineb-run` on Linux also enforces the list on the programs they start.
 
+## Hard lock on Linux (`aineb-run`)
+
+```sh
+aineb-run claude                       # or: aineb-agent run -- claude
+aineb-run --allow-host api.example.com -- npm test
+aineb-run --no-network -- ./untrusted-script.sh
+aineb-agent run --check                # can this computer run it?
+```
+
+The hooks only see what an agent reports. `aineb-run` starts the agent in a box made from Linux namespaces, so these
+hold whatever runs inside:
+
+- **Network**: the box has its own empty network. The only way out is Costorah's proxy (`HTTP_PROXY`/`HTTPS_PROXY`),
+  which runs outside the box and connects only to hosts on the allowed list, on ports 80 and 443, and never to this
+  computer's own addresses or the cloud metadata address. Blocked connections show in the log. The Costorah service
+  stays reachable, so the hooks keep working.
+- **Files**: the agents' hook settings and MCP lists (yours and the project's), the Costorah state folder and the
+  `aineb-agent` program are read-only inside; `secrets.json` and `device.key` are hidden. Everything else in your
+  home and project stays writable.
+- **Escapes**: other processes are invisible, the D-Bus, keyring and X11 sockets are hidden, Docker and Podman
+  sockets are blanked, and ptrace, mount, new namespaces, kernel keyrings, BPF and typing into your terminal are
+  refused.
+
+Not covered yet: `~/.claude.json` stays writable (Claude Code writes its own state there; the config guard repairs
+MCP changes), settings files that do not exist yet, and data sent to a host on the list. Claude Code cannot save
+settings changes (such as "don't ask again") while it runs in the box.
+
+Ubuntu 23.10 and later allow user namespaces only through an AppArmor profile. The .deb installs one; for a copy
+elsewhere, put the full path into `packaging/linux/apparmor/aineb-agent` and load it with `apparmor_parser -r`.
+
+## Canaries
+
+```sh
+aineb-agent canary plant        # decoy credentials in ~/.aws/credentials, ~/.netrc, ~/.ssh/deploy_key_old (only where no file exists)
+aineb-agent canary list         # where they are
+aineb-agent canary remove       # delete them again (only files still exactly as planted)
+```
+
+Each decoy holds a secret token. If an agent sends one anywhere (a command, an MCP call, a file), even base64 or hex
+encoded, Costorah stops that conversation. Reading one is allowed but logged.
+
 ## Costorah Guard for macOS (not released yet)
 
 `packaging/macos/extensions` holds a network filter and an Endpoint Security client that enforce the allowlist and

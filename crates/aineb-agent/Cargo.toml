@@ -19,9 +19,14 @@ ed25519-dalek = { version = "=2.1.1", features = ["rand_core"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+base64 = "0.22"
 rand = "0.8"
 regex = "1"
 ureq = { version = "2", default-features = false, features = ["tls"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# system calls for the hard lock (namespaces, mounts, seccomp); the crate the Rust standard library itself uses
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

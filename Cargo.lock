@@ -17,8 +17,10 @@ version = "0.1.0"
 dependencies = [
  "aineb-core",
  "axum",
+ "base64 0.22.1",
  "costorah-cloud",
  "ed25519-dalek",
+ "libc",
  "rand 0.8.8",
  "regex",
  "serde",

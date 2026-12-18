@@ -67,7 +67,9 @@ A background service started at login (launchd on macOS, a systemd user unit on 
 - **Claude Code hooks** (built): PreToolUse decides, PostToolUse records what came back (taint).
 - **Cursor hooks** (next): same pattern.
 - **MCP proxy**: `aineb-agent mcp wrap` rewrites MCP client configs so every server runs behind `aineb-core::mcp`
-  tool pinning and per-tool rules. Covers agents without a hook system.
+  tool pinning and per-tool rules. Covers agents without a hook system. Remote (HTTP/SSE) servers with fixed
+  headers go through a stdio-to-HTTP bridge (`mcp run --url`). If the service is down, tool calls are refused
+  (fail closed); a call that needs the person's OK passes only to agents whose own hooks ask (`mcp_ask: auto`).
 - **SDK guard**: a small Python / TypeScript library for people who write their own agents.
 
 ### 3. Local dashboard (laptop)
@@ -123,11 +125,18 @@ the person turns on `auto_allow`).
 
 ## What protection does not cover
 
-Protection through hooks and the MCP proxy is **cooperative**: a process that goes around them is not stopped. The
-Linux hard lock (`aineb-run`: network namespace, Landlock, seccomp) is the non-cooperative layer, planned after
-launch. Hard confinement on macOS is Costorah Guard (`packaging/macos/extensions`): a Network Extension content filter
-and an Endpoint Security client for agent processes and what they start. It is written and compiled in CI but not
-shipped until Apple grants the entitlements. HTTPS traffic is not inspected; the filter reads only the server name.
+Protection through hooks and the MCP proxy is **cooperative**: a process that goes around them is not stopped. On
+Linux, `aineb-run` (`hardlock.rs`) is the non-cooperative layer: the command runs in new user, mount, network, PID
+and IPC namespaces. Outside, the `aineb-run` process serves two Unix sockets: one forwards to the service, one is an
+HTTP CONNECT proxy that checks every destination against `egress.json` (ports 80/443, no loopback, link-local or
+metadata addresses). Inside, pid 1 makes the agent settings, the state folder and the program read-only, hides
+`secrets.json` and `device.key`, mounts a private /proc, brings up loopback, listens on the service address and on
+127.0.0.1:7470 for the proxy, drops every capability, sets no_new_privs, installs a seccomp filter and starts the
+command. Landlock is not used yet, so reading files is not limited by the kernel.
+
+Hard confinement on macOS is Costorah Guard (`packaging/macos/extensions`): a Network Extension content filter and an
+Endpoint Security client for agent processes and what they start. It is written and compiled in CI but not shipped
+until Apple grants the entitlements. HTTPS traffic is not inspected; the filter reads only the server name.
 
 ## Repository layout
 
