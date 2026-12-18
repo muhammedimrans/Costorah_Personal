@@ -149,7 +149,7 @@
   <section class="wrap grid g4">
     <div class="card">
       <h3>Going around the hooks</h3>
-      <p class="muted">Costorah refuses an agent's attempts to stop it, edit its files or change the hook settings. A program that deliberately skips the hooks is not stopped.</p>
+      <p class="muted">Costorah refuses an agent's attempts to stop it, edit its files or change the hook settings. A program that deliberately skips the hooks is not stopped, unless the agent runs in the Linux hard lock.</p>
     </div>
     <div class="card">
       <h3>HTTPS traffic</h3>
@@ -157,7 +157,7 @@
     </div>
     <div class="card">
       <h3>A hard lock</h3>
-      <p class="muted">A Linux mode that confines the agent at the system level is planned. On macOS that needs Apple's approval and isn't in the first version.</p>
+      <p class="muted">On Linux, <code>aineb-run</code> starts the agent in a box: its only way out is Costorah's proxy to your allowed hosts, and its settings are read-only. On macOS the same needs Apple's approval and isn't available yet.</p>
     </div>
     <div class="card">
       <h3>Windows and account recovery</h3>

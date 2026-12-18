@@ -1,0 +1,998 @@
+//! `aineb-run`: the hard lock on Linux. Runs an agent (or any command) in a box it cannot talk its way out of.
+//!
+//! The hooks and the MCP proxy are cooperative: they see what the agent reports. A script the agent runs, or an agent
+//! that ignores its hooks, goes around them. `aineb-agent run -- claude` (or `aineb-run claude`) starts the command
+//! inside Linux namespaces set up by Costorah, so these hold whatever the code inside does:
+//!
+//!   * Network: the command gets its own empty network (only its own loopback). The way out is Costorah's proxy,
+//!     which runs outside the box and connects only to hosts on the allowed list (`aineb-agent egress`), on ports 80
+//!     and 443, and never to this computer's own addresses or the cloud metadata address. HTTP_PROXY / HTTPS_PROXY
+//!     point at it; programs that ignore those variables simply cannot connect. The Costorah service is reachable on
+//!     its usual address, so the hooks and the MCP proxy keep working inside.
+//!   * Files: the agents' hook settings and MCP lists, the Costorah state folder and the aineb-agent program are
+//!     mounted read-only; `secrets.json` and `device.key` are hidden. The rest of the home folder stays writable.
+//!   * Escapes: a private /proc (other processes are invisible), the per-user runtime folder (D-Bus, keyring and
+//!     agent sockets) and the X11 socket folder are hidden, Docker and Podman sockets are blanked, every capability is
+//!     dropped, no_new_privs is set, and a seccomp filter refuses ptrace, mount, new namespaces, kernel keyrings, BPF,
+//!     module loading and terminal input injection (TIOCSTI).
+//!
+//! Not covered (yet): ~/.claude.json stays writable because Claude Code writes its own state there (the config guard
+//! repairs MCP changes in it); settings files that do not exist yet cannot be mounted over; a host on the allowed list
+//! (github.com) can still receive data; Landlock is not used, so reading files is not limited (the hooks ask about
+//! secrets). macOS has no namespaces: hard confinement there needs Apple's Network Extension / Endpoint Security.
+
+use serde_json::json;
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Port of the proxy inside the box (its own loopback, so it cannot clash with anything outside).
+pub const PROXY_PORT: u16 = 7470;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
+    /// extra hosts allowed for this run only
+    pub allow_hosts: Vec<String>,
+    /// false: no proxy at all, the command has no network
+    pub network: bool,
+    pub cmd: Vec<String>,
+}
+
+pub fn parse_args(a: &[&str]) -> Result<Options, String> {
+    let mut o = Options { allow_hosts: vec![], network: true, cmd: vec![] };
+    let mut i = 0;
+    while i < a.len() {
+        match a[i] {
+            "--" => {
+                o.cmd = a[i + 1..].iter().map(|s| s.to_string()).collect();
+                break;
+            }
+            "--allow-host" => {
+                let h = a.get(i + 1).ok_or("--allow-host needs a host")?;
+                o.allow_hosts.push(crate::egress::clean_host(h));
+                i += 1;
+            }
+            "--no-network" => o.network = false,
+            s if s.starts_with('-') => return Err(format!("unknown option {s}")),
+            _ => {
+                o.cmd = a[i..].iter().map(|s| s.to_string()).collect();
+                break;
+            }
+        }
+        i += 1;
+    }
+    if o.cmd.is_empty() {
+        return Err("say what to run, e.g. `aineb-agent run -- claude`".into());
+    }
+    Ok(o)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The proxy's decisions (no platform code, so they are tested everywhere)
+
+/// What the proxy lets through.
+#[derive(Debug, Clone)]
+pub struct Rules {
+    pub egress: crate::egress::EgressFile,
+    pub extra: Vec<String>,
+}
+
+impl Rules {
+    pub fn host_allowed(&self, host: &str) -> bool {
+        self.egress.mode == "off" || crate::egress::allowed(&self.egress, host) || self.extra.iter().any(|p| crate::egress::host_matches(p, host))
+    }
+}
+
+/// Addresses the proxy never connects to, whatever the host name: this computer, link-local (cloud metadata at
+/// 169.254.169.254), unspecified, multicast and broadcast.
+pub fn address_refused(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_multicast() || v.is_broadcast() || v.octets()[0] == 0,
+        IpAddr::V6(v) => {
+            if let Some(m) = v.to_ipv4_mapped() {
+                return address_refused(IpAddr::V4(m));
+            }
+            v.is_loopback() || v.is_unspecified() || v.is_multicast() || (v.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Decide one connection: the addresses to try, or the reason it is refused.
+pub fn decide(rules: &Rules, host: &str, port: u16, resolve: impl Fn(&str, u16) -> io::Result<Vec<SocketAddr>>) -> Result<Vec<SocketAddr>, String> {
+    let host = crate::egress::clean_host(host);
+    if host.is_empty() {
+        return Err("no host".into());
+    }
+    if port != 443 && port != 80 {
+        return Err(format!("port {port} (only 80 and 443 go out)"));
+    }
+    if !rules.host_allowed(&host) {
+        return Err(format!("{host} is not on the allowed hosts (add it with `aineb-agent egress allow {host}`)"));
+    }
+    let addrs = resolve(&host, port).map_err(|e| format!("{host}: {e}"))?;
+    let ok: Vec<SocketAddr> = addrs.into_iter().filter(|a| !address_refused(a.ip())).collect();
+    if ok.is_empty() {
+        return Err(format!("{host} points at this computer or a local-only address"));
+    }
+    Ok(ok)
+}
+
+/// A request to the proxy: `CONNECT host:port` (HTTPS and anything else) or a plain `GET http://host/...`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProxyRequest {
+    pub connect: bool,
+    pub host: String,
+    pub port: u16,
+    /// for plain HTTP: the request head rewritten for the server (origin-form target)
+    pub head: Vec<u8>,
+}
+
+fn split_host_port(s: &str, default: u16) -> Option<(String, u16)> {
+    if let Some(rest) = s.strip_prefix('[') {
+        let (h, after) = rest.split_once(']')?;
+        let port = match after.strip_prefix(':') {
+            Some(p) => p.parse().ok()?,
+            None if after.is_empty() => default,
+            None => return None,
+        };
+        return Some((h.to_string(), port));
+    }
+    match s.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') => Some((h.to_string(), p.parse().ok()?)),
+        _ if s.matches(':').count() > 1 => None,
+        _ => Some((s.to_string(), default)),
+    }
+}
+
+pub fn parse_request(head: &[u8]) -> Result<ProxyRequest, String> {
+    let text = std::str::from_utf8(head).map_err(|_| "request is not text")?;
+    let mut lines = text.split("\r\n");
+    let first = lines.next().unwrap_or("");
+    let mut parts = first.split(' ');
+    let (method, target, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    if !version.starts_with("HTTP/1.") || parts.next().is_some() {
+        return Err("not an HTTP/1 request".into());
+    }
+    if method == "CONNECT" {
+        let (host, port) = split_host_port(target, 443).ok_or("bad CONNECT target")?;
+        return Ok(ProxyRequest { connect: true, host, port, head: vec![] });
+    }
+    let rest = target.strip_prefix("http://").ok_or("only CONNECT and http:// requests go through the proxy")?;
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    if authority.contains('@') {
+        return Err("user names in proxy URLs are not supported".into());
+    }
+    let (host, port) = split_host_port(authority, 80).ok_or("bad host")?;
+    let mut out = format!("{method} {path} {version}\r\n");
+    for l in lines {
+        let lower = l.to_ascii_lowercase();
+        if lower.starts_with("proxy-") {
+            continue;
+        }
+        out.push_str(l);
+        out.push_str("\r\n");
+    }
+    // the head ended with an empty line; split("\r\n") gave two empty strings for it, so one "\r\n" too many
+    while out.ends_with("\r\n\r\n\r\n") {
+        out.truncate(out.len() - 2);
+    }
+    Ok(ProxyRequest { connect: false, host, port, head: out.into_bytes() })
+}
+
+/// Read up to the end of the request head. Returns (head including the empty line, bytes read past it).
+fn read_head(r: &mut impl Read) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 2048];
+    loop {
+        let n = r.read(&mut chunk)?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed before the request ended"));
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let rest = buf.split_off(i + 4);
+            return Ok((buf, rest));
+        }
+        if buf.len() > 32 * 1024 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "request head too long"));
+        }
+    }
+}
+
+pub trait Duplex: Read + Write + Send + Sized + 'static {
+    fn dup(&self) -> io::Result<Self>;
+    fn shut_write(&self);
+    fn set_timeout(&self, d: Option<Duration>);
+}
+impl Duplex for TcpStream {
+    fn dup(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+    fn shut_write(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+    fn set_timeout(&self, d: Option<Duration>) {
+        let _ = self.set_read_timeout(d);
+    }
+}
+#[cfg(unix)]
+impl Duplex for std::os::unix::net::UnixStream {
+    fn dup(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+    fn shut_write(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+    fn set_timeout(&self, d: Option<Duration>) {
+        let _ = self.set_read_timeout(d);
+    }
+}
+
+/// Copy both ways until both sides are done.
+pub fn splice<A: Duplex, B: Duplex>(a: A, b: B) {
+    let (Ok(a2), Ok(b2)) = (a.dup(), b.dup()) else { return };
+    let t = std::thread::spawn(move || {
+        let (mut r, mut w) = (a2, b2);
+        let _ = io::copy(&mut r, &mut w);
+        w.shut_write();
+    });
+    let (mut r, mut w) = (b, a);
+    let _ = io::copy(&mut r, &mut w);
+    w.shut_write();
+    let _ = t.join();
+}
+
+fn refuse(c: &mut impl Write, code: u16, why: &str) {
+    let body = format!("Costorah blocked this connection: {why}\n");
+    let reason = if code == 403 { "Forbidden" } else { "Bad Gateway" };
+    // one write: `write!` sends each piece separately, and a client that reads once could get half a status line
+    let reply = format!("HTTP/1.1 {code} {reason}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    let _ = c.write_all(reply.as_bytes());
+}
+
+/// Serve one connection from inside the box. `log(decision, detail)` records what happened.
+pub fn handle_proxy<C: Duplex>(mut c: C, rules: &Rules, log: &dyn Fn(&str, &str)) {
+    c.set_timeout(Some(Duration::from_secs(30)));
+    let Ok((head, extra)) = read_head(&mut c) else { return };
+    let req = match parse_request(&head) {
+        Ok(r) => r,
+        Err(e) => return refuse(&mut c, 403, &e),
+    };
+    let addrs = match decide(rules, &req.host, req.port, |h, p| (h, p).to_socket_addrs().map(|i| i.collect())) {
+        Ok(a) => a,
+        Err(e) => {
+            log("deny", &format!("connection to {}:{} refused: {e}", req.host, req.port));
+            return refuse(&mut c, 403, &e);
+        }
+    };
+    let Some(mut up) = addrs.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(10)).ok()) else {
+        return refuse(&mut c, 502, &format!("could not connect to {}", req.host));
+    };
+    c.set_timeout(None);
+    if req.connect {
+        if c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").is_err() {
+            return;
+        }
+    } else if up.write_all(&req.head).is_err() {
+        return;
+    }
+    if !extra.is_empty() && up.write_all(&extra).is_err() {
+        return;
+    }
+    splice(c, up);
+}
+
+/// Report a blocked connection to the service's audit log (best effort).
+pub fn audit(listen: &str, decision: &str, detail: &str) {
+    let Ok(tok) = crate::hook::read_token() else { return };
+    let body = json!({ "what": "net", "decision": decision, "detail": detail }).to_string();
+    let _ = crate::hook::http(listen, "POST", "/v1/run/event", &tok, body.as_bytes(), Duration::from_secs(3));
+}
+
+/// Files and folders mounted read-only inside the box (only those that exist), and files hidden.
+pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut ro = vec![];
+    for rel in [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".config/Claude/claude_desktop_config.json", ".mcp.json"] {
+        ro.push(home.join(rel));
+    }
+    for rel in [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json"] {
+        ro.push(cwd.join(rel));
+    }
+    ro.push(crate::install::service_path());
+    ro.push(state.to_path_buf());
+    if let Ok(e) = std::env::current_exe() {
+        ro.push(e);
+    }
+    let hide = vec![state.join("secrets.json"), state.join("device.key")];
+    let keep = |v: Vec<PathBuf>| {
+        let mut out: Vec<PathBuf> = v.into_iter().filter_map(|p| p.canonicalize().ok()).collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    (keep(ro), keep(hide))
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::{check, run};
+
+#[cfg(not(target_os = "linux"))]
+pub fn run(_o: Options) -> i32 {
+    eprintln!("aineb-run: the hard lock needs Linux namespaces. On macOS, hard confinement needs Apple's Network Extension / Endpoint Security (see docs/ARCHITECTURE.md); the hooks and the MCP proxy still protect you.");
+    2
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn check() -> Result<String, String> {
+    Err("the hard lock (aineb-run) is Linux-only".into())
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::ffi::{CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::sync::Arc;
+
+    fn errno() -> io::Error {
+        io::Error::last_os_error()
+    }
+
+    fn cstr(p: &Path) -> CString {
+        CString::new(p.as_os_str().as_bytes()).unwrap_or_default()
+    }
+
+    fn write_file(p: &str, s: &str) -> io::Result<()> {
+        std::fs::write(p, s)
+    }
+
+    const NS_FLAGS: i32 = libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWPID | libc::CLONE_NEWIPC;
+
+    const USERNS_HELP: &str = "this system does not let programs make user namespaces. On Ubuntu 23.10 and later, install Costorah's AppArmor profile (packaging/linux/apparmor/aineb-agent, see README) or run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`; elsewhere check `sysctl user.max_user_namespaces`.";
+
+    /// Map our own uid and gid into the new user namespace (the only mapping an ordinary user may write).
+    fn map_ids(uid: u32, gid: u32) -> io::Result<()> {
+        write_file("/proc/self/setgroups", "deny")?;
+        write_file("/proc/self/uid_map", &format!("{uid} {uid} 1"))?;
+        write_file("/proc/self/gid_map", &format!("{gid} {gid} 1"))
+    }
+
+    /// Whether this computer allows the hard lock. Ok(note) or Err(why not).
+    pub fn check() -> Result<String, String> {
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let pid = unsafe { libc::fork() };
+        if pid < 0 {
+            return Err(format!("fork: {}", errno()));
+        }
+        if pid == 0 {
+            let ok = unsafe { libc::unshare(NS_FLAGS) } == 0 && map_ids(uid, gid).is_ok();
+            unsafe { libc::_exit(if ok { 0 } else { 1 }) }
+        }
+        let mut st = 0;
+        unsafe { libc::waitpid(pid, &mut st, 0) };
+        if libc::WIFEXITED(st) && libc::WEXITSTATUS(st) == 0 {
+            Ok("user, mount, network, PID and IPC namespaces are available".into())
+        } else {
+            Err(USERNS_HELP.into())
+        }
+    }
+
+    fn mount(src: Option<&CStr>, target: &CStr, fstype: Option<&CStr>, flags: libc::c_ulong, data: Option<&CStr>) -> io::Result<()> {
+        let p = |c: Option<&CStr>| c.map(|c| c.as_ptr()).unwrap_or(std::ptr::null());
+        let r = unsafe { libc::mount(p(src), target.as_ptr(), p(fstype), flags, p(data).cast()) };
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(errno())
+        }
+    }
+
+    /// Bind a path over itself and make that read-only, keeping the flags the kernel locks (nosuid, nodev, ...).
+    fn bind_ro(p: &CStr) -> io::Result<()> {
+        mount(Some(p), p, None, libc::MS_BIND | libc::MS_REC, None)?;
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(p.as_ptr(), &mut st) } != 0 {
+            return Err(errno());
+        }
+        let mut f = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
+        for (st_flag, ms) in [(libc::ST_NOSUID, libc::MS_NOSUID), (libc::ST_NODEV, libc::MS_NODEV), (libc::ST_NOEXEC, libc::MS_NOEXEC), (libc::ST_NOATIME, libc::MS_NOATIME), (libc::ST_NODIRATIME, libc::MS_NODIRATIME), (libc::ST_RELATIME, libc::MS_RELATIME)] {
+            if st.f_flag & st_flag != 0 {
+                f |= ms;
+            }
+        }
+        mount(None, p, None, f, None)
+    }
+
+    fn loopback_up() -> io::Result<()> {
+        unsafe {
+            let s = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
+            if s < 0 {
+                return Err(errno());
+            }
+            let mut ifr: libc::ifreq = std::mem::zeroed();
+            for (i, b) in b"lo".iter().enumerate() {
+                ifr.ifr_name[i] = *b as libc::c_char;
+            }
+            let r = if libc::ioctl(s, libc::SIOCGIFFLAGS as _, &mut ifr) == 0 {
+                ifr.ifr_ifru.ifru_flags |= (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_short;
+                libc::ioctl(s, libc::SIOCSIFFLAGS as _, &ifr)
+            } else {
+                -1
+            };
+            let e = errno();
+            libc::close(s);
+            if r == 0 {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        }
+    }
+
+    // --- capabilities, no_new_privs, seccomp -------------------------------------------------------------------
+
+    #[repr(C)]
+    struct CapHeader {
+        version: u32,
+        pid: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CapData {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+
+    fn drop_privileges() -> io::Result<()> {
+        // root inside the box gets no capabilities back on exec, and none can be kept across a uid change
+        const SECURE: libc::c_ulong = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7);
+        unsafe {
+            if libc::prctl(libc::PR_SET_SECUREBITS, SECURE, 0, 0, 0) != 0 {
+                return Err(errno());
+            }
+            let last: libc::c_ulong = std::fs::read_to_string("/proc/sys/kernel/cap_last_cap").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(40);
+            for c in 0..=last {
+                libc::prctl(libc::PR_CAPBSET_DROP, c, 0, 0, 0);
+            }
+            libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_CLEAR_ALL as libc::c_ulong, 0, 0, 0);
+            let hdr = CapHeader { version: 0x2008_0522, pid: 0 };
+            let data = [CapData { effective: 0, permitted: 0, inheritable: 0 }; 2];
+            if libc::syscall(libc::SYS_capset, &hdr as *const CapHeader, data.as_ptr()) != 0 {
+                return Err(errno());
+            }
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(errno());
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    const AUDIT_ARCH: u32 = 0xc000_003e;
+    #[cfg(target_arch = "aarch64")]
+    const AUDIT_ARCH: u32 = 0xc000_00b7;
+
+    /// System calls the box refuses with EPERM.
+    fn denied_syscalls() -> Vec<libc::c_long> {
+        let mut v = vec![
+            libc::SYS_ptrace,
+            libc::SYS_process_vm_readv,
+            libc::SYS_process_vm_writev,
+            libc::SYS_mount,
+            libc::SYS_umount2,
+            libc::SYS_pivot_root,
+            libc::SYS_chroot,
+            libc::SYS_unshare,
+            libc::SYS_setns,
+            libc::SYS_bpf,
+            libc::SYS_keyctl,
+            libc::SYS_add_key,
+            libc::SYS_request_key,
+            libc::SYS_perf_event_open,
+            libc::SYS_kexec_load,
+            libc::SYS_kexec_file_load,
+            libc::SYS_init_module,
+            libc::SYS_finit_module,
+            libc::SYS_delete_module,
+            libc::SYS_open_by_handle_at,
+            libc::SYS_name_to_handle_at,
+            libc::SYS_fsopen,
+            libc::SYS_fsconfig,
+            libc::SYS_fsmount,
+            libc::SYS_fspick,
+            libc::SYS_move_mount,
+            libc::SYS_open_tree,
+            libc::SYS_mount_setattr,
+            libc::SYS_userfaultfd,
+            libc::SYS_quotactl,
+            libc::SYS_swapon,
+            libc::SYS_swapoff,
+            libc::SYS_reboot,
+            libc::SYS_acct,
+            libc::SYS_settimeofday,
+            libc::SYS_clock_settime,
+            libc::SYS_clock_adjtime,
+            libc::SYS_adjtimex,
+            libc::SYS_syslog,
+            libc::SYS_vhangup,
+        ];
+        #[cfg(target_arch = "x86_64")]
+        v.extend([libc::SYS_iopl, libc::SYS_ioperm]);
+        v
+    }
+
+    enum Ins {
+        Ld(u32),
+        Jeq(u32, Option<&'static str>, Option<&'static str>),
+        #[allow(dead_code)]
+        Jge(u32, Option<&'static str>, Option<&'static str>),
+        Jset(u32, Option<&'static str>, Option<&'static str>),
+        Ret(u32),
+        Label(&'static str),
+    }
+
+    const RET_ALLOW: u32 = 0x7fff_0000;
+    const RET_ERRNO: u32 = 0x0005_0000;
+    const RET_KILL_PROCESS: u32 = 0x8000_0000;
+
+    pub(super) fn seccomp_program() -> Vec<libc::sock_filter> {
+        use Ins::*;
+        let mut p = vec![Ld(4), Jeq(AUDIT_ARCH, None, Some("kill")), Ld(0)];
+        #[cfg(target_arch = "x86_64")]
+        p.push(Jge(0x4000_0000, Some("deny"), None)); // x32 system calls
+        for nr in denied_syscalls() {
+            p.push(Jeq(nr as u32, Some("deny"), None));
+        }
+        // clone3 hides its flags behind a pointer: say it does not exist, so libc falls back to clone
+        p.push(Jeq(libc::SYS_clone3 as u32, Some("enosys"), None));
+        p.push(Jeq(libc::SYS_clone as u32, None, Some("notclone")));
+        p.push(Ld(16)); // clone flags, low 32 bits
+        p.push(Jset((libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWPID | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS | libc::CLONE_NEWCGROUP) as u32, Some("deny"), Some("allow")));
+        p.push(Label("notclone"));
+        p.push(Jeq(libc::SYS_ioctl as u32, None, Some("allow")));
+        p.push(Ld(24)); // ioctl request, low 32 bits
+        p.push(Jeq(libc::TIOCSTI as u32, Some("deny"), None));
+        p.push(Jeq(libc::TIOCLINUX as u32, Some("deny"), Some("allow")));
+        p.push(Label("allow"));
+        p.push(Ret(RET_ALLOW));
+        p.push(Label("deny"));
+        p.push(Ret(RET_ERRNO | libc::EPERM as u32));
+        p.push(Label("enosys"));
+        p.push(Ret(RET_ERRNO | libc::ENOSYS as u32));
+        p.push(Label("kill"));
+        p.push(Ret(RET_KILL_PROCESS));
+
+        let mut pos = std::collections::HashMap::new();
+        let mut n = 0usize;
+        for i in &p {
+            match i {
+                Label(l) => {
+                    pos.insert(*l, n);
+                }
+                _ => n += 1,
+            }
+        }
+        let mut out = vec![];
+        for i in &p {
+            let here = out.len();
+            let j = |t: &Option<&'static str>| -> u8 {
+                match t {
+                    None => 0,
+                    Some(l) => u8::try_from(pos[l] - here - 1).expect("seccomp jump too far"),
+                }
+            };
+            let f = |code: u16, jt: u8, jf: u8, k: u32| libc::sock_filter { code, jt, jf, k };
+            match i {
+                Ld(off) => out.push(f(0x20, 0, 0, *off)),
+                Jeq(k, t, e) => out.push(f(0x15, j(t), j(e), *k)),
+                Jge(k, t, e) => out.push(f(0x35, j(t), j(e), *k)),
+                Jset(k, t, e) => out.push(f(0x45, j(t), j(e), *k)),
+                Ret(k) => out.push(f(0x06, 0, 0, *k)),
+                Label(_) => {}
+            }
+        }
+        out
+    }
+
+    fn install_seccomp() -> io::Result<()> {
+        let prog = seccomp_program();
+        let fprog = libc::sock_fprog { len: prog.len() as u16, filter: prog.as_ptr() as *mut _ };
+        if unsafe { libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER as libc::c_ulong, &fprog as *const _ as libc::c_ulong, 0, 0) } != 0 {
+            return Err(errno());
+        }
+        Ok(())
+    }
+
+    // --- the box ---------------------------------------------------------------------------------------------
+
+    struct Plan {
+        uid: u32,
+        gid: u32,
+        ro: Vec<CString>,
+        hide_files: Vec<CString>,
+        tmpfs: Vec<CString>,
+        blank_sockets: Vec<CString>,
+        svc_addr: Option<SocketAddr>,
+        svc_sock: PathBuf,
+        proxy_sock: PathBuf,
+        network: bool,
+        argv: Vec<CString>,
+    }
+
+    fn private_tmp() -> io::Result<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut r = [0u8; 8];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut r);
+        let d = std::env::temp_dir().join(format!("costorah-run-{}-{}", std::process::id(), r.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+        std::fs::DirBuilder::new().mode(0o700).create(&d)?;
+        Ok(d)
+    }
+
+    pub fn run(o: Options) -> i32 {
+        let dir = crate::state::state_dir();
+        let cfg = crate::state::Config::load(&dir);
+        let rules = Arc::new(Rules { egress: crate::egress::load(&dir), extra: o.allow_hosts.clone() });
+        let home = crate::state::home();
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let (ro, hide) = protected_paths(&home, &cwd, &dir);
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let mut tmpfs = vec![];
+        for p in [PathBuf::from(format!("/run/user/{uid}")), PathBuf::from("/tmp/.X11-unix")] {
+            if p.is_dir() {
+                tmpfs.push(cstr(&p));
+            }
+        }
+        let blank_sockets = ["/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock", "/run/containerd/containerd.sock"]
+            .iter()
+            .filter_map(|p| Path::new(p).canonicalize().ok())
+            .map(|p| cstr(&p))
+            .collect::<Vec<_>>();
+        let tmp = match private_tmp() {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("aineb-run: temporary folder: {e}");
+                return 125;
+            }
+        };
+        let svc_sock = tmp.join("svc.sock");
+        let proxy_sock = tmp.join("proxy.sock");
+        let svc_addr: Option<SocketAddr> = cfg.listen.parse().ok().filter(|a: &SocketAddr| a.ip().is_loopback());
+        let svc_l = svc_addr.and_then(|_| UnixListener::bind(&svc_sock).ok());
+        let proxy_l = if o.network { UnixListener::bind(&proxy_sock).ok() } else { None };
+        if o.network && proxy_l.is_none() {
+            eprintln!("aineb-run: could not start the proxy in {}", tmp.display());
+            let _ = std::fs::remove_dir_all(&tmp);
+            return 125;
+        }
+        // the command's environment
+        std::env::set_var("COSTORAH_SANDBOX", "1");
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy"] {
+            std::env::remove_var(k);
+        }
+        if o.network {
+            let p = format!("http://127.0.0.1:{PROXY_PORT}");
+            for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+                std::env::set_var(k, &p);
+            }
+            std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
+            std::env::set_var("no_proxy", "localhost,127.0.0.1,::1");
+        }
+        let plan = Plan {
+            uid,
+            gid,
+            ro: ro.iter().map(|p| cstr(p)).collect(),
+            hide_files: hide.iter().map(|p| cstr(p)).collect(),
+            tmpfs,
+            blank_sockets,
+            svc_addr,
+            svc_sock,
+            proxy_sock,
+            network: o.network,
+            argv: o.cmd.iter().map(|a| CString::new(a.as_bytes()).unwrap_or_default()).collect(),
+        };
+        let parent = std::process::id() as libc::pid_t;
+        let pid = unsafe { libc::fork() };
+        if pid < 0 {
+            eprintln!("aineb-run: fork: {}", errno());
+            return 125;
+        }
+        if pid == 0 {
+            drop(svc_l);
+            drop(proxy_l);
+            let code = outer_child(&plan, parent);
+            unsafe { libc::_exit(code) }
+        }
+        // outside: serve the proxy and the service socket, then wait
+        unsafe {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+            libc::signal(libc::SIGQUIT, libc::SIG_IGN);
+        }
+        let listen = cfg.listen.clone();
+        if let (Some(l), Some(addr)) = (svc_l, svc_addr) {
+            std::thread::spawn(move || {
+                for c in l.incoming().flatten() {
+                    std::thread::spawn(move || {
+                        if let Ok(up) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+                            splice(c, up);
+                        }
+                    });
+                }
+            });
+        }
+        if let Some(l) = proxy_l {
+            std::thread::spawn(move || {
+                for c in l.incoming().flatten() {
+                    let (rules, listen) = (rules.clone(), listen.clone());
+                    std::thread::spawn(move || {
+                        handle_proxy(c, &rules, &|d, detail| {
+                            eprintln!("aineb-run: {detail}");
+                            audit(&listen, d, detail);
+                        })
+                    });
+                }
+            });
+        }
+        let mut st = 0;
+        while unsafe { libc::waitpid(pid, &mut st, 0) } < 0 && errno().kind() == io::ErrorKind::Interrupted {}
+        let _ = std::fs::remove_dir_all(&tmp);
+        if libc::WIFEXITED(st) {
+            libc::WEXITSTATUS(st)
+        } else if libc::WIFSIGNALED(st) {
+            128 + libc::WTERMSIG(st)
+        } else {
+            125
+        }
+    }
+
+    /// In the first child: make the namespaces, then become pid 1's parent and pass on its exit status.
+    fn outer_child(plan: &Plan, parent: libc::pid_t) -> i32 {
+        unsafe {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0);
+            if libc::getppid() != parent {
+                return 125;
+            }
+            if libc::unshare(NS_FLAGS) != 0 {
+                eprintln!("aineb-run: {} ({})", USERNS_HELP, errno());
+                return 125;
+            }
+        }
+        if let Err(e) = map_ids(plan.uid, plan.gid) {
+            eprintln!("aineb-run: uid map: {e}");
+            return 125;
+        }
+        let me = unsafe { libc::getpid() };
+        let pid = unsafe { libc::fork() };
+        if pid < 0 {
+            return 125;
+        }
+        if pid == 0 {
+            unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) };
+            if unsafe { libc::getppid() } != me && unsafe { libc::getppid() } != 0 {
+                return 125;
+            }
+            return init(plan);
+        }
+        let mut st = 0;
+        while unsafe { libc::waitpid(pid, &mut st, 0) } < 0 && errno().kind() == io::ErrorKind::Interrupted {}
+        if libc::WIFEXITED(st) {
+            libc::WEXITSTATUS(st)
+        } else if libc::WIFSIGNALED(st) {
+            128 + libc::WTERMSIG(st)
+        } else {
+            125
+        }
+    }
+
+    fn c(s: &str) -> CString {
+        CString::new(s).unwrap()
+    }
+
+    /// pid 1 of the box: set up the mounts and the network, lock itself down, start the command, forward, reap.
+    fn init(plan: &Plan) -> i32 {
+        let root = c("/");
+        if let Err(e) = mount(None, &root, None, libc::MS_REC | libc::MS_PRIVATE, None) {
+            eprintln!("aineb-run: private mounts: {e}");
+            return 125;
+        }
+        if let Err(e) = mount(Some(&c("proc")), &c("/proc"), Some(&c("proc")), libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC, None) {
+            eprintln!("aineb-run: warning: could not mount a private /proc ({e}); processes outside the box stay visible (ptrace is still refused)");
+        }
+        for p in &plan.tmpfs {
+            if let Err(e) = mount(Some(&c("tmpfs")), p, Some(&c("tmpfs")), libc::MS_NOSUID | libc::MS_NODEV, Some(&c("mode=0700,size=1m"))) {
+                eprintln!("aineb-run: could not hide {}: {e}", p.to_string_lossy());
+                return 125;
+            }
+        }
+        let null = c("/dev/null");
+        for p in &plan.blank_sockets {
+            if let Err(e) = mount(Some(&null), p, None, libc::MS_BIND, None) {
+                eprintln!("aineb-run: could not hide {}: {e}", p.to_string_lossy());
+                return 125;
+            }
+        }
+        for p in &plan.ro {
+            if let Err(e) = bind_ro(p) {
+                eprintln!("aineb-run: could not make {} read-only: {e}", p.to_string_lossy());
+                return 125;
+            }
+        }
+        // after the state folder is read-only, hide the secrets in it
+        for p in &plan.hide_files {
+            if let Err(e) = mount(Some(&null), p, None, libc::MS_BIND, None) {
+                eprintln!("aineb-run: could not hide {}: {e}", p.to_string_lossy());
+                return 125;
+            }
+        }
+        if let Err(e) = loopback_up() {
+            eprintln!("aineb-run: loopback: {e}");
+            return 125;
+        }
+        let svc_l = plan.svc_addr.and_then(|a| std::net::TcpListener::bind(SocketAddr::new(IpAddr::from([127, 0, 0, 1]), a.port())).ok());
+        let proxy_l = if plan.network { std::net::TcpListener::bind(("127.0.0.1", PROXY_PORT)).ok() } else { None };
+        if let Err(e) = drop_privileges() {
+            eprintln!("aineb-run: dropping privileges: {e}");
+            return 125;
+        }
+        if let Err(e) = install_seccomp() {
+            eprintln!("aineb-run: seccomp: {e}");
+            return 125;
+        }
+        let mut argv: Vec<*const libc::c_char> = plan.argv.iter().map(|a| a.as_ptr()).collect();
+        argv.push(std::ptr::null());
+        let child = unsafe { libc::fork() };
+        if child < 0 {
+            return 125;
+        }
+        if child == 0 {
+            unsafe {
+                if let Some(l) = &svc_l {
+                    libc::close(l.as_raw_fd());
+                }
+                if let Some(l) = &proxy_l {
+                    libc::close(l.as_raw_fd());
+                }
+                libc::execvp(argv[0], argv.as_ptr());
+                let e = errno();
+                let msg = format!("aineb-run: {}: {e}\n", plan.argv[0].to_string_lossy());
+                libc::write(2, msg.as_ptr().cast(), msg.len());
+                libc::_exit(127)
+            }
+        }
+        let fwd = |l: std::net::TcpListener, to: PathBuf| {
+            std::thread::spawn(move || {
+                for conn in l.incoming().flatten() {
+                    let to = to.clone();
+                    std::thread::spawn(move || {
+                        if let Ok(up) = UnixStream::connect(&to) {
+                            splice(conn, up);
+                        }
+                    });
+                }
+            });
+        };
+        if let Some(l) = svc_l {
+            fwd(l, plan.svc_sock.clone());
+        }
+        if let Some(l) = proxy_l {
+            fwd(l, plan.proxy_sock.clone());
+        }
+        loop {
+            let mut st = 0;
+            let r = unsafe { libc::waitpid(-1, &mut st, 0) };
+            if r < 0 {
+                if errno().kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return 125;
+            }
+            if r == child {
+                return if libc::WIFEXITED(st) {
+                    libc::WEXITSTATUS(st)
+                } else if libc::WIFSIGNALED(st) {
+                    128 + libc::WTERMSIG(st)
+                } else {
+                    125
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rules(mode: &str, allow: &[&str]) -> Rules {
+        Rules { egress: crate::egress::EgressFile { mode: mode.into(), allow: allow.iter().map(|s| s.to_string()).collect() }, extra: vec!["extra.test".into()] }
+    }
+
+    fn fake(addrs: &'static [&'static str]) -> impl Fn(&str, u16) -> io::Result<Vec<SocketAddr>> {
+        move |_, p| Ok(addrs.iter().map(|a| SocketAddr::new(a.parse().unwrap(), p)).collect())
+    }
+
+    #[test]
+    fn args() {
+        let o = parse_args(&["--allow-host", "Example.COM", "--", "claude", "--resume"]).unwrap();
+        assert_eq!(o.allow_hosts, vec!["example.com"]);
+        assert_eq!(o.cmd, vec!["claude", "--resume"]);
+        assert!(parse_args(&["claude", "-p", "x"]).unwrap().network);
+        assert!(!parse_args(&["--no-network", "sh"]).unwrap().network);
+        assert!(parse_args(&[]).is_err() && parse_args(&["--bogus", "sh"]).is_err());
+    }
+
+    #[test]
+    fn the_proxy_only_goes_to_allowed_hosts_on_web_ports() {
+        let r = rules("tainted", &["github.com", "*.npmjs.org"]);
+        assert!(decide(&r, "github.com", 443, fake(&["140.82.112.3"])).is_ok());
+        assert!(decide(&r, "registry.npmjs.org", 443, fake(&["104.16.0.1"])).is_ok());
+        assert!(decide(&r, "extra.test", 80, fake(&["93.184.216.34"])).is_ok(), "--allow-host");
+        let e = decide(&r, "webhook.site", 443, fake(&["1.2.3.4"])).unwrap_err();
+        assert!(e.contains("not on the allowed hosts") && e.contains("egress allow webhook.site"), "{e}");
+        assert!(decide(&r, "github.com", 22, fake(&["140.82.112.3"])).unwrap_err().contains("port 22"));
+        // an allowed name pointing at this computer or the cloud metadata address is refused
+        for bad in [&["127.0.0.1"][..], &["169.254.169.254"], &["::1"], &["::ffff:127.0.0.1"], &["fe80::1"], &["0.0.0.0"]] {
+            let leaked: &'static [&'static str] = Box::leak(bad.to_vec().into_boxed_slice());
+            assert!(decide(&r, "github.com", 443, fake(leaked)).unwrap_err().contains("local-only"), "{bad:?}");
+        }
+        // mixed answers keep only the public addresses
+        assert_eq!(decide(&r, "github.com", 443, fake(&["127.0.0.1", "140.82.112.3"])).unwrap().len(), 1);
+        // mode off lets every host through, but still not to local addresses
+        assert!(decide(&rules("off", &[]), "anything.example", 443, fake(&["1.2.3.4"])).is_ok());
+        assert!(decide(&rules("off", &[]), "anything.example", 443, fake(&["127.0.0.1"])).is_err());
+    }
+
+    #[test]
+    fn proxy_requests_are_parsed() {
+        let r = parse_request(b"CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\n\r\n").unwrap();
+        assert!(r.connect && r.host == "github.com" && r.port == 443);
+        let r = parse_request(b"CONNECT [2606:4700::1]:443 HTTP/1.1\r\n\r\n").unwrap();
+        assert_eq!((r.host.as_str(), r.port), ("2606:4700::1", 443));
+        let r = parse_request(b"GET http://deb.debian.org/debian/x?y=1 HTTP/1.1\r\nHost: deb.debian.org\r\nProxy-Connection: keep-alive\r\nAccept: */*\r\n\r\n").unwrap();
+        assert!(!r.connect && r.host == "deb.debian.org" && r.port == 80);
+        assert_eq!(String::from_utf8(r.head).unwrap(), "GET /debian/x?y=1 HTTP/1.1\r\nHost: deb.debian.org\r\nAccept: */*\r\n\r\n");
+        assert!(parse_request(b"GET /local HTTP/1.1\r\n\r\n").is_err());
+        assert!(parse_request(b"GET http://u:p@x.test/ HTTP/1.1\r\n\r\n").is_err());
+        assert!(parse_request(b"CONNECT a:b:c HTTP/1.1\r\n\r\n").is_err());
+    }
+
+    #[test]
+    fn protected_paths_are_the_ones_that_exist() {
+        let h = tempfile::tempdir().unwrap();
+        let w = tempfile::tempdir().unwrap();
+        let s = h.path().join("state");
+        std::fs::create_dir_all(h.path().join(".claude")).unwrap();
+        std::fs::create_dir_all(&s).unwrap();
+        std::fs::write(h.path().join(".claude/settings.json"), "{}").unwrap();
+        std::fs::write(s.join("secrets.json"), "{}").unwrap();
+        std::fs::create_dir_all(w.path().join(".cursor")).unwrap();
+        std::fs::write(w.path().join(".cursor/hooks.json"), "{}").unwrap();
+        let (ro, hide) = protected_paths(h.path(), w.path(), &s);
+        let c = |p: PathBuf| p.canonicalize().unwrap();
+        assert!(ro.contains(&c(h.path().join(".claude/settings.json"))));
+        assert!(ro.contains(&c(w.path().join(".cursor/hooks.json"))));
+        assert!(ro.contains(&c(s.clone())));
+        assert!(!ro.iter().any(|p| p.ends_with(".mcp.json")), "missing files are skipped");
+        assert_eq!(hide, vec![c(s.join("secrets.json"))]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_seccomp_program_is_well_formed() {
+        let p = linux::seccomp_program();
+        assert!(p.len() < 120);
+        // every jump lands inside the program, and the last instructions are returns
+        for (i, ins) in p.iter().enumerate() {
+            if ins.code & 0x07 == 0x05 {
+                assert!(i + 1 + (ins.jt as usize) < p.len() && i + 1 + (ins.jf as usize) < p.len());
+            }
+        }
+        assert_eq!(p.last().unwrap().code, 0x06);
+    }
+}

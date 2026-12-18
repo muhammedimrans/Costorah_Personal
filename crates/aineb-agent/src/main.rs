@@ -5,6 +5,7 @@ mod canaries;
 mod cloud;
 mod doctor;
 mod egress;
+mod hardlock;
 mod guard;
 mod hook;
 mod install;
@@ -44,6 +45,10 @@ USAGE:
   aineb-agent egress allow|remove HOST... add or remove hosts (*.example.com for subdomains)
   aineb-agent egress mode tainted|ask|deny|off   how strictly other hosts are handled (default: tainted)
   aineb-agent egress reset                back to the default list
+  aineb-agent run [--allow-host H]... [--no-network] -- CMD...
+                                          Linux hard lock: run an agent in a box (own network through Costorah's
+                                          allowed hosts, agent settings read-only); also installed as `aineb-run`
+  aineb-agent run --check                 can this computer run the hard lock?
   aineb-agent canary plant|list|remove    decoy credentials that stop an agent that tries to send them out
   aineb-agent dashboard                   open the local dashboard in your browser
   aineb-agent login [--server URL] [--name NAME] [--server-key KEY] [--no-browser]
@@ -94,9 +99,21 @@ fn when(ts: u64) -> String {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `aineb-run CMD...` (a link to this program) is `aineb-agent run CMD...`
+    if std::env::args_os().next().map(|a| std::path::Path::new(&a).file_name().map(|f| f == "aineb-run").unwrap_or(false)).unwrap_or(false) {
+        args.insert(0, "run".into());
+    }
     let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     match a.as_slice() {
+        ["run", "--check"] => match hardlock::check() {
+            Ok(m) => println!("The hard lock works here: {m}."),
+            Err(e) => die(&format!("the hard lock cannot run here: {e}")),
+        },
+        ["run", rest @ ..] => {
+            let o = hardlock::parse_args(rest).unwrap_or_else(|e| die(&e));
+            std::process::exit(hardlock::run(o));
+        }
         ["hook", agent, event] => hook::run(agent, event),
         ["serve"] => {
             let dir = state::state_dir();
