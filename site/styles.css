@@ -124,7 +124,7 @@ h1 { font-size: 4.2rem; font-size: clamp(2.5rem, 5.6vw, 4.6rem); font-weight: 80
 
 /* bento grid */
 .bento { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; margin-bottom: 14px; }
-.bento > *, .hero > *, .start > *, .foot > * { min-width: 0; }
+.bento > *, .hero > *, .start > *, .start-side > *, .foot > * { min-width: 0; }
 .span-4 { grid-column: span 4; }
 .span-5 { grid-column: span 5; }
 .span-6 { grid-column: span 6; }

@@ -147,6 +147,10 @@
           <li>Daily totals kept on the laptop</li>
           <li>Limits from the web apply together with your local ones</li>
         </ul>
+        <p class="muted">An example <code>limits.json</code>. Stripe sends amounts in cents, so <code>minor_units</code> tells Costorah to divide by 100.</p>
+        <pre class="code" tabindex="0"><code>{ "limits": [ { "tool": "mcp__stripe__*",
+  "per_call": 50, "per_day": 200, "currency": "USD",
+  "minor_units": true } ] }</code></pre>
         <p class="tested"><strong>Tested.</strong> <code>spend.rs</code>: reading amounts, per-payment and per-day limits, and web limits on top of local ones.</p>
       </div>
       <div class="card">
