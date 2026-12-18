@@ -106,6 +106,13 @@ aineb-agent canary remove       # delete them again (only files still exactly as
 Each decoy holds a secret token. If an agent sends one anywhere (a command, an MCP call, a file), even base64 or hex
 encoded, Costorah stops that conversation. Reading one is allowed but logged.
 
+## Costorah Guard for macOS (not released yet)
+
+`packaging/macos/extensions` holds a network filter and an Endpoint Security client that enforce the allowlist and
+protect config files for everything Claude Code and Cursor's agent start, even outside the hooks. They need
+entitlements that Apple grants per developer account, so they are built and tested in CI but not shipped yet. See
+[packaging/macos/extensions/README.md](packaging/macos/extensions/README.md).
+
 ## Spending limits
 
 Put a `limits.json` in the state folder:

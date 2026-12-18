@@ -132,8 +132,11 @@ HTTP CONNECT proxy that checks every destination against `egress.json` (ports 80
 metadata addresses). Inside, pid 1 makes the agent settings, the state folder and the program read-only, hides
 `secrets.json` and `device.key`, mounts a private /proc, brings up loopback, listens on the service address and on
 127.0.0.1:7470 for the proxy, drops every capability, sets no_new_privs, installs a seccomp filter and starts the
-command. Landlock is not used yet, so reading files is not limited by the kernel. Hard confinement on macOS needs an
-Apple Network Extension or Endpoint Security entitlement. HTTPS traffic is not inspected.
+command. Landlock is not used yet, so reading files is not limited by the kernel.
+
+Hard confinement on macOS is Costorah Guard (`packaging/macos/extensions`): a Network Extension content filter and an
+Endpoint Security client for agent processes and what they start. It is written and compiled in CI but not shipped
+until Apple grants the entitlements. HTTPS traffic is not inspected; the filter reads only the server name.
 
 ## Repository layout
 
