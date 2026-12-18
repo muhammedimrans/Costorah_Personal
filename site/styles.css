@@ -1,4 +1,4 @@
-/* Costorah Personal landing page. Plain CSS, no build step.
+/* Costorah Personal website. Plain CSS, no build step, shared by every page.
    Palette taken from costorah.com (sampled Dec 18, 2026): background #ECEBE7, cards #FFFFFF, ink #141414,
    lime #CFF26A, soft #F2F1EE, status green #2FA36B, warm gradient #FFA45C -> #FED46B -> #D2F06A. */
 
@@ -78,9 +78,11 @@ header { padding-top: 14px; }
 .brand img { width: 34px; height: 34px; border-radius: 9px; }
 .foot .brand img { width: 30px; height: 30px; }
 .brand-sub { font-weight: 500; color: var(--muted); }
-nav { display: flex; gap: 1.6rem; margin-left: 1rem; }
-nav a { text-decoration: none; font-weight: 500; white-space: nowrap; }
-nav a:hover { text-decoration: underline; text-underline-offset: 4px; }
+nav { display: flex; gap: .3rem; margin-left: .5rem; }
+nav a { text-decoration: none; font-weight: 500; white-space: nowrap; padding: .45rem .85rem; border-radius: 999px; }
+nav a:hover { background: var(--soft); }
+nav a[aria-current="page"] { background: #141414; color: #fff; }
+@media (prefers-color-scheme: dark) { nav a[aria-current="page"] { background: var(--lime); color: #141414; } }
 .bar-actions { margin-left: auto; display: flex; gap: .6rem; }
 
 /* buttons */
@@ -185,7 +187,8 @@ footer { padding-bottom: 2rem; }
 
 /* responsive */
 @media (max-width: 1000px) {
-  nav { display: none; }
+  .bar { flex-wrap: wrap; }
+  nav { order: 3; width: 100%; margin: 0; overflow-x: auto; padding-bottom: 2px; }
   .hero { grid-template-columns: 1fr; padding-top: 3rem; gap: 2rem; }
   .span-4, .span-5, .span-6, .span-7 { grid-column: span 12; }
   .start { grid-template-columns: 1fr; }
@@ -204,4 +207,142 @@ footer { padding-bottom: 2rem; }
   .phone { max-width: 260px; }
   .cta-row { flex-direction: column; align-items: flex-start; }
   .two-col { grid-template-columns: 1fr; }
+}
+
+/* ---- shared page parts (multi-page site) ---- */
+.page-hero { padding: 4.5rem 0 2.5rem; }
+.page-hero h1 { max-width: 62rem; }
+.page-hero .lead { max-width: 44rem; }
+.block { margin-bottom: 14px; }
+.block-title { padding-top: 3rem; }
+.block-title > p { max-width: 46rem; }
+.grid { display: grid; gap: 14px; margin-bottom: 14px; }
+.g2 { grid-template-columns: repeat(2, 1fr); }
+.g3 { grid-template-columns: repeat(3, 1fr); }
+.g4 { grid-template-columns: repeat(4, 1fr); }
+.g-wide { grid-template-columns: 1.2fr 1fr; }
+.grid > * { min-width: 0; }
+.card > h2:first-child, .card > h3:first-child { margin-top: 0; }
+.card-link { text-decoration: none; display: block; transition: transform .15s ease; }
+.card-link:hover { transform: translateY(-2px); }
+.more { display: inline-block; margin-top: .5rem; font-weight: 600; text-underline-offset: 4px; }
+.links { display: flex; flex-wrap: wrap; gap: 1.25rem; margin-top: 1rem; }
+.links a { font-weight: 600; text-underline-offset: 4px; }
+.btns { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+.sub { font-size: .9rem; font-weight: 600; color: var(--muted); margin: -.25rem 0 .75rem; }
+.card.dark .sub { color: var(--muted-on-dark); }
+.card.lime .sub, .card.grad .sub { color: #3b3b36; }
+.points { list-style: none; padding: 0; margin: 1rem 0 0; }
+.points li { margin-bottom: .55rem; }
+.points strong { font-weight: 700; }
+
+/* numbered step cards with soft sub-items (How it works) */
+.stepcard-head { display: flex; gap: .9rem; align-items: baseline; margin-bottom: 1rem; }
+.stepcard-head .n { font-size: 1rem; }
+.stepcard-head h3 { font-size: 1.3rem; margin: 0; }
+.stepcard-head p { margin: .2rem 0 0; color: var(--muted); font-size: .95rem; }
+.subs { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.subs li { background: var(--soft); border-radius: 14px; padding: .75rem .95rem; font-size: .9rem; }
+.subs li p { margin: 0; }
+.subs li p:first-child { font-weight: 700; font-size: .95rem; margin-bottom: .15rem; }
+.subs li p + p { color: var(--muted); }
+
+/* example ticket on a dark card */
+.ticket { background: var(--card); color: var(--ink); border-radius: 20px; padding: 1.25rem 1.35rem; }
+.ticket-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-weight: 700; margin-bottom: .75rem; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: .45rem 1.5rem; margin: 0; font-size: .92rem; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.badge { display: inline-block; border-radius: 999px; padding: .15rem .65rem; font-size: .8rem; font-weight: 700; color: #141414; background: var(--lime); white-space: nowrap; }
+.badge.warn { background: #fed46b; }
+.badge.bad { background: #ffa45c; }
+.badge.info { background: var(--soft); color: var(--ink); }
+
+/* plain words / under the hood / tested (Technology) */
+.card h4 { font-size: .95rem; margin: 1.1rem 0 .3rem; }
+.tested { background: var(--soft); border-radius: 14px; padding: .75rem .95rem; font-size: .92rem; margin: 1rem 0 0; }
+.diagram { display: grid; grid-template-columns: 1fr 1.1fr; gap: 2rem; align-items: center; }
+.diagram svg { width: 100%; height: auto; }
+.diagram svg text { font-family: var(--font); }
+.diagram .box { fill: var(--soft); }
+.diagram .box-dark { fill: #141414; }
+.diagram .on-dark { fill: #f2f1ee; }
+.diagram .line { stroke: currentColor; stroke-width: 2; fill: none; }
+.diagram .num { fill: #141414; }
+.diagram .num-t { fill: #ffffff; font-weight: 700; }
+@media (prefers-color-scheme: dark) { .diagram .box-dark { fill: #000; } .diagram .num { fill: var(--lime); } .diagram .num-t { fill: #141414; } .diagram svg text:not(.on-dark):not(.num-t) { fill: var(--ink); } .diagram .line { stroke: var(--ink); } }
+
+/* follow a session: tabs built from radio buttons, no JavaScript */
+.tour { position: relative; display: grid; grid-template-columns: 380px 1fr; gap: 14px; margin-bottom: 14px; align-items: start; }
+.tour-list-card { grid-column: 1; grid-row: 1; }
+.tour-panels { grid-column: 2; grid-row: 1; }
+.tour > * { min-width: 0; }
+.tour input { position: absolute; opacity: 0; pointer-events: none; }
+.tour-list { list-style: none; margin: 0; padding: .6rem; }
+.tour-list label { display: flex; align-items: center; gap: .85rem; padding: .8rem .9rem; border-radius: 14px; cursor: pointer; font-weight: 600; }
+.tour-list label:hover { background: var(--soft); }
+.tour-list .n { width: 1.2rem; }
+.tour-list label > span:nth-child(2) { flex: 1; min-width: 0; }
+.tour-list .badge { margin-left: auto; flex-shrink: 0; }
+.panel { display: none; }
+.panel h2 { font-size: 1.4rem; }
+.tiles { list-style: none; padding: 0; margin: 1rem 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tiles li { border-radius: 14px; padding: .75rem .85rem; font-size: .85rem; background: var(--lime); color: #141414; }
+.tiles li.warn { background: #fed46b; }
+.tiles li.bad { background: #ffa45c; }
+.tiles li.skip { background: var(--soft); color: var(--muted); }
+.tiles li p { margin: 0; }
+.tiles li p:nth-child(2) { font-weight: 700; font-size: .95rem; }
+.answer { display: flex; align-items: center; gap: .75rem; margin: 0 0 1rem; font-weight: 700; }
+.pager { display: flex; justify-content: space-between; gap: .6rem; margin-top: 1.25rem; }
+.pager label { cursor: pointer; }
+.pager .off { visibility: hidden; }
+.say { background: var(--soft); border-radius: 14px; padding: .85rem 1rem; font-family: var(--mono); font-size: .85rem; margin: 0 0 1rem; overflow-wrap: anywhere; }
+#s1:checked ~ .tour-panels #p1 { display: block; }
+#s1:checked ~ .tour-list-card label[for="s1"] { background: #141414; color: #fff; }
+#s1:focus-visible ~ .tour-list-card label[for="s1"] { outline: 3px solid var(--green); outline-offset: 2px; }
+#s2:checked ~ .tour-panels #p2 { display: block; }
+#s2:checked ~ .tour-list-card label[for="s2"] { background: #141414; color: #fff; }
+#s2:focus-visible ~ .tour-list-card label[for="s2"] { outline: 3px solid var(--green); outline-offset: 2px; }
+#s3:checked ~ .tour-panels #p3 { display: block; }
+#s3:checked ~ .tour-list-card label[for="s3"] { background: #141414; color: #fff; }
+#s3:focus-visible ~ .tour-list-card label[for="s3"] { outline: 3px solid var(--green); outline-offset: 2px; }
+#s4:checked ~ .tour-panels #p4 { display: block; }
+#s4:checked ~ .tour-list-card label[for="s4"] { background: #141414; color: #fff; }
+#s4:focus-visible ~ .tour-list-card label[for="s4"] { outline: 3px solid var(--green); outline-offset: 2px; }
+#s5:checked ~ .tour-panels #p5 { display: block; }
+#s5:checked ~ .tour-list-card label[for="s5"] { background: #141414; color: #fff; }
+#s5:focus-visible ~ .tour-list-card label[for="s5"] { outline: 3px solid var(--green); outline-offset: 2px; }
+#s6:checked ~ .tour-panels #p6 { display: block; }
+#s6:checked ~ .tour-list-card label[for="s6"] { background: #141414; color: #fff; }
+#s6:focus-visible ~ .tour-list-card label[for="s6"] { outline: 3px solid var(--green); outline-offset: 2px; }
+#s7:checked ~ .tour-panels #p7 { display: block; }
+#s7:checked ~ .tour-list-card label[for="s7"] { background: #141414; color: #fff; }
+#s7:focus-visible ~ .tour-list-card label[for="s7"] { outline: 3px solid var(--green); outline-offset: 2px; }
+
+@media (prefers-color-scheme: dark) { #s1:checked ~ .tour-list-card label[for="s1"], #s2:checked ~ .tour-list-card label[for="s2"], #s3:checked ~ .tour-list-card label[for="s3"], #s4:checked ~ .tour-list-card label[for="s4"], #s5:checked ~ .tour-list-card label[for="s5"], #s6:checked ~ .tour-list-card label[for="s6"], #s7:checked ~ .tour-list-card label[for="s7"] { background: var(--lime); color: #141414; } }
+
+/* small centered page (Log in, 404) */
+.narrow { width: min(440px, 100% - 1.5rem); margin: 4rem auto 3rem; display: grid; gap: 14px; }
+
+/* definition lists (Docs) */
+.defs { display: grid; grid-template-columns: max-content 1fr; gap: .7rem 1.5rem; margin: 0; }
+.defs dt { font-weight: 700; }
+.defs dt code { font-size: .85rem; }
+.defs dd { margin: 0; color: var(--muted); }
+.card.dark .defs dd { color: var(--muted-on-dark); }
+.qa p:first-child { font-weight: 700; margin-bottom: .25rem; }
+.qa p + p { color: var(--muted); margin: 0; }
+
+@media (max-width: 1000px) {
+  .g3, .g4, .g-wide, .diagram, .tour { grid-template-columns: 1fr; }
+  .tour-list-card, .tour-panels { grid-column: auto; grid-row: auto; }
+  .g4 { grid-template-columns: 1fr 1fr; }
+  .page-hero { padding-top: 3rem; }
+}
+@media (max-width: 640px) {
+  .g2, .g4 { grid-template-columns: 1fr; }
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .defs, .kv { grid-template-columns: 1fr; gap: .2rem; }
+  .defs dd, .kv dd { margin-bottom: .6rem; }
 }

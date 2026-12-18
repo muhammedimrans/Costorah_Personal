@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How it works · Costorah Personal</title>
+  <meta name="description" content="How Costorah Personal checks every tool call your AI agent makes, in four steps, on your own laptop: kill switch, rules, what the session read, then ask and record.">
+  <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="How it works · Costorah Personal">
+  <meta property="og:description" content="How Costorah Personal checks every tool call your AI agent makes, in four steps, on your own laptop: kill switch, rules, what the session read, then ask and record.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap">
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Costorah Personal home">
+      <img src="/logo.svg" alt="" width="34" height="34">
+      <span>Costorah <span class="brand-sub">Personal</span></span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/how-it-works" aria-current="page">How it works</a>
+      <a href="/technology">Technology</a>
+      <a href="/follow-a-session">Follow a session</a>
+      <a href="/install">Install</a>
+      <a href="/docs">Docs</a>
+    </nav>
+    <div class="bar-actions">
+      <a class="btn btn-soft" href="/login">Log in</a>
+      <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="wrap page-hero">
+    <p class="pill"><span class="dot" aria-hidden="true"></span>How it works</p>
+    <h1>A check between your agent and your computer.</h1>
+    <p class="lead">Your agent decides what to do. Costorah decides whether it may, on your laptop, before the tool runs.</p>
+  </section>
+
+  <section class="wrap grid g-wide">
+    <div class="card">
+      <h2>The hook</h2>
+      <p class="muted">Claude Code asks a hook before every tool call: every shell command, file edit, web fetch and MCP tool. Cursor asks before shell commands, MCP tools and file reads. <code>aineb-agent install claude-code</code> (or <code>install cursor</code>) points that hook at the Costorah service running on your laptop.</p>
+      <p class="muted">The service answers in one of three ways: no objection, ask, or block. When it has no objection it says nothing, and your agent's own permission settings stay in charge.</p>
+      <p class="muted">When it asks or blocks, it tells the agent why in plain words, so the agent can explain it to you or pick a safer way.</p>
+    </div>
+    <div class="card dark">
+      <h2>What your agent is told</h2>
+      <div class="ticket">
+        <div class="ticket-head"><span>Bash</span><span class="badge warn">Ask</span></div>
+        <dl class="kv">
+          <dt>Command</dt><dd><code>git push --force origin main</code></dd>
+          <dt>Costorah</dt><dd>Costorah wants your OK: this force-pushes, which can overwrite history on the remote.</dd>
+          <dt>Asked</dt><dd>On your phone, then in Claude Code</dd>
+          <dt>Recorded</dt><dd>In the signed log</dd>
+        </dl>
+      </div>
+      <p class="small muted-on-dark">The message is the one in Costorah's code. The command is an example.</p>
+    </div>
+  </section>
+
+  <section class="wrap block">
+    <div class="card">
+      <h2>Agents without hooks</h2>
+      <p class="muted">Anything that talks to MCP servers, such as Claude Desktop, can go through Costorah's MCP proxy instead. <code>aineb-agent mcp wrap</code> puts each MCP server in your Claude Code, Cursor and Claude Desktop settings behind the proxy, and <code>aineb-agent mcp unwrap</code> puts them back. The proxy checks each tool call the same way, and pins each server's tool descriptions the first time it sees them.</p>
+    </div>
+  </section>
+
+  <section class="wrap block-title">
+    <h2 class="section-title">Every tool call, checked in four steps</h2>
+    <p class="muted">In this order. The first step that objects decides; the rest still get recorded.</p>
+  </section>
+  <section class="wrap grid g2">
+      <div class="card">
+        <div class="stepcard-head"><span class="badge">1</span><div><h3>Is it switched off?</h3><p>Has anyone turned on the kill switch?</p></div></div>
+        <ul class="subs">
+          <li><p>On the laptop</p><p><code>aineb-agent kill</code> or the dashboard stops every tool call until you run <code>aineb-agent kill --off</code>.</p></li>
+          <li><p>From your phone</p><p>The red button reaches all your connected laptops. The signal is signed by the cloud and checked on the laptop.</p></li>
+          <li><p>Turning it back on</p><p>From the phone, that needs your passkey, so a stolen session can't switch your agents back on.</p></li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="stepcard-head"><span class="badge">2</span><div><h3>Ask the rules</h3><p>Is this action blocked, risky, or fine?</p></div></div>
+        <ul class="subs">
+          <li><p>Built-in blocks</p><p>Deleting your home folder, formatting a disk, sending a credential file or an API key over the network.</p></li>
+          <li><p>Built-in asks</p><p>Force pushes, <code>git reset --hard</code>, <code>sudo</code>, publishing a package, running a script straight from the internet, payments.</p></li>
+          <li><p>Your own rules</p><p><code>rules.json</code> and the rules you set on the web. Rules from the web can only make things stricter.</p></li>
+          <li><p>Spending limits</p><p><code>limits.json</code> sets a limit per payment and per day for payment tools.</p></li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="stepcard-head"><span class="badge">3</span><div><h3>What has this session read?</h3><p>Could something it read be steering it?</p></div></div>
+        <ul class="subs">
+          <li><p>Outside content</p><p>After a web page or an MCP tool result, deletes, payments and other actions that can't be undone need your OK.</p></li>
+          <li><p>Outside content and secrets</p><p>If the session has also seen secrets, anything that can send data out needs your OK.</p></li>
+          <li><p>It never goes down</p><p>The mark stays for the whole session and survives a restart of the service.</p></li>
+          <li><p>Planted instructions</p><p>Text that looks like instructions for an AI gets a security note attached, so the agent is warned too.</p></li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="stepcard-head"><span class="badge">4</span><div><h3>Ask and write it down</h3><p>Who decides, and where is it recorded?</p></div></div>
+        <ul class="subs">
+          <li><p>Your phone first</p><p>If you have an account, your phone asks you to approve with your passkey. The laptop checks the signature.</p></li>
+          <li><p>Then the agent's prompt</p><p>No answer in 20 seconds, or no account? Your agent's own permission prompt asks, as before.</p></li>
+          <li><p>The record</p><p>Every decision goes into a hash-chained log, with checkpoints signed by your laptop's own key.</p></li>
+          <li><p>Check it</p><p><code>aineb-agent audit verify</code> tells you if anything in the record was changed.</p></li>
+        </ul>
+      </div>
+  </section>
+  <section class="wrap block">
+    <p class="links"><a href="/follow-a-session">Follow a session step by step</a><a href="/technology">The technology under each step</a></p>
+  </section>
+
+  <section class="wrap block-title">
+    <h2 class="section-title">When something goes wrong</h2>
+  </section>
+  <section class="wrap grid g4">
+    <div class="card grad stat-card">
+      <h3>Stop everything</h3>
+      <p>The kill switch refuses every tool call from every agent on the laptop.</p>
+      <p class="big">1 tap</p>
+    </div>
+    <div class="card">
+      <h3>It read something sneaky</h3>
+      <p class="muted">The session is marked. Risky actions wait for you, and the agent sees a security note next to text that looks planted.</p>
+    </div>
+    <div class="card">
+      <h3>Costorah isn't running</h3>
+      <p class="muted">The hook doesn't wave things through. It asks you, and tells you to start the service. You can make it block instead.</p>
+    </div>
+    <div class="card">
+      <h3>No internet, or the cloud is down</h3>
+      <p class="muted">Every check still runs on the laptop. Approvals fall back to your agent's own prompt.</p>
+    </div>
+  </section>
+
+  <section class="wrap block-title" id="limits">
+    <h2 class="section-title">What it doesn't stop yet</h2>
+    <p class="muted">We'd rather you know now than find out later.</p>
+  </section>
+  <section class="wrap grid g4">
+    <div class="card">
+      <h3>Going around the hooks</h3>
+      <p class="muted">Costorah refuses an agent's attempts to stop it, edit its files or change the hook settings. A program that deliberately skips the hooks is not stopped.</p>
+    </div>
+    <div class="card">
+      <h3>HTTPS traffic</h3>
+      <p class="muted">Costorah reads the tool calls, not the network, so it doesn't look inside encrypted traffic.</p>
+    </div>
+    <div class="card">
+      <h3>A hard lock</h3>
+      <p class="muted">A Linux mode that confines the agent at the system level is planned. On macOS that needs Apple's approval and isn't in the first version.</p>
+    </div>
+    <div class="card">
+      <h3>Windows and account recovery</h3>
+      <p class="muted">Windows comes after the beta. There is no account recovery yet, so add a second passkey.</p>
+    </div>
+  </section>
+
+  <section class="wrap grid g2">
+    <div class="card dark">
+      <h2>A record you can prove</h2>
+      <p class="muted-on-dark">Every decision, with the reason, in a log on your laptop. Each entry is chained to the one before, and checkpoints are signed with your laptop's key.</p>
+      <div class="btns"><a class="btn btn-lime" href="/docs#commands">See the commands</a></div>
+    </div>
+    <div class="card lime">
+      <h2>Try it on your laptop</h2>
+      <p>No account needed. Build it, connect Claude Code or Cursor, and keep working as usual.</p>
+      <div class="btns"><a class="btn btn-dark" href="/install">Install it</a></div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <div class="card foot">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
+      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta for macOS and Linux.</p>
+    </div>
+    <div>
+      <p class="foot-h">Product</p>
+      <a href="/how-it-works">How it works</a>
+      <a href="/technology">Technology</a>
+      <a href="/follow-a-session">Follow a session</a>
+      <a href="/login">Log in</a>
+    </div>
+    <div>
+      <p class="foot-h">Use it</p>
+      <a href="/install">Install</a>
+      <a href="/docs">Docs</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal">Source on GitHub</a>
+    </div>
+    <div>
+      <p class="foot-h">Talk to us</p>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Report a problem</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Suggest a feature</a>
+      <a href="https://costorah.com/">Costorah for companies</a>
+    </div>
+    <p class="small muted copy">© 2026 Costorah.</p>
+  </div>
+</footer>
+</body>
+</html>
