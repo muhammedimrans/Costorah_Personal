@@ -257,6 +257,16 @@ impl Service {
         let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
         let sess = session_key(agent, session_id);
         let mut a = policy::assess(tool, &tool_input, &self.protected);
+        // allowed hosts: stricter the more the conversation has seen; the person's own rules below may still loosen
+        // an "ask"
+        let seen = self.engine.session_snapshot(&sess);
+        let eg = crate::egress::load(&self.dir);
+        if let Some((v, why)) = crate::egress::check(&eg, tool, &tool_input, a.outbound, crate::egress::Seen { outside: seen.untrusted_seen, secrets: seen.sensitive_seen }) {
+            if v > a.verdict {
+                a.verdict = v;
+            }
+            a.reasons.push(why);
+        }
         let (user_rules, _) = self.rules.current();
         let (web_rules, _) = self.cloud_rules.current();
         let subject = policy::subject(tool, &tool_input);
@@ -404,6 +414,7 @@ impl Service {
             "state_dir": self.dir,
             "auto_allow": self.cfg.auto_allow,
             "user_rules": self.rules.current().0.len(),
+            "egress_mode": crate::egress::load(&self.dir).mode,
             "rules_error": self.rules.current().1,
             "cloud": self.cloud_status(),
         })
