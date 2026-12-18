@@ -249,7 +249,9 @@ pub fn splice<A: Duplex, B: Duplex>(a: A, b: B) {
 fn refuse(c: &mut impl Write, code: u16, why: &str) {
     let body = format!("Costorah blocked this connection: {why}\n");
     let reason = if code == 403 { "Forbidden" } else { "Bad Gateway" };
-    let _ = write!(c, "HTTP/1.1 {code} {reason}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    // one write: `write!` sends each piece separately, and a client that reads once could get half a status line
+    let reply = format!("HTTP/1.1 {code} {reason}\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    let _ = c.write_all(reply.as_bytes());
 }
 
 /// Serve one connection from inside the box. `log(decision, detail)` records what happened.
