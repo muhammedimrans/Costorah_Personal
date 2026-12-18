@@ -119,8 +119,9 @@
       <h2>Spending limits and tool pinning</h2>
       <p class="muted">Set a limit per payment and per day for payment APIs and money-moving MCP tools. Payments inside the limits go through; above them, or when the amount can't be read, Costorah asks you.</p>
       <pre class="code" tabindex="0"><code>{ "limits": [ { "tool": "mcp__stripe__*",
-  "per_call": 50, "per_day": 200, "currency": "USD" } ] }</code></pre>
-      <p class="muted">Each MCP server's tools are pinned on first use. If a tool's description changes later, it is hidden until you approve it with <code>aineb-agent mcp approve</code>.</p>
+  "per_call": 50, "per_day": 200, "currency": "USD",
+  "minor_units": true } ] }</code></pre>
+      <p class="muted">Each MCP server's tools are pinned on first use. If a tool's description changes later, it is hidden until you approve it with <code>aineb-agent mcp approve SERVER TOOL</code>.</p>
     </div>
   </section>
 
@@ -183,6 +184,8 @@
         <li>Your laptops' names and public keys</li>
         <li>Approval requests: a one-line summary with known secret formats removed, a hash of the action and your answer, for 30 days</li>
         <li>Kill switch signals, and the rules and limits you set on the web</li>
+        <li>Your phones' push notification addresses, if you turn on notifications</li>
+        <li>If you buy a plan: the plan and Stripe customer and subscription ids (your card details go to Stripe, never to us)</li>
       </ul>
       <p class="muted">Rules set on the web are signed by the cloud and checked on the laptop. They can only add restrictions; they can't lift a built-in block. No analytics or trackers on this page either.</p>
     </div>
