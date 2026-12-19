@@ -86,7 +86,7 @@ corporate product).
 ### Phase 4 progress
 
 - [x] Phone approvals: when a call needs a person's OK and the laptop is connected, the laptop sends the cloud a summary
-  (tool, target, reasons) and a hash of the action, and waits (20 s by default, `phone_wait_secs`). The person answers on
+  (tool, target, reasons) and a hash of the action, and waits (60 s by default, `phone_wait_secs`; the local dashboard can answer too). The person answers on
   the `/approve` page. Approving needs a passkey with user verification; the passkey signs this device, this request and
   this action hash, and the laptop checks that signature itself, so a cloud that lies cannot approve anything
 - [x] The account's passkey public keys reach the laptop inside the signed policy (`cloud-approvers.json`)

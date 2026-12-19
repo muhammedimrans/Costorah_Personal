@@ -122,6 +122,21 @@
   .steps > li.done .step-body h3 { text-decoration: line-through; text-decoration-color: var(--dim); }
   .steps > li.done .step-body > p { display: none; }
 
+  .waiting { box-shadow: inset 0 0 0 2px var(--orange); }
+  .wait-list { list-style: none; margin: 0; padding: 0; }
+  .wait-list > li { display: block; padding: 0.95rem 0; border-top: 1px solid var(--line); }
+  .wait-list > li > * + * { margin-top: 0.55rem; }
+  .wait-top .chip { white-space: normal; }
+  .wait-list > li:first-child { border-top: 0; padding-top: 0.2rem; }
+  .wait-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.75rem; }
+  .wait-top .who { flex: 1 1 12rem; font-size: 13px; color: var(--quiet); }
+  .wait-cmd { display: block; padding: 0.6rem 0.9rem; border-radius: 1rem; background: var(--ink-3); font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+  .wait-why { margin: 0; font-size: 14px; }
+  .wait-left { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .wait-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+  .wait-btns .btn { padding: 0.5rem 1rem; font-size: 14px; }
+  .btn-deny { background: var(--deny); color: #fff; }
+  .btn:disabled { opacity: 0.5; cursor: default; }
   .acts-list { list-style: none; margin: 0; padding: 0; }
   .acts-list > li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.45rem 0.75rem; padding: 0.8rem 0; border-top: 1px solid var(--line); }
   .acts-list > li:first-child { border-top: 0; }
@@ -181,7 +196,7 @@
     </div>
     <nav class="nav-list">
       <p class="nav-section">Monitor</p>
-      <a href="#/overview" data-nav="overview"><svg class="ic"><use href="#i-grid"/></svg><span>Overview</span></a>
+      <a href="#/overview" data-nav="overview"><svg class="ic"><use href="#i-grid"/></svg><span>Overview</span><span class="badge" data-waiting-count hidden></span></a>
       <a href="#/activity" data-nav="activity"><svg class="ic"><use href="#i-list"/></svg><span>Activity</span><span class="badge" data-asked hidden></span></a>
       <p class="nav-section">Control</p>
       <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules</span></a>
@@ -207,7 +222,7 @@
       <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch between light and dark"><svg class="ic"><use href="#i-moon"/></svg></button>
     </div>
     <nav class="tabs" aria-label="Sections">
-      <a href="#/overview" data-nav="overview">Overview</a>
+      <a href="#/overview" data-nav="overview">Overview <span class="badge" data-waiting-count hidden></span></a>
       <a href="#/activity" data-nav="activity">Activity</a>
       <a href="#/rules" data-nav="rules">Rules</a>
       <a href="#/laptop" data-nav="laptop">This laptop</a>
@@ -220,6 +235,13 @@
         <h1>Your agents, checked</h1>
         <p>What your AI agents asked to do on this laptop, and what Costorah decided. This page lives only here, at 127.0.0.1.</p>
       </div>
+
+      <section id="waiting" class="panel card waiting" hidden aria-live="polite">
+        <div class="card-head">
+          <div><h2>Waiting for you</h2><p class="quiet" data-wait-explain></p></div>
+        </div>
+        <ul class="wait-list" data-wait-list></ul>
+      </section>
 
       <section id="intro" class="panel card" hidden>
         <div class="card-head">
@@ -430,6 +452,13 @@
   var words = { allow: 'Allowed', ask: 'Asked you', deny: 'Blocked' };
   var chipFor = { allow: 'chip chip-lime', ask: 'chip chip-orange', deny: 'chip chip-red' };
   function isStep(r) { return r.what === 'action' || r.what === 'stepup'; }
+  // who answered a question, in words (the record keeps the short code, shown on hover)
+  var answered = {
+    'allow:phone': 'Approved on phone', 'deny:phone': 'Denied on phone',
+    'allow:dashboard': 'Approved here', 'deny:dashboard': 'Denied here',
+    'ask:phone-timeout': 'Phone did not answer', 'ask:phone-unavailable': 'Phone alert failed',
+    'ask:no-answer': 'Asked in the agent', 'deny:killswitch': 'Stopped'
+  };
   // the record's own words, except rule changes, which are stored as JSON
   function describe(r) {
     var d = r.detail.replace(/^[0-9a-f]{64} /, '');
@@ -447,7 +476,7 @@
     txt.appendChild(el('span', ago(r.ts) + ' · ' + (r.session === 'person' ? 'you' : r.session), 'when'));
     li.appendChild(txt);
     var pc = el('span', null, 'pillcell');
-    var chip = el('span', isStep(r) ? words[r.kind] : r.what + ' ' + r.decision, isStep(r) ? chipFor[r.kind] : 'chip');
+    var chip = el('span', answered[r.decision] || (isStep(r) ? words[r.kind] : r.what + ' ' + r.decision), isStep(r) || answered[r.decision] ? chipFor[r.kind] : 'chip');
     chip.title = r.decision;
     pc.appendChild(chip); li.appendChild(pc);
     var btns = el('div', null, 'btns');
@@ -530,6 +559,7 @@
         ['MCP config files', (g.mcp_files || []).length ? g.mcp_files.join(', ') : 'none run through Costorah'],
         ['Allowed hosts', s.egress_mode + ' mode (aineb-agent egress)'],
         ['Decoy credentials', s.canaries ? s.canaries + ' planted' : 'none (aineb-agent canary plant)'],
+        ['Phone alerts', phoneWords()],
         ['Account', s.cloud ? s.cloud.email + ' on ' + s.cloud.server : 'not connected (aineb-agent login)'],
         ['Service', s.listen + ', version ' + s.version],
         ['State folder', s.state_dir],
@@ -588,6 +618,77 @@
       if (!rules.length) list.appendChild(el('li', 'No rules of your own yet. Costorah\'s built-in protection applies.', 'empty'));
     }).catch(function () {});
   }
+  // ---- questions waiting right now: polled often, so an answer here lands within the agent's wait
+  var phone = null, waits = { phone: 60, dashboard: 60 }, shown = {};
+  function phoneWords() {
+    if (!phone) return '…';
+    return phone.ready ? 'on: questions go to your phone and wait up to ' + waits.phone + ' s' : 'off: ' + phone.why;
+  }
+  var phoneChip = {
+    asking: function (p) { return el('span', 'Sent to your phone', 'chip chip-lime'); },
+    off: function (p) { return el('span', 'No phone alert: ' + p.why, 'chip'); },
+    failed: function (p) { return el('span', 'Phone alert failed: ' + (p.why || 'no answer from your account'), 'chip chip-red'); }
+  };
+  var answerWords = { approve: 'Approved', deny: 'Denied', always_allow: 'Approved, and added an Always allow rule', always_block: 'Denied, and added an Always block rule' };
+  function waitItem(q) {
+    var li = el('li'); li.setAttribute('data-id', q.id);
+    var top = el('div', null, 'wait-top');
+    top.appendChild(el('span', (q.agent || 'agent') + (q.session ? ' · ' + q.session : '') + ' · ' + q.tool, 'who'));
+    var left = el('span', '', 'chip chip-orange wait-left'); left.setAttribute('data-until', q.until);
+    top.appendChild(left);
+    var p = q.phone || {};
+    if (phoneChip[p.state]) top.appendChild(phoneChip[p.state](p));
+    li.appendChild(top);
+    li.appendChild(el('code', q.target, 'wait-cmd'));
+    if ((q.reasons || []).length) li.appendChild(el('p', 'Why Costorah asks: ' + q.reasons.join('; '), 'wait-why'));
+    var btns = el('div', null, 'wait-btns');
+    [['approve', 'Approve once', 'btn btn-go'], ['deny', 'Deny', 'btn btn-deny'], ['always_allow', 'Always allow', 'btn btn-plain'], ['always_block', 'Always block', 'btn btn-plain']].forEach(function (b) {
+      var x = el('button', b[1], b[2]); x.type = 'button';
+      x.onclick = function () {
+        if (b[0] === 'always_allow' && !confirm('Allow "' + q.tool + ' ' + q.target + '" from now on, without asking?')) return;
+        each('[data-id="' + q.id + '"] button', function (y) { y.disabled = true; });
+        api('POST', '/v1/pending/answer', { id: q.id, answer: b[0] })
+          .then(function () { toast(answerWords[b[0]] + ': ' + q.target); pending(); refresh(); })
+          .catch(function (e) { toast(e.message, true); pending(); });
+      };
+      btns.appendChild(x);
+    });
+    li.appendChild(btns);
+    return li;
+  }
+  function tick() {
+    each('[data-until]', function (x) {
+      var s = Math.max(0, Math.round(Number(x.getAttribute('data-until')) - Date.now() / 1000));
+      x.textContent = s ? s + ' s left' : 'asking in the agent…';
+    });
+  }
+  function pending() {
+    if (!token) return;
+    api('GET', '/v1/pending').then(function (p) {
+      phone = p.phone; waits = { phone: p.phone_wait_secs, dashboard: p.dashboard_wait_secs };
+      var items = p.items || [], list = one('[data-wait-list]'), ids = {};
+      items.forEach(function (q) { ids[q.id] = true; });
+      // keep rows that are still waiting (so a button press is not lost to a redraw), add new ones, drop answered ones
+      Array.prototype.slice.call(list.children).forEach(function (li) { if (!ids[li.getAttribute('data-id')]) { list.removeChild(li); delete shown[li.getAttribute('data-id')]; } });
+      items.forEach(function (q) {
+        var key = q.id + '|' + (q.phone || {}).state;
+        if (shown[q.id] === key) return;
+        var old = list.querySelector('[data-id="' + q.id + '"]'), li = waitItem(q);
+        if (old) list.replaceChild(li, old); else list.appendChild(li);
+        shown[q.id] = key;
+      });
+      $('waiting').hidden = !items.length;
+      each('[data-waiting-count]', function (x) { x.hidden = !items.length; x.textContent = items.length; x.title = items.length + ' question(s) waiting for you'; });
+      setText('[data-wait-explain]', (p.phone.ready
+        ? 'Your agent is paused. Answer here or on your phone, whichever is first. With no answer in ' + waits.phone + ' s, the agent asks you in its own window.'
+        : 'Your agent is paused. Answer here; with no answer in ' + waits.dashboard + ' s, the agent asks you in its own window.'));
+      tick();
+    }).catch(function () {});
+  }
+  pending();
+  setInterval(pending, 1500);
+  setInterval(tick, 1000);
+
   $('kill').onclick = function () {
     var on = !killed;
     if (on && !confirm('Stop every agent tool call now?')) return;

@@ -22,6 +22,12 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
+/// The longest a question may wait for the person (phone or local dashboard), in seconds.
+pub const MAX_WAIT_SECS: u64 = 120;
+/// Claude Code's time limit for the PreToolUse hook: the longest wait plus room for the round trips. A hook that
+/// is cut off blocks the call (`onFailure: block`), so it must outlast the wait.
+pub const PRE_HOOK_TIMEOUT: u64 = MAX_WAIT_SECS + 30;
+
 fn ours(h: &Value) -> bool {
     h.get("hooks").and_then(|v| v.as_array()).map(|a| a.iter().any(|x| {
         let c = x["command"].as_str().unwrap_or("");
@@ -54,7 +60,7 @@ pub fn with_hooks(mut settings: Value, exe: &str) -> Value {
     let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
     // no "matcher": the hook runs for every tool, MCP tools included
     hooks.as_object_mut().unwrap().entry("PreToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({
-        "hooks": [{ "type": "command", "command": cmd("pre"), "timeout": 60, "onFailure": "block" }]
+        "hooks": [{ "type": "command", "command": cmd("pre"), "timeout": PRE_HOOK_TIMEOUT, "onFailure": "block" }]
     }));
     hooks.as_object_mut().unwrap().entry("PostToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({
         "hooks": [{ "type": "command", "command": cmd("post"), "timeout": 30 }]

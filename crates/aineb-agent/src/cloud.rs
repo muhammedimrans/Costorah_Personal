@@ -325,7 +325,9 @@ pub enum Phone {
 
 /// Ask the person's phone about one call and wait up to `wait` for the answer. The answer counts only if a passkey
 /// of the account signed this device, this request and this action hash.
-pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash_hex: &str, wait: Duration) -> Phone {
+/// Ask the phone and wait up to `wait`. `cancel` set (an answer came from the local dashboard first) withdraws the
+/// request at the next poll and returns NoAnswer.
+pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash_hex: &str, wait: Duration, cancel: Option<&std::sync::atomic::AtomicBool>) -> Phone {
     let Some(e) = load(dir) else { return Phone::Off("not connected".into()) };
     let keyset = approvers(dir);
     if keyset.is_empty() {
@@ -341,8 +343,14 @@ pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash
         Err(err) => return Phone::Off(err),
     }
     let deadline = std::time::Instant::now() + wait;
+    let cancelled = || cancel.map(|c| c.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(false);
     loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now()).as_secs().min(25);
+        if cancelled() {
+            let _ = signed(&e, keys, "POST", &format!("/v1/device/approvals/{id}/cancel"), Some(&json!({})));
+            return Phone::NoAnswer;
+        }
+        // short polls when another place may answer first, so the phone request is withdrawn soon after
+        let left = deadline.saturating_duration_since(std::time::Instant::now()).as_secs().min(if cancel.is_some() { 3 } else { 25 });
         let answer = signed(&e, keys, "GET", &format!("/v1/device/approvals/{id}?wait={left}"), None);
         if let Ok((200, v)) = &answer {
             match v["status"].as_str() {
@@ -538,7 +546,7 @@ mod tests {
         let ask = |dir: std::path::PathBuf, wait: u64| {
             std::thread::spawn(move || {
                 let keys = Keys::load_or_create(&dir).unwrap();
-                ask_phone(&dir, &keys, "Bash", "Bash: terraform apply", &"ab".repeat(32), Duration::from_secs(wait))
+                ask_phone(&dir, &keys, "Bash", "Bash: terraform apply", &"ab".repeat(32), Duration::from_secs(wait), None)
             })
         };
         fn pending(st: &costorah_cloud::AppState) -> (String, String, String) {
@@ -583,6 +591,30 @@ mod tests {
         phone.join().unwrap();
         assert!(matches!(answer, crate::service::Answer::Allow), "{answer:?}");
         assert!(svc.recent(5).to_string().contains("approved on your phone"));
+        // the phone and the dashboard are asked together: the dashboard answers first, the phone request is withdrawn
+        let svc = std::sync::Arc::new(svc);
+        let s2 = svc.clone();
+        let t = std::thread::spawn(move || s2.pre_tool_use("claude-code", &json!({ "session_id": "s3", "tool_name": "Bash", "tool_input": { "command": "git push --force-with-lease origin dev" } })));
+        let _ = pending(&st);
+        let item = loop {
+            if let Some(i) = svc.waiting_list()["items"].as_array().and_then(|a| a.first().cloned()) {
+                break i;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(item["phone"]["state"], "asking");
+        svc.answer_waiting(&json!({ "id": item["id"], "answer": "approve" })).unwrap();
+        assert!(matches!(t.join().unwrap(), crate::service::Answer::Allow));
+        let mut withdrawn = false;
+        for _ in 0..100 {
+            if st.pending_approvals_for_test("khan@example.com").is_empty() {
+                withdrawn = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(withdrawn, "the phone request was withdrawn after the dashboard answered");
+        let svc = std::sync::Arc::try_unwrap(svc).ok().expect("one owner");
         // with phone approvals off, the agent's own prompt asks as before
         let svc_off = crate::service::Service::open(d.path().to_path_buf(), crate::state::Config { phone_approvals: false, ..Default::default() }).unwrap();
         let answer = svc_off.pre_tool_use("claude-code", &json!({ "session_id": "s2", "tool_name": "Bash", "tool_input": { "command": "git push --force-with-lease" } }));

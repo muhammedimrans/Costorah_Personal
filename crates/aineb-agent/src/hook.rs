@@ -122,8 +122,8 @@ fn run_cursor(event: &str, input: &[u8]) {
     };
     let path = if pre { "/v1/cursor/pre-tool-use" } else { "/v1/cursor/post-tool-use" };
     let body = serde_json::to_vec(&norm).unwrap();
-    // long enough for a phone approval (config phone_wait_secs, at most 30 s) and the round trips around it
-    let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &body, Duration::from_secs(45)));
+    // long enough for the wait for your phone or the dashboard (config, at most 120 s) and the round trips around it
+    let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &body, Duration::from_secs(if pre { pre_wait(&cfg) } else { 20 })));
     if !pre {
         if let Err(e) = result {
             eprintln!("costorah: could not record tool output: {e}");
@@ -143,6 +143,12 @@ fn run_cursor(event: &str, input: &[u8]) {
 }
 
 /// Run the hook: read stdin, ask the service, print the answer. Always exits 0.
+/// How long the hook waits for the service's answer to a PreToolUse call: the longest the service may hold a
+/// question for the person, plus 20 s. Stays under the agent's own hook time limit (install::PRE_HOOK_TIMEOUT).
+pub fn pre_wait(cfg: &Config) -> u64 {
+    cfg.phone_wait_secs.max(cfg.dashboard_wait_secs).clamp(5, crate::install::MAX_WAIT_SECS) + 20
+}
+
 pub fn run(agent: &str, event: &str) {
     if agent == "cursor" {
         let mut input = Vec::new();
@@ -160,8 +166,8 @@ pub fn run(agent: &str, event: &str) {
             return;
         }
     };
-    // pre: long enough for a phone approval (config phone_wait_secs, at most 30 s) and the round trips around it
-    let wait = Duration::from_secs(if event == "pre" { 45 } else { 20 });
+    // pre: long enough for the wait for your phone or the dashboard (config, at most 120 s) and the round trips
+    let wait = Duration::from_secs(if event == "pre" { pre_wait(&cfg) } else { 20 });
     let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &input, wait));
     if event == "post" {
         // PostToolUse cannot un-run a tool. When the output looked like a prompt injection, add a warning to what

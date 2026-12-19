@@ -197,9 +197,18 @@ rules and cannot lift a built-in block. Your commands, files and audit log stay 
 **Phone approvals and remote kill.** Open `/approve` on your phone, sign in with a passkey and tap "Get notifications on
 this device" (on iPhone, add the page to your Home Screen first). When an agent wants something that needs your OK, your
 phone gets a notification; approving asks for your passkey, and the laptop checks that signature itself. If you don't
-answer within 20 seconds (`phone_wait_secs` in `config.json`), the agent's own prompt asks as before. The red button
+answer within 60 seconds (`phone_wait_secs` in `config.json`, 5 to 120), the agent's own prompt asks as before. The red button
 stops every connected agent within seconds; turning them back on needs your passkey. The cloud keeps only the request
 summary, a hash of the action and your answer, for 30 days.
+
+**Answer on the local dashboard.** While a question waits, it shows at the top of the dashboard's Overview under
+"Waiting for you": the agent, the command, why Costorah asks, the time left, and whether a phone alert went out (or why
+not). Approve once, Deny, Always allow or Always block from there; whichever of your phone and the dashboard answers first
+wins, and the other is withdrawn. With no phone set up, a question waits on the dashboard only while the dashboard is
+open (up to `dashboard_wait_secs`, 60 by default; 0 turns this off), so terminal-only use is never slowed down. An
+approval on the dashboard counts the same as saying yes in your agent's own prompt; steps that need your passkey are
+not offered there. `aineb-agent install claude-code` sets Claude Code's hook time limit to 150 seconds so a 120-second
+wait fits, and the running service updates older installs on its own.
 
 To run the cloud yourself (one binary, SQLite):
 

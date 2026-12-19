@@ -25,11 +25,30 @@ use std::collections::HashMap;
 use std::io::BufReader;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_CONNS: usize = 32;
+/// The local dashboard counts as open for this long after it last asked for waiting questions (it asks every few
+/// seconds while open).
+const DASHBOARD_OPEN_SECS: u64 = 10;
+
+/// A question held for the person: on the dashboard and, when set up, on the phone, until one of them answers or
+/// the wait ends. `info` is what the dashboard shows; nothing in it is secret beyond what the audit log keeps.
+struct Waiting {
+    info: Value,
+    tool: String,
+    subject: String,
+    tx: mpsc::Sender<Reply>,
+}
+
+enum Reply {
+    Phone(crate::cloud::Phone),
+    /// answered on the local dashboard: approve or deny, and a note for the log
+    Here(bool, String),
+}
 
 /// Agents with a hook route (`/v1/<agent>/pre-tool-use`). `mcp-proxy` is the MCP wrapper.
 pub const KNOWN_AGENTS: &[&str] = &["claude-code", "cursor", "mcp-proxy", "sdk"];
@@ -77,6 +96,10 @@ pub struct Service {
     touched: Mutex<HashMap<[u8; 32], u64>>,
     /// one config-guard check at a time (the watcher thread and a post-tool-use repair)
     guard_lock: Mutex<()>,
+    /// questions held for the person right now, by id
+    waiting: Mutex<HashMap<String, Waiting>>,
+    /// when the local dashboard last asked for waiting questions
+    dashboard_seen: AtomicU64,
 }
 
 /// Saved sessions older than this are dropped when the file is written.
@@ -138,6 +161,8 @@ impl Service {
             cloud_state: Mutex::new((0, None)),
             touched: Mutex::new(HashMap::new()),
             guard_lock: Mutex::new(()),
+            waiting: Mutex::new(HashMap::new()),
+            dashboard_seen: AtomicU64::new(0),
         };
         let restored = svc.load_sessions();
         let decoys = crate::canaries::register(&svc.dir, &svc.engine.canary);
@@ -347,12 +372,7 @@ impl Service {
                     why.push("this session read untrusted content (a web page or MCP tool) that may carry hidden instructions".into());
                 }
                 let ask = format!("Costorah wants your OK: {}.", why.join("; "));
-                match self.ask_phone(&sess, tool, &a.target, &why, &act) {
-                    Some(crate::cloud::Phone::Approved(_)) => Answer::Allow,
-                    Some(crate::cloud::Phone::Denied) => Answer::Deny("You denied this on your phone.".into()),
-                    Some(crate::cloud::Phone::NoAnswer) => Answer::Ask(format!("{ask} (Your phone did not answer, so Costorah is asking here.)")),
-                    _ => Answer::Ask(ask),
-                }
+                self.wait_for_person(&sess, agent, tool, &a.target, &subject, &why, &act, ask)
             }
             Decision::Sink | Decision::Deny => Answer::Deny("Costorah blocked this: the session is quarantined because it leaked a canary (planted secret) or changed Costorah's settings. Start a new session; see `aineb-agent log`.".into()),
         }
@@ -503,33 +523,171 @@ impl Service {
         }
     }
 
-    /// Phase 4: ask the person's phone, when this laptop is connected and a passkey can approve. None when phone
-    /// approvals are off or not set up; the agent's own prompt asks then.
-    fn ask_phone(&self, sess: &[u8; 32], tool: &str, target: &str, why: &[String], act: &Action) -> Option<crate::cloud::Phone> {
-        if !self.cfg.phone_approvals || crate::cloud::load(&self.dir).is_none() || crate::cloud::approvers(&self.dir).is_empty() {
-            return None;
+    /// Can the phone approve now? Err says why not, in words the dashboard shows.
+    pub fn phone_ready(&self) -> Result<(), String> {
+        if !self.cfg.phone_approvals {
+            return Err("phone approvals are turned off (phone_approvals in config.json)".into());
         }
-        let keys = Keys::load_or_create(&self.dir).ok()?;
-        let mut summary = format!("{tool}: {target}");
-        if !why.is_empty() {
-            summary.push_str(" | ");
-            summary.push_str(&why.join("; "));
+        if crate::cloud::load(&self.dir).is_none() {
+            return Err("this laptop is not connected to your account (aineb-agent login)".into());
         }
-        // the cloud keeps only a summary: take secrets out of it first (the phone still signs the exact action hash)
-        let summary = redact_summary(&summary);
-        let summary: String = summary.chars().take(480).collect();
-        let ah = aineb_core::canary::hex(&aineb_core::engine::action_hash(act));
-        let wait = Duration::from_secs(self.cfg.phone_wait_secs.clamp(5, 30));
-        let answer = crate::cloud::ask_phone(&self.dir, &keys, tool, &summary, &ah, wait);
+        if crate::cloud::approvers(&self.dir).is_empty() {
+            return Err("no passkey on your account can approve yet (add one on the web and turn on alerts on your phone)".into());
+        }
+        Ok(())
+    }
+
+    fn dashboard_open(&self) -> bool {
+        now().saturating_sub(self.dashboard_seen.load(SeqCst)) <= DASHBOARD_OPEN_SECS
+    }
+
+    /// How long a question is held for the person: the phone wait when the phone can approve, else the dashboard
+    /// wait while the dashboard is open, else nothing (the agent's own prompt asks at once, as before).
+    fn hold_secs(&self, phone: &Result<(), String>) -> u64 {
+        let max = crate::install::MAX_WAIT_SECS;
+        if phone.is_ok() {
+            self.cfg.phone_wait_secs.clamp(5, max)
+        } else if self.dashboard_open() {
+            self.cfg.dashboard_wait_secs.min(max)
+        } else {
+            0
+        }
+    }
+
+    /// A call needs the person's OK: hold it for the phone (when set up) and the local dashboard (while open),
+    /// whichever answers first, then fall back to the agent's own prompt. An approval on the phone is checked
+    /// against a passkey; one on the dashboard has the same weight as a yes in the agent's own prompt.
+    #[allow(clippy::too_many_arguments)]
+    fn wait_for_person(&self, sess: &[u8; 32], agent: &str, tool: &str, target: &str, subject: &str, why: &[String], act: &Action, ask: String) -> Answer {
+        let phone = self.phone_ready();
+        let secs = self.hold_secs(&phone);
+        if secs == 0 {
+            return Answer::Ask(ask);
+        }
         let label = sess_label(sess);
         let detail = format!("{tool} {target}");
-        match &answer {
-            crate::cloud::Phone::Approved(cred) => self.audit_plain(&label, "action", "allow:phone", &format!("{detail} | approved on your phone with passkey {}", &cred[..cred.len().min(12)])),
-            crate::cloud::Phone::Denied => self.audit_plain(&label, "action", "deny:phone", &format!("{detail} | denied on your phone")),
-            crate::cloud::Phone::NoAnswer => self.audit_plain(&label, "action", "ask:phone-timeout", &detail),
-            crate::cloud::Phone::Off(why) => self.audit_plain(&label, "action", "ask:phone-unavailable", &format!("{detail} | {why}")),
+        let mut b = [0u8; 8];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
+        let id = aineb_core::canary::hex(&b);
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let since = now();
+        let info = json!({
+            "id": id, "agent": agent, "session": label, "tool": tool, "target": target, "reasons": why,
+            "since": since, "until": since + secs,
+            "phone": match &phone { Ok(()) => json!({ "state": "asking" }), Err(w) => json!({ "state": "off", "why": w }) },
+        });
+        self.waiting.lock().unwrap().insert(id.clone(), Waiting { info, tool: tool.to_string(), subject: subject.to_string(), tx: tx.clone() });
+        if phone.is_ok() {
+            let mut summary = format!("{tool}: {target}");
+            if !why.is_empty() {
+                summary.push_str(" | ");
+                summary.push_str(&why.join("; "));
+            }
+            // the cloud keeps only a summary: take secrets out of it first (the phone still signs the exact action hash)
+            let summary: String = redact_summary(&summary).chars().take(480).collect();
+            let ah = aineb_core::canary::hex(&aineb_core::engine::action_hash(act));
+            let (dir, tool, cancel) = (self.dir.clone(), tool.to_string(), cancel.clone());
+            std::thread::spawn(move || {
+                let answer = match Keys::load_or_create(&dir) {
+                    Ok(keys) => crate::cloud::ask_phone(&dir, &keys, &tool, &summary, &ah, Duration::from_secs(secs), Some(&cancel)),
+                    Err(e) => crate::cloud::Phone::Off(e),
+                };
+                let _ = tx.send(Reply::Phone(answer));
+            });
+        } else {
+            drop(tx);
         }
-        Some(answer)
+        let deadline = std::time::Instant::now() + Duration::from_secs(secs);
+        let mut phone_failed = false;
+        let got = loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                // the phone cannot be used after all (network, cloud): note it, and keep waiting for the dashboard
+                Ok(Reply::Phone(crate::cloud::Phone::Off(w))) => {
+                    self.audit_plain(&label, "action", "ask:phone-unavailable", &format!("{detail} | {w}"));
+                    phone_failed = true;
+                    if let Some(x) = self.waiting.lock().unwrap().get_mut(&id) {
+                        x.info["phone"] = json!({ "state": "failed", "why": w });
+                    }
+                    if !self.dashboard_open() {
+                        break None;
+                    }
+                }
+                Ok(r) => break Some(r),
+                Err(mpsc::RecvTimeoutError::Timeout) => break None,
+                // no phone thread and nothing else can answer: keep waiting for the dashboard until the deadline
+                Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(left.min(Duration::from_millis(200))),
+            }
+        };
+        self.waiting.lock().unwrap().remove(&id);
+        cancel.store(true, SeqCst);
+        match got {
+            Some(Reply::Phone(crate::cloud::Phone::Approved(cred))) => {
+                self.audit_plain(&label, "action", "allow:phone", &format!("{detail} | approved on your phone with passkey {}", &cred[..cred.len().min(12)]));
+                Answer::Allow
+            }
+            Some(Reply::Phone(crate::cloud::Phone::Denied)) => {
+                self.audit_plain(&label, "action", "deny:phone", &format!("{detail} | denied on your phone"));
+                Answer::Deny("You denied this on your phone.".into())
+            }
+            Some(Reply::Here(true, note)) => {
+                self.audit_plain(&label, "action", "allow:dashboard", &format!("{detail} | approved on the dashboard on this laptop{note}"));
+                Answer::Allow
+            }
+            Some(Reply::Here(false, note)) => {
+                self.audit_plain(&label, "action", "deny:dashboard", &format!("{detail} | denied on the dashboard on this laptop{note}"));
+                Answer::Deny("You denied this on the Costorah dashboard.".into())
+            }
+            _ if phone.is_ok() && !phone_failed => {
+                self.audit_plain(&label, "action", "ask:phone-timeout", &detail);
+                Answer::Ask(format!("{ask} (Nobody answered on your phone or the dashboard in {secs} s, so Costorah is asking here.)"))
+            }
+            _ => {
+                self.audit_plain(&label, "action", "ask:no-answer", &format!("{detail} | nobody answered on the dashboard in {secs} s"));
+                Answer::Ask(format!("{ask} (Nobody answered on the dashboard in {secs} s, so Costorah is asking here.)"))
+            }
+        }
+    }
+
+    /// The questions held right now, for the dashboard (which counts as open while it keeps asking).
+    pub fn waiting_list(&self) -> Value {
+        self.dashboard_seen.store(now(), SeqCst);
+        let mut items: Vec<Value> = self.waiting.lock().unwrap().values().map(|w| w.info.clone()).collect();
+        items.sort_by_key(|v| v["since"].as_u64().unwrap_or(0));
+        let phone = self.phone_ready();
+        json!({
+            "items": items,
+            "phone": { "ready": phone.is_ok(), "why": phone.err() },
+            "phone_wait_secs": self.cfg.phone_wait_secs.clamp(5, crate::install::MAX_WAIT_SECS),
+            "dashboard_wait_secs": self.cfg.dashboard_wait_secs.min(crate::install::MAX_WAIT_SECS),
+        })
+    }
+
+    /// Answer a held question from the dashboard: approve, deny, always_allow or always_block. The "always" answers
+    /// add a rule for what the call acts on first (the same rule the activity buttons add), then answer this call.
+    pub fn answer_waiting(&self, v: &Value) -> Result<(), String> {
+        let id = v["id"].as_str().ok_or("id is required")?;
+        let (tool, subject, tx) = {
+            let w = self.waiting.lock().unwrap();
+            let x = w.get(id).ok_or("this question is no longer waiting: it was answered on your phone, or the wait ended and your agent asked in its own window")?;
+            (x.tool.clone(), x.subject.clone(), x.tx.clone())
+        };
+        let rule = |action: &str| self.add_rule(&json!({ "tool": tool, "match": format!("^{}", regex::escape(&subject)), "action": action, "reason": "set from the dashboard" }));
+        let reply = match v["answer"].as_str().unwrap_or("") {
+            "approve" => Reply::Here(true, String::new()),
+            "deny" => Reply::Here(false, String::new()),
+            "always_allow" => {
+                rule("allow")?;
+                Reply::Here(true, ", with an Always allow rule".into())
+            }
+            "always_block" => {
+                rule("deny")?;
+                Reply::Here(false, ", with an Always block rule".into())
+            }
+            other => return Err(format!("answer must be approve, deny, always_allow or always_block, not {other}")),
+        };
+        tx.send(reply).map_err(|_| "this question is no longer waiting".to_string())
     }
 
     /// Phase 4: wait up to `wait` seconds for a remote kill switch or policy change, and apply it.
@@ -592,6 +750,14 @@ impl Service {
                 Ok(v) => match self.add_rule(&v) {
                     Ok(n) => (200, json!({ "rules": n })),
                     Err(e) => (400, json!({ "error": e })),
+                },
+                Err(e) => e,
+            },
+            ("GET", "/v1/pending") => (200, self.waiting_list()),
+            ("POST", "/v1/pending/answer") => match body() {
+                Ok(v) => match self.answer_waiting(&v) {
+                    Ok(()) => (200, json!({ "ok": true })),
+                    Err(e) => (409, json!({ "error": e })),
                 },
                 Err(e) => e,
             },

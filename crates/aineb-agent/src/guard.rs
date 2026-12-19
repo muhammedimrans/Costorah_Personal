@@ -74,6 +74,16 @@ pub fn has_claude_hooks(v: &Value) -> bool {
     cmds.iter().any(|c| c.ends_with(" hook claude-code pre")) && cmds.iter().any(|c| c.ends_with(" hook claude-code post"))
 }
 
+/// Our PreToolUse hook is given enough time for the longest wait (older installs had 60 s, less than a 60 s wait
+/// plus the round trips).
+pub fn claude_hooks_current(v: &Value) -> bool {
+    v["hooks"]["PreToolUse"].as_array().map(|a| {
+        a.iter().flat_map(|h| h["hooks"].as_array().cloned().unwrap_or_default()).any(|x| {
+            x["command"].as_str().map(|c| c.ends_with(" hook claude-code pre")).unwrap_or(false) && x["timeout"].as_u64().unwrap_or(0) >= crate::install::PRE_HOOK_TIMEOUT
+        })
+    }).unwrap_or(false)
+}
+
 fn cursor_event_present(v: &Value, ev: &str, arg: &str) -> bool {
     v["hooks"][ev].as_array().map(|a| a.iter().any(|h| h["command"].as_str().map(|c| c.ends_with(&format!(" hook cursor {arg}"))).unwrap_or(false))).unwrap_or(false)
 }
@@ -164,7 +174,8 @@ pub fn check(dir: &Path, files: &Files, exe: &str) -> Vec<String> {
     if e.claude_code {
         let p = &files.claude_settings;
         match read_json(p) {
-            Some(v) if has_claude_hooks(&v) && v.get("disableAllHooks") != Some(&Value::Bool(true)) => {}
+            // all in place; an older install with a shorter hook time limit is updated quietly below (not tampering)
+            Some(v) if has_claude_hooks(&v) && claude_hooks_current(&v) && v.get("disableAllHooks") != Some(&Value::Bool(true)) => {}
             Some(mut v) => {
                 let off = v.get("disableAllHooks") == Some(&Value::Bool(true));
                 if off {
@@ -358,5 +369,24 @@ mod tests {
         assert!(!w.changed(&dir, &f));
         crate::install::install_cursor(&f.cursor_hooks, EXE).unwrap();
         assert!(w.changed(&dir, &f));
+    }
+
+    #[test]
+    fn an_older_claude_code_hook_gets_the_longer_time_limit() {
+        let h = tempfile::tempdir().unwrap();
+        let dir = h.path().join("state");
+        let files = Files { claude_settings: h.path().join(".claude/settings.json"), cursor_hooks: h.path().join(".cursor/hooks.json"), mcp: vec![] };
+        crate::install::install_claude_code(&files.claude_settings, EXE).unwrap();
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&files.claude_settings).unwrap()).unwrap();
+        assert!(claude_hooks_current(&v));
+        // an install from before the longer wait: the PreToolUse hook had 60 s
+        v["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = json!(60);
+        std::fs::write(&files.claude_settings, serde_json::to_vec(&v).unwrap()).unwrap();
+        assert!(!claude_hooks_current(&v) && has_claude_hooks(&v));
+        update(&dir, |e| e.claude_code = true).unwrap();
+        let fixed = check(&dir, &files, EXE);
+        assert!(fixed.is_empty(), "updated quietly, not reported as tampering: {fixed:?}");
+        let v: Value = serde_json::from_slice(&std::fs::read(&files.claude_settings).unwrap()).unwrap();
+        assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], json!(crate::install::PRE_HOOK_TIMEOUT));
     }
 }
