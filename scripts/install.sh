@@ -1,12 +1,16 @@
 #!/bin/sh
-# Install Costorah's agent (aineb-agent) from the latest release.
+# Install Costorah's agent (aineb-agent) from the latest release, then start its guided setup.
 #
 #   curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh
 #
 # What it does: downloads the signed release manifest, checks its signature with OpenSSL 1.1.1+ (refusing a bad one,
 # and refusing to go on without OpenSSL unless COSTORAH_ALLOW_UNSIGNED=1),
-# downloads the binary for this machine, checks its SHA-256 against the manifest, and puts it in ~/.local/bin
-# (COSTORAH_BIN_DIR to change). It does not touch your agents' settings; it prints the next steps instead.
+# downloads the prebuilt binary for this machine (nothing is compiled), checks its SHA-256 against the manifest, and
+# puts it in ~/.local/bin (COSTORAH_BIN_DIR to change). Then it runs `aineb-agent setup`, which explains each step and
+# asks before it changes anything (your agents' settings, the login service, your account).
+#
+# Arguments after `sh -s --` go to setup, e.g. `... | sh -s -- --yes` to take every default without asking.
+# COSTORAH_NO_SETUP=1 installs only.
 set -eu
 
 REPO_URL="${COSTORAH_RELEASES:-https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download}"
@@ -25,11 +29,11 @@ target="$os-$arch"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 curl -fsSL --proto '=https' --tlsv1.2 "$REPO_URL/manifest.json" -o "$tmp/manifest.json" || die "could not download the release manifest"
-curl -fsSL --proto '=https' --tlsv1.2 "$REPO_URL/manifest.json.sig" -o "$tmp/manifest.json.sig" || die "could not download the manifest signature"
 
 case "$RELEASE_PUBKEY" in
-  ""|@*) say "No release key in this script; skipping the signature check (the SHA-256 is still checked)." ;;
+  ""|@*) say "This release is not signed yet (no release key in this script); skipping the signature check. The SHA-256 of the download is still checked." ;;
   *)
+    curl -fsSL --proto '=https' --tlsv1.2 "$REPO_URL/manifest.json.sig" -o "$tmp/manifest.json.sig" || die "could not download the manifest signature"
     # macOS ships LibreSSL, which cannot check Ed25519 signatures; use Homebrew's OpenSSL when it is there
     ossl=""
     for o in openssl /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
@@ -63,14 +67,30 @@ if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/aineb-agent"
 
 mkdir -p "$BIN_DIR"
 chmod 755 "$tmp/aineb-agent"
-mv "$tmp/aineb-agent" "$BIN_DIR/aineb-agent"
+# copy next to the target, then rename: replaces a copy that is running (the service) without "text file busy"
+cp "$tmp/aineb-agent" "$BIN_DIR/.aineb-agent.new"
+mv -f "$BIN_DIR/.aineb-agent.new" "$BIN_DIR/aineb-agent"
 # `aineb-run CMD` is the Linux hard lock (the same program)
 if [ "$(uname -s)" = Linux ]; then ln -sf aineb-agent "$BIN_DIR/aineb-run"; fi
 say "Installed $BIN_DIR/aineb-agent ($("$BIN_DIR/aineb-agent" version 2>/dev/null || echo installed))."
-case ":$PATH:" in *":$BIN_DIR:"*) ;; *) say "Add $BIN_DIR to your PATH." ;; esac
+case ":$PATH:" in
+  *":$BIN_DIR:"*) ;;
+  *)
+    case "${SHELL:-}" in */zsh) rc="$HOME/.zshrc" ;; *) rc="$HOME/.bashrc" ;; esac
+    say "To type \`aineb-agent\` without its full path, add $BIN_DIR to your PATH (then open a new terminal):"
+    say "  echo 'export PATH=\"$BIN_DIR:\$PATH\"' >> $rc" ;;
+esac
+
+if [ "${COSTORAH_NO_SETUP:-}" = 1 ]; then
+  say "Next: run \`$BIN_DIR/aineb-agent setup\`."
+  exit 0
+fi
 say ""
-say "Next:"
-say "  aineb-agent service install        # start it now and at every login"
-say "  aineb-agent install claude-code    # guard Claude Code"
-say "  aineb-agent install cursor         # guard Cursor"
-say "  aineb-agent mcp wrap               # guard your MCP servers"
+# `curl ... | sh` gives setup the script as its input, so ask on the terminal instead when there is one
+if [ $# -gt 0 ] || [ -t 0 ]; then
+  exec "$BIN_DIR/aineb-agent" setup "$@"
+elif [ -r /dev/tty ] && (: < /dev/tty) 2>/dev/null; then
+  exec "$BIN_DIR/aineb-agent" setup < /dev/tty
+else
+  say "No terminal to ask on. Next: run \`$BIN_DIR/aineb-agent setup\` (or \`... | sh -s -- --yes\` to take the defaults)."
+fi

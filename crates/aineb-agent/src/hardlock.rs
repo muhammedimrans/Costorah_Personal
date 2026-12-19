@@ -400,8 +400,10 @@ mod linux {
         if unsafe { libc::statvfs(p.as_ptr(), &mut st) } != 0 {
             return Err(errno());
         }
+        // the libc crate has ST_RELATIME for glibc only; the kernel's value is the same everywhere (statvfs(3))
+        const ST_RELATIME: libc::c_ulong = 4096;
         let mut f = libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY;
-        for (st_flag, ms) in [(libc::ST_NOSUID, libc::MS_NOSUID), (libc::ST_NODEV, libc::MS_NODEV), (libc::ST_NOEXEC, libc::MS_NOEXEC), (libc::ST_NOATIME, libc::MS_NOATIME), (libc::ST_NODIRATIME, libc::MS_NODIRATIME), (libc::ST_RELATIME, libc::MS_RELATIME)] {
+        for (st_flag, ms) in [(libc::ST_NOSUID, libc::MS_NOSUID), (libc::ST_NODEV, libc::MS_NODEV), (libc::ST_NOEXEC, libc::MS_NOEXEC), (libc::ST_NOATIME, libc::MS_NOATIME), (libc::ST_NODIRATIME, libc::MS_NODIRATIME), (ST_RELATIME, libc::MS_RELATIME)] {
             if st.f_flag & st_flag != 0 {
                 f |= ms;
             }

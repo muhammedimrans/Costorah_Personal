@@ -49,7 +49,7 @@
     <a class="card lime card-link" href="#laptop">
       <p class="n">1</p>
       <h2>On your laptop</h2>
-      <p>Build Costorah, connect Claude Code or Cursor, and keep working. No account needed.</p>
+      <p>One command downloads it and walks you through setup in a few minutes. No account needed.</p>
       <span class="more">See the steps</span>
     </a>
     <a class="card card-link" href="#phone">
@@ -68,23 +68,26 @@
 
   <section class="wrap block-title" id="laptop">
     <h2 class="section-title">On your laptop</h2>
-    <p class="muted">macOS or Linux. Signed releases (an install script, Homebrew and a <code>.deb</code>) come with the first release. Until then, build it with Rust (a recent stable toolchain from rustup).</p>
+    <p class="muted">macOS (Apple silicon or Intel) or Linux (x86_64 or arm64, any distribution). Nothing to compile: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything.</p>
   </section>
   <section class="wrap grid g-wide">
     <div class="card">
       <ol class="list">
-        <li><strong>Get the code and build it.</strong>
+        <li><strong>Install and set up.</strong> In a terminal on your laptop:
+<pre class="code" tabindex="0"><code>curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh</code></pre>
+          Or, if you have Node.js (Claude Code users do):
+<pre class="code" tabindex="0"><code>npx costorah</code></pre>
+          Setup finds Claude Code and Cursor, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
+        <li><strong>Your rules, from the terminal.</strong> <code>aineb-agent rules</code> lists them and where the file is; <code>aineb-agent check</code> shows how Costorah would answer a command without running it.
+<pre class="code" tabindex="0"><code>aineb-agent rules add ask Bash --starts-with 'git push'
+aineb-agent check 'git push --force origin main'</code></pre></li>
+        <li><strong>Check the install any time.</strong> It says how to fix what it finds.
+<pre class="code" tabindex="0"><code>aineb-agent doctor</code></pre></li>
+        <li><strong>Before the first release is out,</strong> build it with Rust instead (a recent stable toolchain from rustup), then run the same setup:
 <pre class="code" tabindex="0"><code>git clone https://github.com/muhammedimrans/Costorah_Personal
 cd Costorah_Personal
-cargo build --release</code></pre></li>
-        <li><strong>Connect your agent.</strong> This adds Costorah's hooks to the agent's settings; <code>uninstall</code> takes them out again.
-<pre class="code" tabindex="0"><code>./target/release/aineb-agent install claude-code
-./target/release/aineb-agent install cursor</code></pre></li>
-        <li><strong>Put your MCP servers behind Costorah</strong> (optional). Works for Claude Code, Cursor and Claude Desktop.
-<pre class="code" tabindex="0"><code>./target/release/aineb-agent mcp wrap</code></pre></li>
-        <li><strong>Start it with your login and check the install.</strong>
-<pre class="code" tabindex="0"><code>./target/release/aineb-agent service install
-./target/release/aineb-agent doctor</code></pre></li>
+cargo build --release
+./target/release/aineb-agent setup</code></pre></li>
       </ol>
     </div>
     <div class="card soft">
@@ -97,7 +100,7 @@ cargo build --release</code></pre></li>
         <dt><code>cat ~/.ssh/id_rsa</code></dt><dd><span class="badge warn">Asks</span> reads a credential file</dd>
         <dt><code>rm -rf ~</code></dt><dd><span class="badge bad">Blocked</span> deletes your home folder</dd>
       </dl>
-      <p class="small muted">Then run <code>aineb-agent log</code> to see each one written down.</p>
+      <p class="small muted">Then run <code>aineb-agent log</code> to see each one written down. Or try one without an agent: <code>aineb-agent check 'rm -rf ~'</code>.</p>
     </div>
   </section>
 
@@ -152,7 +155,7 @@ COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
     <h2 class="section-title">Running it day to day</h2>
   </section>
   <section class="wrap grid g3">
-    <div class="card"><h3>What did my agents do?</h3><p class="muted"><code>aineb-agent log 20</code> lists the last 20 decisions in plain words. <code>aineb-agent dashboard</code> shows them in your browser.</p></div>
+    <div class="card"><h3>What did my agents do?</h3><p class="muted"><code>aineb-agent log 20</code> lists the last 20 decisions in plain words. <code>aineb-agent dashboard</code> shows them in your browser (over SSH, it explains how to open it on your own computer).</p></div>
     <div class="card"><h3>Stop everything</h3><p class="muted"><code>aineb-agent kill</code> refuses every tool call until <code>aineb-agent kill --off</code>.</p></div>
     <div class="card"><h3>Check the record</h3><p class="muted"><code>aineb-agent audit verify</code> checks every entry and signature in the log.</p></div>
     <div class="card"><h3>It asked for nothing</h3><p class="muted"><code>aineb-agent false-alarm last</code> marks the last question as not needed. It stays on your laptop.</p></div>

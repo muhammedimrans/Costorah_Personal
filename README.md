@@ -8,6 +8,17 @@ Status: early. First supported agent: Claude Code. macOS and Linux.
 
 ## Quick start
 
+On macOS or Linux, from the first release on (nothing to compile):
+
+```sh
+curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh
+# or, with Node.js:
+npx costorah
+```
+
+Both download the prebuilt `aineb-agent` for your computer, check the release signature and the SHA-256, put it in
+`~/.local/bin` and start `aineb-agent setup`. Before the first release, build it with Rust and run the same setup:
+
 ```sh
 cargo build --release
 ./target/release/aineb-agent setup     # guided: connects your agents, starts the service, explains each step
@@ -154,11 +165,17 @@ Payments within the limits go through; above them, or when the amount can't be r
 
 ```sh
 curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh
+curl -fsSL .../install.sh | sh -s -- --yes      # take every setup default without asking
+npx costorah                                    # the same through npm (Node.js 18+)
 ```
 
-The script checks the release signature (with OpenSSL 1.1.1+) and the binary's SHA-256, and puts `aineb-agent` in
-`~/.local/bin`. A Homebrew formula and a `.deb` are attached to each release too. `aineb-agent update` installs newer
-signed releases; with `"auto_update": true` in `config.json` the service does it on its own and restarts.
+Releases have prebuilt binaries for Linux x86_64 and arm64 (static, so any distribution) and macOS Apple silicon and
+Intel. The script and the npm package check the release signature (the script with OpenSSL 1.1.1+) and the binary's
+SHA-256, put `aineb-agent` in `~/.local/bin` (`COSTORAH_BIN_DIR` to change) and run `aineb-agent setup`
+(`COSTORAH_NO_SETUP=1`, or `npx costorah --install-only`, to skip it). The npm package has no install scripts and keeps
+the agent outside npm's folders, so hooks keep working after npm cleans its cache. A Homebrew formula and `.deb`
+files are attached to each release too. `aineb-agent update` installs newer signed releases; with
+`"auto_update": true` in `config.json` the service does it on its own and restarts.
 
 ## Costorah Cloud (optional)
 

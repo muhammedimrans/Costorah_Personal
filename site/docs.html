@@ -66,6 +66,9 @@
       <h2>Commands</h2>
       <p class="muted">Run <code>aineb-agent</code> with one of these.</p>
       <dl class="defs">
+          <dt><code>setup [--yes]</code></dt><dd>Guided setup: connects your agents, starts the service, can connect your account, explains what is protected and where your rules live, then checks the install.</dd>
+          <dt><code>rules [add | remove N | path]</code></dt><dd>Your rules from the terminal, e.g. <code>rules add ask Bash --starts-with 'git push'</code>.</dd>
+          <dt><code>check [--tool T] TEXT</code></dt><dd>How Costorah would answer a command, path or URL. Nothing is run or recorded.</dd>
           <dt><code>serve</code></dt><dd>Run the local service on 127.0.0.1:7460.</dd>
           <dt><code>install claude-code | cursor</code></dt><dd>Add Costorah's hooks to the agent. <code>uninstall</code> removes them.</dd>
           <dt><code>service install</code></dt><dd>Start Costorah with your login (launchd on macOS, systemd on Linux).</dd>

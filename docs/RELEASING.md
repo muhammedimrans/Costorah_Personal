@@ -5,19 +5,43 @@
 1. Make the release key on your own machine: `scripts/release-keygen.sh release-key.pem`. Keep `release-key.pem`
    offline and backed up.
 2. In the repository settings, add the printed public key as the Actions **variable** `RELEASE_PUBKEY`, and the whole
-   PEM file as the Actions **secret** `RELEASE_SIGNING_KEY`.
-3. Choose a licence (open question). The Homebrew formula's `license` line is a placeholder until then.
+   PEM file as the Actions **secret** `RELEASE_SIGNING_KEY`. Set both or neither: with the variable but not the
+   secret, install.sh and the npm package expect a signature the release does not have, and refuse to install.
+   Until both are set, releases are unsigned: the installers check only the SHA-256 and say so, and built-in updates
+   refuse them.
+3. Choose a licence (open question). The Homebrew formula's `license` line is a placeholder until then, and the npm
+   package has no `license` field (npm warns when you publish).
+4. For `npx costorah`: an npm account with two-factor sign-in, which owns the package name `costorah` once you
+   publish it (the name was free on 19 Dec 2026).
 
 ## Each release
 
 1. Set the version in the root `Cargo.toml` (`[workspace.package] version`) and merge that.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The Release workflow tests on Linux and macOS, builds `aineb-agent` for linux-x86_64, macos-aarch64 and
-   macos-x86_64, and makes a **draft** release with the binaries, `manifest.json` and `.sig`, the `.deb`,
-   `install.sh` (with the public key filled in), `costorah.rb` and `SHA256SUMS`.
-4. Check the draft (the notes say if the manifest is not signed), then publish it. Built-in updates look at the
-   latest published release.
-5. Homebrew: copy `costorah.rb` into your tap repository (`homebrew-costorah`).
+3. The Release workflow tests on Linux (x86_64 and arm64) and macOS, builds `aineb-agent` for linux-x86_64 and
+   linux-aarch64 (static musl builds, so they run on any distribution), macos-aarch64 and macos-x86_64 (built on the
+   Apple-silicon runner), and makes a **draft** release with the binaries, `manifest.json` (and `.sig` when signed),
+   the `.deb` files (amd64, arm64), `install.sh` (with the public key filled in), `costorah-VERSION.tgz` (the npm
+   package), `costorah.rb` and `SHA256SUMS`.
+4. Check the draft (the notes say if the manifest is not signed), then publish it. Built-in updates and
+   `curl .../releases/latest/download/install.sh | sh` use the latest **published** release, so neither works
+   while it is a draft.
+5. npm: download `costorah-VERSION.tgz` from the release and run `npm publish costorah-VERSION.tgz` (npm asks for
+   your second factor). Each npm version downloads the binaries of the GitHub release with the same version, so
+   publish to npm only after the GitHub release is published.
+6. Homebrew: copy `costorah.rb` into your tap repository (`homebrew-costorah`).
+
+## The first release
+
+The version is already `0.1.0` in `Cargo.toml`, so:
+
+```sh
+git checkout main && git pull
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Then steps 4 to 6. To try it before telling anyone: on a spare machine or VM, run the `curl ... | sh` line and
+`aineb-agent doctor`.
 
 ## The manifest expires
 
@@ -30,5 +54,7 @@ its manifest is signed with a fresh expiry; otherwise built-in updates and new i
 
 - macOS signing and notarization need your Apple Developer ID: on a Mac, run `packaging/macos/build-pkg.sh` with
   `MACOS_SIGN_APP`, `MACOS_SIGN_INSTALLER` and `MACOS_NOTARY_PROFILE` set, and attach the `.pkg` to the draft. Unsigned
-  binaries from the release page will be stopped by Gatekeeper until this is done.
+  binaries downloaded in a browser from the release page are stopped by Gatekeeper until this is done. `install.sh` and
+  `npx costorah` download with curl and Node, which do not mark files as downloaded, so they are not stopped (the
+  workflow gives each macOS binary an ad-hoc signature, which Apple silicon needs to run it at all).
 - An apt repository for the `.deb` (for now people download it from the release page).
