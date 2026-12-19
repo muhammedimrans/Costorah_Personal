@@ -10,6 +10,16 @@ Status: early. First supported agent: Claude Code. macOS and Linux.
 
 ```sh
 cargo build --release
+./target/release/aineb-agent setup     # guided: connects your agents, starts the service, explains each step
+```
+
+`setup` asks before each step and explains it, with the safe answer as the default, so pressing Enter all the way
+through gives a working install. `aineb-agent setup --yes` takes every default without asking (for scripts);
+`--no-service`, `--cursor`, `--no-mcp`, `--login`, `--server URL` and the like change single answers
+(`aineb-agent setup --help`). Over SSH it also offers to keep the service running after you log out
+(`loginctl enable-linger`). The steps it runs can still be run one by one:
+
+```sh
 ./target/release/aineb-agent install claude-code   # adds hooks to ~/.claude/settings.json (backup kept)
 ./target/release/aineb-agent service install       # start with your login (launchd / systemd --user)
 # or run it in a terminal:
@@ -32,8 +42,21 @@ aineb-agent report          # counts to paste into beta feedback; printed, never
 
 ## Your own rules
 
-Put a `rules.json` in the state folder to add rules. `deny` and `ask` add restrictions; `allow` only lifts a built-in
-"ask" (never a built-in block, and never the prompt-injection rules):
+From the terminal:
+
+```sh
+aineb-agent rules                                    # your rules, numbered, and where the file is
+aineb-agent rules add ask Bash --starts-with 'git push' --reason 'I want to see every push'
+aineb-agent rules add allow Bash --starts-with 'npm test'
+aineb-agent rules add deny '*' --contains prod-db.example.com --reason 'never touch production'
+aineb-agent rules remove 2
+aineb-agent check 'git push --force origin main'     # how Costorah would answer; nothing is run or recorded
+aineb-agent check --tool Read ~/.ssh/id_rsa
+```
+
+The rules live in `rules.json` in the state folder (`aineb-agent rules path`); you can also edit it by hand. `deny`
+and `ask` add restrictions; `allow` only lifts a built-in "ask" (never a built-in block, and never the
+prompt-injection rules):
 
 ```json
 { "rules": [
@@ -41,6 +64,10 @@ Put a `rules.json` in the state folder to add rules. `deny` and `ask` add restri
   { "tool": "*", "match": "prod-db\\.example\\.com", "action": "deny", "reason": "never touch production" }
 ] }
 ```
+
+The local dashboard (`aineb-agent dashboard`) shows the same, with Always allow on each question. It is a web page
+on this computer only (127.0.0.1). On a remote machine over SSH, forward it to your own computer first:
+`ssh -N -L 7460:127.0.0.1:7460 you@server`, then open the address `aineb-agent dashboard` prints in your own browser.
 
 ## Cursor and MCP servers
 

@@ -128,6 +128,58 @@ pub fn combine(builtin: Verdict, user: Option<Action>) -> Verdict {
     }
 }
 
+/// The raw rule entries of a rules file (an empty list when the file does not exist).
+pub fn entries(path: &Path) -> Result<Vec<serde_json::Value>, String> {
+    match std::fs::read(path) {
+        Ok(b) => {
+            let v: serde_json::Value = serde_json::from_slice(&b).map_err(|e| format!("{}: not valid JSON ({e})", path.display()))?;
+            Ok(v.get("rules").and_then(|r| r.as_array()).cloned().unwrap_or_default())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Add one rule to a rules file, keeping only the known fields. The whole file is checked before it is written, so
+/// a bad pattern is refused and the old file stays. Returns the number of rules and the rule as written.
+pub fn append(path: &Path, rule: &serde_json::Value) -> Result<(usize, serde_json::Value), String> {
+    let mut file: serde_json::Value = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(serde_json::json!({ "rules": [] }));
+    let arr = file.get_mut("rules").and_then(|r| r.as_array_mut()).ok_or("rules.json has no rules list")?;
+    let action = rule["action"].as_str().ok_or("action is required")?;
+    if !["allow", "ask", "deny"].contains(&action) {
+        return Err(format!("action must be allow, ask or deny, not {action}"));
+    }
+    let mut clean = serde_json::json!({
+        "tool": rule["tool"].as_str().filter(|t| !t.is_empty()).ok_or("tool is required")?,
+        "match": rule.get("match").cloned().unwrap_or(serde_json::Value::Null),
+        "action": action,
+        "reason": rule.get("reason").cloned().unwrap_or(serde_json::Value::Null),
+    });
+    clean.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+    arr.push(clean.clone());
+    let n = arr.len();
+    let text = serde_json::to_string_pretty(&file).unwrap();
+    parse(&text)?;
+    crate::state::write_private(path, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok((n, clean))
+}
+
+/// Remove rule number `n` (counted from 1, as `aineb-agent rules` shows them). Returns the removed rule.
+pub fn remove(path: &Path, n: usize) -> Result<serde_json::Value, String> {
+    let mut file: serde_json::Value = match std::fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: not valid JSON ({e})", path.display()))?,
+        Err(_) => return Err("there are no rules yet".into()),
+    };
+    let arr = file.get_mut("rules").and_then(|r| r.as_array_mut()).ok_or("rules.json has no rules list")?;
+    if n == 0 || n > arr.len() {
+        return Err(format!("there is no rule {n}; `aineb-agent rules` lists them"));
+    }
+    let gone = arr.remove(n - 1);
+    let text = serde_json::to_string_pretty(&file).unwrap();
+    crate::state::write_private(path, text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(gone)
+}
+
 /// `rules.json` (or the cloud's `cloud-rules.json`), reloaded when the file changes.
 pub struct RuleFile {
     path: PathBuf,
@@ -185,6 +237,27 @@ mod tests {
         assert_eq!(evaluate(&r, "Bash", "npm publish && ssh prod-db").unwrap().action, Action::Deny);
         assert!(evaluate(&r, "Read", "/tmp/x").is_none());
         assert!(parse(r#"{"rules":[{"tool":"Bash","match":"(","action":"deny"}]}"#).is_err());
+    }
+
+    #[test]
+    fn append_and_remove() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("rules.json");
+        assert!(entries(&p).unwrap().is_empty());
+        let (n, r) = append(&p, &serde_json::json!({ "tool": "Bash", "match": "^git push", "action": "ask", "extra": 1 })).unwrap();
+        assert_eq!(n, 1);
+        assert!(r.get("extra").is_none() && r.get("reason").is_none());
+        assert!(append(&p, &serde_json::json!({ "tool": "Bash", "match": "(", "action": "deny" })).is_err());
+        assert!(append(&p, &serde_json::json!({ "tool": "Bash", "action": "maybe" })).is_err());
+        assert!(append(&p, &serde_json::json!({ "tool": "", "action": "deny" })).is_err());
+        append(&p, &serde_json::json!({ "tool": "*", "match": "prod", "action": "deny", "reason": "prod" })).unwrap();
+        assert_eq!(entries(&p).unwrap().len(), 2);
+        assert!(remove(&p, 3).is_err() && remove(&p, 0).is_err());
+        assert_eq!(remove(&p, 1).unwrap()["tool"], "Bash");
+        let left = entries(&p).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0]["reason"], "prod");
+        assert_eq!(parse(&std::fs::read_to_string(&p).unwrap()).unwrap().len(), 1);
     }
 
     #[test]
