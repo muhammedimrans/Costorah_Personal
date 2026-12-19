@@ -857,6 +857,25 @@ mod tests {
     }
 
     #[test]
+    fn dashboard_removes_the_rule_it_showed() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        s.add_rule(&json!({ "tool": "Bash", "match": "^git push", "action": "ask" })).unwrap();
+        s.add_rule(&json!({ "tool": "Read", "action": "deny" })).unwrap();
+        // the page's view is out of date: rule 1 is not the one it showed, so nothing is removed
+        assert!(s.remove_rule(&json!({ "n": 1, "tool": "Read", "match": null })).is_err());
+        assert!(s.remove_rule(&json!({ "n": 3, "tool": "Read", "match": null })).is_err());
+        assert!(s.remove_rule(&json!({ "n": 0, "tool": "Read" })).is_err());
+        let gone = s.remove_rule(&json!({ "n": 2, "tool": "Read", "match": null })).unwrap();
+        assert_eq!(gone["action"], "deny");
+        assert_eq!(s.remove_rule(&json!({ "n": 1, "tool": "Bash", "match": "^git push" })).unwrap()["tool"], "Bash");
+        assert!(rules::entries(&d.path().join("rules.json")).unwrap().is_empty());
+        // the page draws with the server's answers and sends the token on every call
+        assert!(service::DASHBOARD.contains("/v1/rules/remove") && service::DASHBOARD.contains("font-src 'self'"));
+        assert!(service::DASHBOARD_FONT.starts_with(b"wOF2"));
+    }
+
+    #[test]
     fn real_questions_show_in_stats_and_can_be_marked() {
         let d = tempfile::tempdir().unwrap();
         let s = svc(d.path());
