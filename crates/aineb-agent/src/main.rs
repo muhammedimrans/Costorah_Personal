@@ -16,6 +16,7 @@ mod mcpproxy;
 mod policy;
 mod rules;
 mod service;
+mod setup;
 mod spend;
 mod state;
 mod stats;
@@ -29,6 +30,11 @@ use std::time::Duration;
 const USAGE: &str = "aineb-agent: Costorah personal edition (local AI agent guard)
 
 USAGE:
+  aineb-agent setup [--yes] [...]          guided setup: connect your agents, start the service, optional account,
+                                          what is protected and where your rules live (`setup --help` for options)
+  aineb-agent rules [add|remove|path]     your rules, from the terminal (`aineb-agent rules --help`)
+  aineb-agent check [--tool T] TEXT...    how Costorah would answer a command (or a path or URL with --tool);
+                                          nothing is run or recorded
   aineb-agent serve                       run the local service (127.0.0.1:7460)
   aineb-agent install claude-code         add Costorah's hooks to ~/.claude/settings.json
   aineb-agent uninstall claude-code       remove them again
@@ -152,28 +158,14 @@ fn main() {
                 }
             }
         }
-        ["install", "claude-code"] => {
-            // create keys and token now, so the hook works as soon as the service starts
-            state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
-            let p = install::claude_settings_path();
-            install::install_claude_code(&p, &exe()).unwrap_or_else(|e| die(&e));
-            guard::update(&state::state_dir(), |e| e.claude_code = true).unwrap_or_else(|e| die(&e));
-            println!("Added Costorah hooks to {} (backup next to it). Costorah puts them back if they are removed.", p.display());
-            println!("Restart Claude Code sessions that are already open. Start the service with `aineb-agent serve` or `aineb-agent service install`.");
-        }
+        ["install", "claude-code"] => connect_agent("claude-code").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
         ["uninstall", "claude-code"] => {
             let p = install::claude_settings_path();
             guard::update(&state::state_dir(), |e| e.claude_code = false).unwrap_or_else(|e| die(&e));
             install::uninstall_claude_code(&p).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah hooks from {}.", p.display());
         }
-        ["install", "cursor"] => {
-            state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
-            let p = install::cursor_hooks_path();
-            install::install_cursor(&p, &exe()).unwrap_or_else(|e| die(&e));
-            guard::update(&state::state_dir(), |e| e.cursor = true).unwrap_or_else(|e| die(&e));
-            println!("Added Costorah hooks to {} (backup next to it). Restart Cursor.", p.display());
-        }
+        ["install", "cursor"] => connect_agent("cursor").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
         ["uninstall", "cursor"] => {
             let p = install::cursor_hooks_path();
             guard::update(&state::state_dir(), |e| e.cursor = false).unwrap_or_else(|e| die(&e));
@@ -187,40 +179,7 @@ fn main() {
         ["mcp", "run", "--name", name, "--url", url] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::Auto)),
         ["mcp", "run", "--name", name, "--url", url, "--transport", t] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::from_type(t))),
         ["mcp", "wrap"] | ["mcp", "wrap", "--include-http"] | ["mcp", "unwrap"] => {
-            let wrap = a[1] == "wrap";
-            let include_http = a.get(2) == Some(&"--include-http");
-            let mut any = false;
-            if !wrap {
-                // first stop the guard re-wrapping them, then restore
-                guard::update(&state::state_dir(), |e| e.mcp_files.clear()).unwrap_or_else(|e| die(&e));
-            }
-            for p in mcpproxy::config_files() {
-                match mcpproxy::rewrite_file_opts(&p, &exe(), wrap, include_http) {
-                    Ok(n) if !n.is_empty() => {
-                        any = true;
-                        println!("{} {}: {}", if wrap { "Wrapped" } else { "Restored" }, p.display(), n.join(", "));
-                    }
-                    Ok(_) => {}
-                    Err(e) => eprintln!("{e}"),
-                }
-            }
-            if wrap {
-                // keep every file that now runs servers through the proxy that way (guard.rs)
-                let files: Vec<String> = mcpproxy::config_files()
-                    .into_iter()
-                    .filter(|p| std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| guard::any_wrapped(&v)).unwrap_or(false))
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .collect();
-                guard::update(&state::state_dir(), |e| e.mcp_files.extend(files)).unwrap_or_else(|e| die(&e));
-            }
-            if !any {
-                println!("No MCP servers to {} were found.", a[1]);
-            } else {
-                println!("Restart your agents so they start the servers again.");
-            }
-            if wrap && !include_http {
-                println!("Remote (HTTP/SSE) servers without fixed headers were left alone, since they may sign in through your agent. `aineb-agent mcp wrap --include-http` wraps them too.");
-            }
+            mcp_wrap(a[1] == "wrap", a.get(2) == Some(&"--include-http")).iter().for_each(|l| println!("{l}"));
         }
         ["mcp", "pins"] => {
             let pins = aineb_core::mcp::PinStore::open(Some(mcpproxy::pins_path())).unwrap_or_else(|e| die(&e));
@@ -237,13 +196,66 @@ fn main() {
                 _ => die(&format!("no changed tool {tool} on {server}; see `aineb-agent mcp pins`")),
             }
         }
+        ["setup", rest @ ..] => {
+            if !setup::main(rest) {
+                std::process::exit(1);
+            }
+        }
+        ["rules"] | ["rules", "list"] => {
+            let p = setup::rules_path();
+            let entries = rules::entries(&p).unwrap_or_else(|e| die(&e));
+            let web = rules::entries(&state::state_dir().join("cloud-rules.json")).map(|v| v.len()).unwrap_or(0);
+            print!("{}", setup::render_rules(&p, &entries, web));
+        }
+        ["rules", "path"] => println!("{}", setup::rules_path().display()),
+        ["rules", "--help"] | ["rules", "-h"] | ["rules", "help"] => println!("{}", setup::RULES_USAGE),
+        ["rules", "add", rest @ ..] => {
+            let rule = setup::parse_rule(rest).unwrap_or_else(|e| die(&e));
+            // through the service when it runs, so the change is in the audit log; otherwise straight to the file
+            let n = match call("POST", "/v1/rules", rule.to_string().as_bytes()) {
+                Ok(v) => v["rules"].as_u64().unwrap_or(0) as usize,
+                Err(e) if e.starts_with("HTTP 400") => die(&e),
+                Err(_) => {
+                    state::ensure_dir(&state::state_dir()).unwrap_or_else(|e| die(&e.to_string()));
+                    rules::append(&setup::rules_path(), &rule).unwrap_or_else(|e| die(&e)).0
+                }
+            };
+            println!("Added rule {n}: {} {} {}", rule["action"].as_str().unwrap_or(""), rule["tool"].as_str().unwrap_or(""), rule.get("match").and_then(|m| m.as_str()).unwrap_or("(every call)"));
+            println!("It applies to the next call, no restart needed. `aineb-agent check` tries it out.");
+        }
+        ["rules", "remove", n] => {
+            let n: usize = n.parse().unwrap_or_else(|_| die("give the rule number from `aineb-agent rules`"));
+            let gone = rules::remove(&setup::rules_path(), n).unwrap_or_else(|e| die(&e));
+            println!("Removed rule {n}: {gone}");
+            let _ = call("POST", "/v1/mcp/event", serde_json::json!({ "server": "rules", "what": "change", "decision": "ok", "detail": format!("removed {gone}") }).to_string().as_bytes());
+        }
+        ["rules", ..] => die(&format!("unknown rules command\n\n{}", setup::RULES_USAGE)),
+        ["check", rest @ ..] => {
+            let (tool, words) = match rest {
+                ["--tool", t, w @ ..] => (*t, w),
+                w => ("Bash", w),
+            };
+            let words = if words.first() == Some(&"--") { &words[1..] } else { words };
+            if words.is_empty() {
+                die("check: give a command, e.g. aineb-agent check 'git push --force', or --tool Read ~/.ssh/id_rsa");
+            }
+            let text = words.join(" ");
+            let c = setup::check(&state::state_dir(), tool, &text);
+            print!("{}", setup::render_check(tool, &text, &c));
+            println!("(A fresh conversation. After an agent has read a web page or a secret, Costorah is stricter.)");
+        }
         ["dashboard"] => {
             let cfg = state::Config::load(&state::state_dir());
             let tok = hook::read_token().unwrap_or_else(|e| die(&e));
             let url = format!("http://{}/#t={tok}", cfg.listen);
             let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-            if std::process::Command::new(opener).arg(&url).status().map(|s| !s.success()).unwrap_or(true) {
+            // over SSH there is no browser here (and xdg-open could start a text browser in this terminal)
+            let remote = setup::is_remote();
+            if remote || std::process::Command::new(opener).arg(&url).status().map(|s| !s.success()).unwrap_or(true) {
                 println!("Open this address in your browser (it holds your local key, so do not share it):\n  {url}");
+                if remote {
+                    println!("\n{}", setup::tunnel_help(&cfg.listen));
+                }
             }
         }
         ["service", "install"] => {
@@ -398,16 +410,7 @@ fn main() {
                 }
             }
             let server = server.unwrap_or_else(|| die("login: give the cloud address with --server https://... (or set COSTORAH_CLOUD)"));
-            let dir = state::state_dir();
-            let o = cloud::LoginOptions { server: &server, name: &name, server_key: server_key.as_deref(), open_browser, max_wait: Duration::from_secs(600) };
-            let e = cloud::login(&dir, &o, &mut |l| println!("{l}")).unwrap_or_else(|e| die(&e));
-            println!("Connected as {} (device {}). Cloud key {}.", e.email, e.device_id, aineb_core::cloudproto::fingerprint(&aineb_core::cloudproto::unb64(&e.server_key).unwrap_or_default()));
-            let k = state::Keys::load_or_create(&dir).unwrap_or_else(|e| die(&e));
-            match cloud::sync(&dir, &k) {
-                Ok(cloud::Synced::Applied(v)) => println!("Applied your web rules (version {v})."),
-                Ok(_) => println!("No web rules yet."),
-                Err(e) => eprintln!("(policy sync: {e}; the service retries every minute)"),
-            }
+            login(&server, &name, server_key.as_deref(), open_browser).unwrap_or_else(|e| die(&e));
         }
         ["logout"] => {
             if cloud::logout(&state::state_dir()).unwrap_or_else(|e| die(&e)) {
@@ -443,26 +446,7 @@ fn main() {
             }
         }
         ["doctor"] => {
-            let dir = state::state_dir();
-            let cfg = state::Config::load(&dir);
-            let status = call("GET", "/v1/status", b"");
-            let cloud = cloud::load(&dir).map(|_| state::Keys::load_or_create(&dir).and_then(|k| cloud::heartbeat(&dir, &k)));
-            let exe_path = std::env::current_exe().and_then(|p| p.canonicalize()).ok();
-            let ctx = doctor::Ctx {
-                dir: dir.clone(),
-                exe: exe(),
-                claude_settings: install::claude_settings_path(),
-                cursor_hooks: install::cursor_hooks_path(),
-                mcp_files: mcpproxy::config_files(),
-                service_file: install::service_path(),
-                status,
-                cloud,
-                release_key: update::built_in_key().is_some() && cfg.update_check,
-                managed_by: exe_path.as_deref().and_then(update::managed_by),
-            };
-            let checks = doctor::checks(&ctx);
-            print!("{}", doctor::render(&checks));
-            if checks.iter().any(|c| c.level == doctor::Level::Fail) {
+            if !doctor_report() {
                 std::process::exit(1);
             }
         }
@@ -493,6 +477,112 @@ fn main() {
         ["--help"] | ["-h"] | ["help"] | [] => println!("{USAGE}"),
         _ => die(&format!("unknown command\n\n{USAGE}")),
     }
+}
+
+/// Add Costorah's hooks to an agent ("claude-code" or "cursor"); returns the lines to show.
+pub(crate) fn connect_agent(agent: &str) -> Result<Vec<String>, String> {
+    // create keys and token now, so the hook works as soon as the service starts
+    state::Keys::load_or_create(&state::state_dir())?;
+    match agent {
+        "claude-code" => {
+            let p = install::claude_settings_path();
+            install::install_claude_code(&p, &exe())?;
+            guard::update(&state::state_dir(), |e| e.claude_code = true)?;
+            Ok(vec![
+                format!("Added Costorah hooks to {} (backup next to it). Costorah puts them back if they are removed.", p.display()),
+                "Restart Claude Code sessions that are already open. Start the service with `aineb-agent serve` or `aineb-agent service install`.".into(),
+            ])
+        }
+        "cursor" => {
+            let p = install::cursor_hooks_path();
+            install::install_cursor(&p, &exe())?;
+            guard::update(&state::state_dir(), |e| e.cursor = true)?;
+            Ok(vec![format!("Added Costorah hooks to {} (backup next to it). Restart Cursor.", p.display())])
+        }
+        other => Err(format!("unknown agent {other}")),
+    }
+}
+
+/// Run every MCP server through Costorah (or undo that); returns the lines to show. Files that cannot be read are
+/// reported on stderr and left alone.
+pub(crate) fn mcp_wrap(wrap: bool, include_http: bool) -> Vec<String> {
+    let mut out = vec![];
+    let mut any = false;
+    if !wrap {
+        // first stop the guard re-wrapping them, then restore
+        if let Err(e) = guard::update(&state::state_dir(), |e| e.mcp_files.clear()) {
+            die(&e);
+        }
+    }
+    for p in mcpproxy::config_files() {
+        match mcpproxy::rewrite_file_opts(&p, &exe(), wrap, include_http) {
+            Ok(n) if !n.is_empty() => {
+                any = true;
+                out.push(format!("{} {}: {}", if wrap { "Wrapped" } else { "Restored" }, p.display(), n.join(", ")));
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("{e}"),
+        }
+    }
+    if wrap {
+        // keep every file that now runs servers through the proxy that way (guard.rs)
+        let files: Vec<String> = mcpproxy::config_files()
+            .into_iter()
+            .filter(|p| std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| guard::any_wrapped(&v)).unwrap_or(false))
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        if let Err(e) = guard::update(&state::state_dir(), |e| e.mcp_files.extend(files)) {
+            die(&e);
+        }
+    }
+    if !any {
+        out.push(format!("No MCP servers to {} were found.", if wrap { "wrap" } else { "unwrap" }));
+    } else {
+        out.push("Restart your agents so they start the servers again.".into());
+    }
+    if wrap && !include_http {
+        out.push("Remote (HTTP/SSE) servers without fixed headers were left alone, since they may sign in through your agent. `aineb-agent mcp wrap --include-http` wraps them too.".into());
+    }
+    out
+}
+
+/// Connect this laptop to a Costorah account and fetch the web rules once.
+pub(crate) fn login(server: &str, name: &str, server_key: Option<&str>, open_browser: bool) -> Result<(), String> {
+    let dir = state::state_dir();
+    let o = cloud::LoginOptions { server, name, server_key, open_browser, max_wait: Duration::from_secs(600) };
+    let e = cloud::login(&dir, &o, &mut |l| println!("{l}"))?;
+    println!("Connected as {} (device {}). Cloud key {}.", e.email, e.device_id, aineb_core::cloudproto::fingerprint(&aineb_core::cloudproto::unb64(&e.server_key).unwrap_or_default()));
+    let k = state::Keys::load_or_create(&dir)?;
+    match cloud::sync(&dir, &k) {
+        Ok(cloud::Synced::Applied(v)) => println!("Applied your web rules (version {v})."),
+        Ok(_) => println!("No web rules yet."),
+        Err(e) => eprintln!("(policy sync: {e}; the service retries every minute)"),
+    }
+    Ok(())
+}
+
+/// Print the doctor's checks; false when one of them failed.
+pub(crate) fn doctor_report() -> bool {
+    let dir = state::state_dir();
+    let cfg = state::Config::load(&dir);
+    let status = call("GET", "/v1/status", b"");
+    let cloud = cloud::load(&dir).map(|_| state::Keys::load_or_create(&dir).and_then(|k| cloud::heartbeat(&dir, &k)));
+    let exe_path = std::env::current_exe().and_then(|p| p.canonicalize()).ok();
+    let ctx = doctor::Ctx {
+        dir: dir.clone(),
+        exe: exe(),
+        claude_settings: install::claude_settings_path(),
+        cursor_hooks: install::cursor_hooks_path(),
+        mcp_files: mcpproxy::config_files(),
+        service_file: install::service_path(),
+        status,
+        cloud,
+        release_key: update::built_in_key().is_some() && cfg.update_check,
+        managed_by: exe_path.as_deref().and_then(update::managed_by),
+    };
+    let checks = doctor::checks(&ctx);
+    print!("{}", doctor::render(&checks));
+    !checks.iter().any(|c| c.level == doctor::Level::Fail)
 }
 
 #[cfg(test)]

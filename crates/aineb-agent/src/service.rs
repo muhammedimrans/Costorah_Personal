@@ -216,22 +216,7 @@ impl Service {
 
     /// The person added a rule from the dashboard. Appends to rules.json after checking it parses.
     pub fn add_rule(&self, rule: &Value) -> Result<usize, String> {
-        let p = self.dir.join("rules.json");
-        let mut file: Value = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({ "rules": [] }));
-        let arr = file.get_mut("rules").and_then(|r| r.as_array_mut()).ok_or("rules.json has no rules list")?;
-        let clean = json!({
-            "tool": rule["tool"].as_str().ok_or("tool is required")?,
-            "match": rule.get("match").cloned().unwrap_or(Value::Null),
-            "action": rule["action"].as_str().ok_or("action is required")?,
-            "reason": rule.get("reason").cloned().unwrap_or(Value::Null),
-        });
-        let mut clean = clean;
-        clean.as_object_mut().unwrap().retain(|_, v| !v.is_null());
-        arr.push(clean.clone());
-        let n = arr.len();
-        let text = serde_json::to_string_pretty(&file).unwrap();
-        rules::parse(&text)?;
-        crate::state::write_private(&p, text.as_bytes()).map_err(|e| e.to_string())?;
+        let (n, clean) = rules::append(&self.dir.join("rules.json"), rule)?;
         self.audit_plain("person", "rule.add", clean["action"].as_str().unwrap_or(""), &clean.to_string());
         Ok(n)
     }
