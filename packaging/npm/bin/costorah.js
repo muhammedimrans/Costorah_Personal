@@ -1,0 +1,179 @@
+#!/usr/bin/env node
+// Installs Costorah Personal's agent (aineb-agent) from the GitHub release that matches this package's version, then
+// runs `aineb-agent setup`. The same checks as scripts/install.sh: the release manifest's Ed25519 signature (when this
+// package was built with a release key), its expiry, and the binary's SHA-256. No install scripts: nothing runs until
+// the person runs `costorah`.
+'use strict';
+
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const REPO = 'https://github.com/muhammedimrans/Costorah_Personal/releases';
+// filled in by the release workflow; left as is in a checkout
+const RELEASE_PUBKEY_FILLED = '@RELEASE_PUBKEY@';
+// the DER header of an Ed25519 public key (SubjectPublicKeyInfo), before the raw 32 bytes
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+const MAX_MANIFEST = 1 << 20;
+const MAX_BINARY = 200 << 20;
+
+function releasePubkey(env) {
+  const k = env.COSTORAH_RELEASE_PUBKEY || RELEASE_PUBKEY_FILLED;
+  return k.startsWith('@') ? '' : k;
+}
+
+/** The manifest target for this computer, e.g. linux-x86_64 or macos-aarch64. */
+function target(platform, arch) {
+  const o = { darwin: 'macos', linux: 'linux' }[platform];
+  const a = { x64: 'x86_64', arm64: 'aarch64' }[arch];
+  if (!o) throw new Error(`Costorah runs on macOS and Linux, not ${platform}`);
+  if (!a) throw new Error(`no Costorah build for this CPU (${arch})`);
+  return `${o}-${a}`;
+}
+
+/** Where to download the release from: this package's own version, or the latest release in a checkout. */
+function releaseBase(env, version) {
+  if (env.COSTORAH_RELEASES) return env.COSTORAH_RELEASES.replace(/\/+$/, '');
+  if (!version || version.startsWith('0.0.0')) return `${REPO}/latest/download`;
+  return `${REPO}/download/v${version}`;
+}
+
+/** Check the signature (when there is a key), the expiry and pick this computer's file. Throws on any problem. */
+function pickFile(manifestBytes, sigText, pubkeyB64, tgt, nowSecs) {
+  if (pubkeyB64) {
+    if (sigText == null) throw new Error('the release has no signature file; not installing');
+    const raw = Buffer.from(pubkeyB64, 'base64');
+    if (raw.length !== 32) throw new Error('the built-in release key is not an Ed25519 key');
+    const key = crypto.createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, raw]), format: 'der', type: 'spki' });
+    const sig = Buffer.from(sigText.trim(), 'base64');
+    if (!crypto.verify(null, manifestBytes, key, sig)) throw new Error('the release signature does not match; not installing');
+  }
+  let m;
+  try {
+    m = JSON.parse(manifestBytes.toString('utf8'));
+  } catch (e) {
+    throw new Error('the release manifest is not valid JSON; not installing');
+  }
+  if (!Number.isInteger(m.expires_at)) throw new Error('the release manifest has no expiry; not installing');
+  if (nowSecs >= m.expires_at) throw new Error('the release manifest has expired (an old copy may have been served); not installing');
+  const f = (m.files || []).find((x) => x.target === tgt);
+  if (!f) throw new Error(`release ${m.version} has no build for ${tgt} yet`);
+  if (!/^https:\/\//.test(f.url)) throw new Error('refusing a download that is not https');
+  if (!/^[0-9a-fA-F]{64}$/.test(f.sha256 || '')) throw new Error('the release manifest has no usable checksum');
+  return { version: m.version, url: f.url, sha256: f.sha256.toLowerCase() };
+}
+
+async function fetchBytes(url, max) {
+  if (!/^https:\/\//.test(url)) throw new Error(`refusing ${url}: not https`);
+  const r = await fetch(url, { redirect: 'follow' });
+  if (!r.ok) {
+    const err = new Error(`could not download ${url}: HTTP ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
+  // redirects (GitHub sends downloads to its file host) must stay on https too
+  if (r.url && !/^https:\/\//.test(r.url)) throw new Error(`refusing a redirect to ${r.url}`);
+  const b = Buffer.from(await r.arrayBuffer());
+  if (b.length > max) throw new Error(`${url} is larger than expected; not installing`);
+  return b;
+}
+
+function installedVersion(bin) {
+  const r = spawnSync(bin, ['version'], { encoding: 'utf8' });
+  if (r.status !== 0) return null;
+  const m = /aineb-agent (\S+)/.exec(r.stdout || '');
+  return m ? m[1] : null;
+}
+
+/** Put the binary in place: write next to it, then rename, so a running copy (the service) is replaced cleanly. */
+function placeBinary(binDir, bytes) {
+  fs.mkdirSync(binDir, { recursive: true });
+  const dest = path.join(binDir, 'aineb-agent');
+  const tmp = path.join(binDir, `.aineb-agent.${process.pid}.new`);
+  fs.writeFileSync(tmp, bytes, { mode: 0o755 });
+  fs.renameSync(tmp, dest);
+  if (process.platform === 'linux') {
+    // `aineb-run CMD` is the Linux hard lock (the same program)
+    const run = path.join(binDir, 'aineb-run');
+    try { fs.unlinkSync(run); } catch (e) { /* not there yet */ }
+    fs.symlinkSync('aineb-agent', run);
+  }
+  return dest;
+}
+
+async function install(env, version, log) {
+  const binDir = env.COSTORAH_BIN_DIR || path.join(os.homedir(), '.local', 'bin');
+  const bin = path.join(binDir, 'aineb-agent');
+  const have = fs.existsSync(bin) ? installedVersion(bin) : null;
+  if (have && version && !version.startsWith('0.0.0') && have === version) {
+    log(`aineb-agent ${have} is already installed in ${binDir}.`);
+    return bin;
+  }
+  const tgt = target(process.platform, process.arch);
+  const base = releaseBase(env, version);
+  const key = releasePubkey(env);
+  log(`Downloading Costorah for ${tgt} from ${base} ...`);
+  const manifest = await fetchBytes(`${base}/manifest.json`, MAX_MANIFEST);
+  let sig = null;
+  if (key) {
+    sig = (await fetchBytes(`${base}/manifest.json.sig`, 4096)).toString('utf8');
+  } else {
+    log('This release is not signed yet (no release key in this package); skipping the signature check. The SHA-256 is still checked.');
+  }
+  const f = pickFile(manifest, sig, key, tgt, Math.floor(Date.now() / 1000));
+  const bytes = await fetchBytes(f.url, MAX_BINARY);
+  const got = crypto.createHash('sha256').update(bytes).digest('hex');
+  if (got !== f.sha256) throw new Error('checksum mismatch; not installing');
+  if (key) log('Release signature checked.');
+  const dest = placeBinary(binDir, bytes);
+  log(`Installed ${dest} (version ${f.version}).`);
+  if (!(env.PATH || '').split(path.delimiter).includes(binDir)) {
+    const rc = /zsh$/.test(env.SHELL || '') ? '~/.zshrc' : '~/.bashrc';
+    log(`To type \`aineb-agent\` without its full path, add ${binDir} to your PATH (then open a new terminal):`);
+    log(`  echo 'export PATH="${binDir}:$PATH"' >> ${rc}`);
+  }
+  return dest;
+}
+
+/** What to do with the command line: [installOnly, argsForAgent]. */
+function plan(args) {
+  if (args[0] === '--install-only') return [true, []];
+  if (args[0] === '--help' || args[0] === '-h') return [false, null];
+  if (args.length === 0) return [false, ['setup']];
+  return [false, args];
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const [installOnly, agentArgs] = plan(args);
+  if (agentArgs === null) {
+    console.log('npx costorah                 install Costorah Personal and start its guided setup');
+    console.log('npx costorah setup --yes     the same, taking every default without asking');
+    console.log('npx costorah --install-only  install only');
+    console.log('npx costorah COMMAND ...     run an aineb-agent command (installs first if needed)');
+    return 0;
+  }
+  const version = require('../package.json').version;
+  let bin;
+  try {
+    bin = await install(process.env, version, (l) => console.log(l));
+  } catch (e) {
+    console.error(`costorah: ${e.message}`);
+    return 1;
+  }
+  if (installOnly) {
+    console.log(`Next: run \`${bin} setup\`.`);
+    return 0;
+  }
+  console.log('');
+  const r = spawnSync(bin, agentArgs, { stdio: 'inherit' });
+  return r.status == null ? 1 : r.status;
+}
+
+module.exports = { target, releaseBase, pickFile, plan, releasePubkey, placeBinary };
+
+if (require.main === module) {
+  main().then((code) => process.exit(code));
+}

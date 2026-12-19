@@ -1,0 +1,39 @@
+{
+  "name": "costorah",
+  "version": "0.0.0-dev",
+  "description": "Costorah Personal: a local guard for the AI agents on your laptop. Downloads the prebuilt aineb-agent and starts its guided setup.",
+  "bin": {
+    "costorah": "bin/costorah.js"
+  },
+  "files": [
+    "bin/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "keywords": [
+    "claude-code",
+    "cursor",
+    "mcp",
+    "ai-agents",
+    "security"
+  ],
+  "homepage": "https://personal.costorah.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/muhammedimrans/Costorah_Personal.git",
+    "directory": "packaging/npm"
+  },
+  "scripts": {
+    "test": "node --test test/costorah.test.js"
+  }
+}
