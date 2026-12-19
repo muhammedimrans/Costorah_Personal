@@ -221,6 +221,21 @@ impl Service {
         Ok(n)
     }
 
+    /// Remove rule `n` (from 1) for the dashboard. The page sends the tool and pattern it showed, and the rule is
+    /// removed only if rule `n` is still that one, so a file changed in the meantime is not cut in the wrong place.
+    pub fn remove_rule(&self, v: &Value) -> Result<Value, String> {
+        let n = v["n"].as_u64().filter(|n| *n >= 1).ok_or("n (the rule number, from 1) is required")? as usize;
+        let p = self.dir.join("rules.json");
+        let current = rules::entries(&p)?;
+        let r = current.get(n - 1).ok_or_else(|| format!("there is no rule {n}"))?;
+        if r.get("tool") != v.get("tool") || r.get("match").unwrap_or(&Value::Null) != v.get("match").unwrap_or(&Value::Null) {
+            return Err("the rules changed since the page loaded; reload and try again".into());
+        }
+        let gone = rules::remove(&p, n)?;
+        self.audit_plain("person", "rule.remove", gone["action"].as_str().unwrap_or(""), &gone.to_string());
+        Ok(gone)
+    }
+
     pub fn killed(&self) -> bool {
         self.killed.load(SeqCst)
     }
@@ -580,6 +595,13 @@ impl Service {
                 },
                 Err(e) => e,
             },
+            ("POST", "/v1/rules/remove") => match body() {
+                Ok(v) => match self.remove_rule(&v) {
+                    Ok(gone) => (200, json!({ "removed": gone })),
+                    Err(e) => (400, json!({ "error": e })),
+                },
+                Err(e) => e,
+            },
             ("GET", "/v1/rules") => (200, std::fs::read(self.dir.join("rules.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({ "rules": [] }))),
             ("GET", "/v1/limits") => (200, json!({
                 "limits": std::fs::read(self.dir.join("limits.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| v["limits"].clone()).unwrap_or(json!([])),
@@ -671,6 +693,12 @@ impl Service {
             let _ = write_response(&mut w, 421, &[("content-type".into(), "text/plain".into())], b"wrong host", false);
             return;
         }
+        // the dashboard's font (Outfit, SIL Open Font License, OUTFIT-OFL.txt): public, so no token
+        if req.method == "GET" && req.target == "/fonts/outfit.woff2" {
+            let headers = [("content-type".to_string(), "font/woff2".to_string()), ("cache-control".to_string(), "max-age=86400".to_string())];
+            let _ = write_response(&mut w, 200, &headers, DASHBOARD_FONT, false);
+            return;
+        }
         if req.method == "GET" && (req.target == "/" || req.target.starts_with("/?")) {
             let headers = [
                 ("content-type".to_string(), "text/html; charset=utf-8".to_string()),
@@ -742,6 +770,7 @@ pub fn rule_actions(what: &str, decision: &str, tool: &str, target: &str) -> Vec
 
 /// The local dashboard: one static page; it holds no data and reads everything through the token-protected API.
 pub const DASHBOARD: &str = include_str!("dashboard.html");
+pub const DASHBOARD_FONT: &[u8] = include_bytes!("outfit.woff2");
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() || a.is_empty() {

