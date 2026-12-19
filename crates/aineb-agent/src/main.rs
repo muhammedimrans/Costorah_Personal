@@ -856,6 +856,90 @@ mod tests {
         assert!(service::DASHBOARD.contains("x-costorah-token"));
     }
 
+    /// Wait (up to 5 s) until the dashboard shows a held question, and return its id.
+    fn held(s: &service::Service) -> String {
+        for _ in 0..100 {
+            if let Some(id) = s.waiting_list()["items"][0]["id"].as_str() {
+                return id.to_string();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("no question was held");
+    }
+
+    #[test]
+    fn questions_wait_on_the_dashboard_and_are_answered_there() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = state::Config { dashboard_wait_secs: 20, ..Default::default() };
+        let s = std::sync::Arc::new(service::Service::open(d.path().to_path_buf(), cfg).unwrap());
+        // no phone and no dashboard open: the agent's own prompt asks at once, as before
+        let t = std::time::Instant::now();
+        assert!(matches!(pre(&s, "q0", "Bash", json!({ "command": "git push --force origin main" })), service::Answer::Ask(_)));
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+
+        // the dashboard is open: the question is held there with the reason and why no phone alert went out
+        let list = s.waiting_list();
+        assert_eq!(list["phone"]["ready"], false);
+        assert!(list["phone"]["why"].as_str().unwrap().contains("not connected"));
+        let s2 = s.clone();
+        let t = std::thread::spawn(move || pre(&s2, "q1", "Bash", json!({ "command": "git push --force origin main" })));
+        let id = held(&s);
+        let item = s.waiting_list()["items"][0].clone();
+        assert_eq!(item["tool"], "Bash");
+        assert_eq!(item["target"], "git push --force origin main");
+        assert_eq!(item["phone"]["state"], "off");
+        assert!(item["until"].as_u64().unwrap() > item["since"].as_u64().unwrap());
+        s.answer_waiting(&json!({ "id": id, "answer": "approve" })).unwrap();
+        assert!(matches!(t.join().unwrap(), service::Answer::Allow));
+        assert!(s.waiting_list()["items"].as_array().unwrap().is_empty());
+        assert!(s.recent(5).to_string().contains("approved on the dashboard on this laptop"));
+        // answered already: a second answer is refused
+        assert!(s.answer_waiting(&json!({ "id": id, "answer": "deny" })).is_err());
+
+        // denied on the dashboard
+        let s2 = s.clone();
+        let t = std::thread::spawn(move || pre(&s2, "q2", "Bash", json!({ "command": "sudo apt-get install nginx" })));
+        let id = held(&s);
+        assert!(s.answer_waiting(&json!({ "id": id, "answer": "maybe" })).is_err());
+        s.answer_waiting(&json!({ "id": id, "answer": "deny" })).unwrap();
+        assert!(matches!(t.join().unwrap(), service::Answer::Deny(_)));
+
+        // Always block: a rule for what the call acts on, and this call is refused
+        let s2 = s.clone();
+        let t = std::thread::spawn(move || pre(&s2, "q3", "Bash", json!({ "command": "git push --force origin release" })));
+        let id = held(&s);
+        s.answer_waiting(&json!({ "id": id, "answer": "always_block" })).unwrap();
+        assert!(matches!(t.join().unwrap(), service::Answer::Deny(_)));
+        let rules = rules::entries(&d.path().join("rules.json")).unwrap();
+        assert_eq!(rules[0]["action"], "deny");
+        assert_eq!(rules[0]["match"], "^git push \\-\\-force origin release");
+        assert!(matches!(pre(&s, "q4", "Bash", json!({ "command": "git push --force origin release" })), service::Answer::Deny(_)));
+    }
+
+    #[test]
+    fn a_held_question_falls_back_to_the_agent_when_nobody_answers() {
+        let d = tempfile::tempdir().unwrap();
+        let s = service::Service::open(d.path().to_path_buf(), state::Config { dashboard_wait_secs: 1, ..Default::default() }).unwrap();
+        s.waiting_list();
+        let t = std::time::Instant::now();
+        match pre(&s, "n1", "Bash", json!({ "command": "git push --force origin main" })) {
+            service::Answer::Ask(m) => assert!(m.contains("Nobody answered on the dashboard in 1 s"), "{m}"),
+            a => panic!("{a:?}"),
+        }
+        assert!(t.elapsed() >= std::time::Duration::from_millis(900));
+        assert!(s.recent(3).to_string().contains("ask:no-answer"));
+        // dashboard_wait_secs 0 turns holding off even with the dashboard open
+        let s0 = service::Service::open(d.path().to_path_buf(), state::Config { dashboard_wait_secs: 0, ..Default::default() }).unwrap();
+        s0.waiting_list();
+        let t = std::time::Instant::now();
+        assert!(matches!(pre(&s0, "n2", "Bash", json!({ "command": "git push --force origin main" })), service::Answer::Ask(_)));
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
+        // the hook waits longer than the service may hold a question, and the agent's hook limit is longer still
+        let c = state::Config::default();
+        assert_eq!((c.phone_wait_secs, c.dashboard_wait_secs), (60, 60));
+        assert!(hook::pre_wait(&c) > 60 && hook::pre_wait(&state::Config { phone_wait_secs: 999, ..c.clone() }) < install::PRE_HOOK_TIMEOUT);
+    }
+
     #[test]
     fn dashboard_removes_the_rule_it_showed() {
         let d = tempfile::tempdir().unwrap();

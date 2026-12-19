@@ -146,8 +146,12 @@ pub struct Config {
     pub cloud_sync_secs: u64,
     /// once connected and a passkey can approve: ask the phone before falling back to the agent's own prompt
     pub phone_approvals: bool,
-    /// how long a call waits for the phone (seconds; the hook gives the service 45 s in all)
+    /// how long a call that needs your OK waits for your phone and the local dashboard, whichever answers first,
+    /// before the agent's own prompt asks (seconds, 5 to 120; the hook is given this plus a margin)
     pub phone_wait_secs: u64,
+    /// with no phone set up: how long a question waits on the local dashboard while it is open in a browser
+    /// (seconds, up to 120; 0 turns it off). With no dashboard open the agent's own prompt asks at once.
+    pub dashboard_wait_secs: u64,
     /// look for a signed update once a day and note it in the log (needs a build with a release key)
     pub update_check: bool,
     /// also install it and restart (off by default; never for a Homebrew or .deb install)
@@ -158,7 +162,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_wait_secs: 20, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
     }
 }
 
