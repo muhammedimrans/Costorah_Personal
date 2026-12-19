@@ -383,6 +383,11 @@ pub fn render_rules(path: &Path, entries: &[Value], web: usize) -> String {
 /// The whole guided setup. Returns false when the final doctor check failed.
 pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -> bool {
     let macos = cfg!(target_os = "macos");
+    // the state folder, keys and local token first: everything below (and the service) needs them
+    if let Err(e) = state::Keys::load_or_create(&state::state_dir()) {
+        ask.say(&format!("Costorah could not create its state folder {}: {e}", state::state_dir().display()));
+        return false;
+    }
     ask.say("");
     ask.say("Welcome to Costorah Personal");
     ask.say("============================");
