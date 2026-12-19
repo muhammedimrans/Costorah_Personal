@@ -21,11 +21,31 @@
 #   SIGNUP            invite (default: an invite code is needed), open or closed
 #   LE_EMAIL          e-mail for Let's Encrypt expiry notices (asked by certbot if not set)
 #   ASSUME_YES        yes to skip the questions (only once you know what it creates)
+#   RUST_UPDATE       yes to update the Rust compiler on the VM first (then everything is rebuilt, ~20 minutes)
+#
+# Updating: `deploy/gcp/update.sh` (git pull, then this script with --update). With --update it creates nothing,
+# leaves the project, network, IP, disk, DNS and certificate alone, and only sends the new code to the existing VM
+# and rebuilds there. After a successful run the project, zone and domain are saved in
+# ~/.config/costorah/gcp-deploy.env, so later runs need no settings.
 #
 # docs: deploy/gcp/README.md
 set -euo pipefail
 
-PROJECT_ID="${PROJECT_ID:-}"
+MODE=deploy
+case "${1:-}" in
+  --update) MODE=update ;;
+  "") ;;
+  *) echo "usage: deploy.sh [--update]" >&2; exit 2 ;;
+esac
+
+# what an earlier successful run saved (settings given now win)
+SAVED="${XDG_CONFIG_HOME:-$HOME/.config}/costorah/gcp-deploy.env"
+saved() { if [ -f "$SAVED" ]; then sed -n "s/^$1=//p" "$SAVED" | head -n 1; fi; }
+PROJECT_ID="${PROJECT_ID:-$(saved PROJECT_ID)}"
+REGION="${REGION:-$(saved REGION)}"
+ZONE="${ZONE:-$(saved ZONE)}"
+DOMAIN="${DOMAIN:-$(saved DOMAIN)}"
+
 BILLING_ACCOUNT="${BILLING_ACCOUNT:-}"
 DOMAIN="${DOMAIN:-app.costorah.com}"
 REGION="${REGION:-asia-south1}"
@@ -35,6 +55,7 @@ DATA_DISK_GB="${DATA_DISK_GB:-10}"
 SIGNUP="${SIGNUP:-invite}"
 LE_EMAIL="${LE_EMAIL:-}"
 ASSUME_YES="${ASSUME_YES:-no}"
+RUST_UPDATE="${RUST_UPDATE:-no}"
 
 # resource names (teardown.sh uses the same ones)
 NET=costorah-net
@@ -62,10 +83,12 @@ exists() { "$@" >/dev/null 2>&1; }
 # ---------- checks before anything is created ----------
 command -v gcloud >/dev/null || die "gcloud not found; run this in Google Cloud Shell"
 command -v git >/dev/null || die "git not found"
-[ -n "$PROJECT_ID" ] || die "set PROJECT_ID, e.g. PROJECT_ID=costorah-test-$RANDOM deploy/gcp/deploy.sh"
+[ -n "$PROJECT_ID" ] || die "set PROJECT_ID, e.g. PROJECT_ID=costorah-test-$RANDOM deploy/gcp/deploy.sh (for an update: the project you deployed to)"
 [[ "$PROJECT_ID" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID must be 6-30 lower-case letters, digits or hyphens, starting with a letter"
 [[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "DOMAIN is not a host name: $DOMAIN"
 case "$SIGNUP" in open | invite | closed) ;; *) die "SIGNUP must be open, invite or closed" ;; esac
+case "$RUST_UPDATE" in yes | no) ;; *) die "RUST_UPDATE must be yes or no" ;; esac
+[[ "$REGION" =~ ^[a-z0-9-]+$ && "$ZONE" =~ ^[a-z0-9-]+$ ]] || die "REGION and ZONE must be GCP names like asia-south1 and asia-south1-a"
 [[ "$DATA_DISK_GB" =~ ^[0-9]+$ ]] || die "DATA_DISK_GB must be a number"
 [ -z "$LE_EMAIL" ] || [[ "$LE_EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+$ ]] || die "LE_EMAIL is not an e-mail address"
 
@@ -88,6 +111,17 @@ if [ -n "$(git -C "$repo" status --porcelain)" ]; then
   info "Note: this checkout has uncommitted changes. Only the committed code (HEAD) is deployed."
 fi
 gc() { gcloud --project="$PROJECT_ID" --quiet "$@"; }
+
+if [ "$MODE" = update ]; then
+  step "Update: the VM $VM in $ZONE must already exist (nothing is created)"
+  exists gc compute instances describe "$VM" --zone="$ZONE" ||
+    die "no VM $VM in $ZONE of project $PROJECT_ID. Check PROJECT_ID and ZONE, or run deploy.sh without --update to create it."
+  if [ "$(gc compute instances describe "$VM" --zone="$ZONE" --format='value(status)')" != RUNNING ]; then
+    confirm "The VM is stopped. Start it?"
+    gc compute instances start "$VM" --zone="$ZONE"
+  fi
+  info "found and running"
+else
 
 # ---------- 1. project ----------
 step "Project $PROJECT_ID"
@@ -194,6 +228,8 @@ if [ "$seen" = "$ip" ]; then info "$DOMAIN -> $ip"; else
   info "$DOMAIN does not point at $ip yet. The certificate step on the VM will fail until it does; run this script again then."
 fi
 
+fi # end of the steps that create things (skipped by --update)
+
 # ---------- 8. install on the VM ----------
 step "Wait for SSH to the VM (through IAP)"
 ssh_vm() { gc compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap "$@"; }
@@ -214,13 +250,26 @@ DOMAIN=$DOMAIN
 SIGNUP=$SIGNUP
 LE_EMAIL=$LE_EMAIL
 COMMIT=$commit
+RUST_UPDATE=$RUST_UPDATE
 ENV
 ssh_vm --command='rm -rf ~/costorah-deploy && mkdir -p ~/costorah-deploy'
 gc compute scp --zone="$ZONE" --tunnel-through-iap \
   "$tmp/costorah-src.tar.gz" "$tmp/provision.sh" "$tmp/mail-setup.sh" "$tmp/deploy.env" "$VM:~/costorah-deploy/"
 
-step "Build and install on the VM (the first build takes 10-20 minutes on $MACHINE_TYPE)"
+if [ "$MODE" = update ]; then
+  step "Rebuild and restart on the VM (only what changed is recompiled; the server keeps running until the restart)"
+else
+  step "Build and install on the VM (the first build takes 10-20 minutes on $MACHINE_TYPE)"
+fi
 ssh_vm -- -t 'sudo bash ./costorah-deploy/provision.sh'
+
+# remember where this went, so `deploy/gcp/update.sh` needs no settings next time
+mkdir -p "$(dirname "$SAVED")"
+printf 'PROJECT_ID=%s\nREGION=%s\nZONE=%s\nDOMAIN=%s\n' "$PROJECT_ID" "$REGION" "$ZONE" "$DOMAIN" >"$SAVED"
+if [ "$MODE" = update ]; then
+  printf '\nUpdated https://%s to commit %s.\n' "$DOMAIN" "${commit:0:12}"
+  exit 0
+fi
 
 cat <<DONE
 

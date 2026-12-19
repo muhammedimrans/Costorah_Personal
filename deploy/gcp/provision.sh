@@ -2,7 +2,9 @@
 # Runs ON the VM as root; deploy.sh copies it there with deploy.env, mail-setup.sh and the source tarball and runs
 #   sudo bash ./costorah-deploy/provision.sh
 # Safe to run again: it rebuilds only when the commit changed, and keeps the database, the signing key, the
-# settings in /etc/costorah/cloud.env, the mail settings and the certificate.
+# settings in /etc/costorah/cloud.env, the mail settings and the certificate. The build folder is kept between runs
+# and the source is synced file by file, so an update recompiles only what changed; the Rust toolchain is updated
+# only with RUST_UPDATE=yes in deploy.env, because a new compiler means a full rebuild.
 set -euo pipefail
 
 say() { printf '\n\033[1m-- %s\033[0m\n' "$*"; }
@@ -15,6 +17,7 @@ DOMAIN="$(sed -n 's/^DOMAIN=//p' "$here/deploy.env")"
 SIGNUP="$(sed -n 's/^SIGNUP=//p' "$here/deploy.env")"
 LE_EMAIL="$(sed -n 's/^LE_EMAIL=//p' "$here/deploy.env")"
 COMMIT="$(sed -n 's/^COMMIT=//p' "$here/deploy.env")"
+RUST_UPDATE="$(sed -n 's/^RUST_UPDATE=//p' "$here/deploy.env")"
 [[ "$DOMAIN" =~ ^[a-z0-9.-]+$ ]] || die "bad DOMAIN in deploy.env"
 case "$SIGNUP" in open | invite | closed) ;; *) die "bad SIGNUP in deploy.env" ;; esac
 [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "bad COMMIT in deploy.env"
@@ -50,7 +53,7 @@ say "Packages (Debian): build tools, nginx, certbot, msmtp, sqlite3, automatic s
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends build-essential pkg-config libssl-dev ca-certificates curl \
-  nginx certbot msmtp sqlite3 unattended-upgrades
+  nginx certbot msmtp sqlite3 rsync unattended-upgrades
 systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
 
 say "Users: costorah runs the server, costorah-build builds it"
@@ -70,16 +73,22 @@ if [ -x "$BIN" ] && [ "$deployed" = "$COMMIT" ] && [ "${FORCE_BUILD:-no}" != yes
 else
   say "Rust toolchain for costorah-build"
   if [ -x /opt/costorah-build/.cargo/bin/rustup ]; then
-    as_build rustup update stable
+    if [ "$RUST_UPDATE" = yes ]; then as_build rustup update stable; else echo "installed; kept as it is (RUST_UPDATE=yes updates it, then everything is rebuilt)"; fi
   else
     as_build bash -c 'cd /opt/costorah-build && curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable'
   fi
   say "Building costorah-cloud from commit ${COMMIT:0:12}"
-  rm -rf /opt/costorah-build/src
-  install -d -o costorah-build -g costorah-build /opt/costorah-build/src
+  # unpack into a fresh folder, then copy over only the files whose content changed: cargo decides what to
+  # recompile from file times, and the build folder (/opt/costorah-build/src/target) stays between runs
+  rm -rf /opt/costorah-build/incoming
+  install -d -o costorah-build -g costorah-build /opt/costorah-build/incoming /opt/costorah-build/src
   install -m 0644 -o costorah-build -g costorah-build "$here/costorah-src.tar.gz" /opt/costorah-build/costorah-src.tar.gz
-  as_build tar -xzf /opt/costorah-build/costorah-src.tar.gz -C /opt/costorah-build/src
+  as_build tar -xzf /opt/costorah-build/costorah-src.tar.gz -C /opt/costorah-build/incoming
+  as_build rsync -rlp --checksum --delete --exclude=/target/ /opt/costorah-build/incoming/ /opt/costorah-build/src/
+  rm -rf /opt/costorah-build/incoming
+  started=$SECONDS
   as_build bash -c 'cd /opt/costorah-build/src && cargo build --release --locked -p costorah-cloud'
+  echo "built in $(((SECONDS - started) / 60)) min $(((SECONDS - started) % 60)) s"
   install -m 0755 -o root -g root /opt/costorah-build/src/target/release/costorah-cloud "$BIN.new"
   mv -f "$BIN.new" "$BIN"
   install -d /usr/local/lib/costorah
@@ -172,9 +181,10 @@ UNIT
 systemctl daemon-reload
 systemctl enable costorah-cloud >/dev/null 2>&1
 systemctl restart costorah-cloud
-for _ in $(seq 1 20); do
-  curl -fsS -o /dev/null http://127.0.0.1:8787/v1/server-key && break
+# the server needs a moment to open its port; ask quietly until it answers, then once more out loud
+for _ in $(seq 1 30); do
   sleep 1
+  curl -fs -o /dev/null http://127.0.0.1:8787/v1/server-key 2>/dev/null && break
 done
 curl -fsS -o /dev/null http://127.0.0.1:8787/v1/server-key || { journalctl -u costorah-cloud -n 30 --no-pager; die "the server did not start"; }
 echo "server answers on 127.0.0.1:8787"
