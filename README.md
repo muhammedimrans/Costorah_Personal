@@ -176,6 +176,8 @@ SHA-256, put `aineb-agent` in `~/.local/bin` (`COSTORAH_BIN_DIR` to change) and 
 the agent outside npm's folders, so hooks keep working after npm cleans its cache. A Homebrew formula and `.deb`
 files are attached to each release too. `aineb-agent update` installs newer signed releases; with
 `"auto_update": true` in `config.json` the service does it on its own and restarts.
+An agent built from a checkout instead updates with `scripts/update-agent.sh` (pull, build, restart the service,
+`doctor`); the cloud on Google Cloud updates with `deploy/gcp/update.sh` ([deploy/gcp](deploy/gcp/README.md)).
 
 ## Costorah Cloud (optional)
 

@@ -61,8 +61,38 @@ write access only to `/var/lib/costorah`). Automatic Debian security updates sta
    build takes 10 to 20 minutes on an `e2-small`.
 5. Open `https://app.costorah.com`. You should see the Costorah sign-in page.
 
-Run the same command again at any time: it keeps what exists, and after `git pull` it deploys the new commit
-(it rebuilds only when the commit changed).
+## Update after a change
+
+When a change to the cloud server is merged into main, run this in Cloud Shell, in the checkout you deployed from:
+
+```sh
+cd Costorah_Personal
+deploy/gcp/update.sh                                  # after the first update
+PROJECT_ID=costorah-personal deploy/gcp/update.sh     # the first time (or if Cloud Shell's home folder was reset)
+```
+
+`update.sh` pulls main and runs `deploy.sh --update`, which creates nothing in Google Cloud and leaves the IP, disk,
+DNS, certificate, database, signing key, `/etc/costorah/cloud.env` and mail settings alone. It sends the code to the
+VM, rebuilds, and restarts the server, which keeps answering until the restart (a few seconds). The project, zone and
+domain are remembered in `~/.config/costorah/gcp-deploy.env` in Cloud Shell after each successful run.
+
+The build folder on the VM is kept between runs and only files whose content changed are copied in, so an update
+recompiles only the Costorah crates that changed, not the dependencies. On a fast machine that took 9 seconds against
+87 for a full build; on the `e2-small` expect a couple of minutes instead of the first build's ~20 (an estimate). A
+new Rust compiler forces a full rebuild, so the compiler on the VM is only updated when you ask:
+`RUST_UPDATE=yes deploy/gcp/update.sh`.
+
+Only cloud server changes need this. The website (`site/`) goes out through Cloudflare Pages on merge, and laptops
+update the agent themselves (below).
+
+Running `deploy.sh` without `--update` is also safe: it keeps everything that exists and deploys the current commit.
+
+### Updating the agent on a laptop or VM
+
+Built from a checkout of this repository: `scripts/update-agent.sh` in that checkout pulls main, builds
+`aineb-agent`, puts it where the login service runs it from, restarts the service (systemd `--user` on Linux,
+launchd on macOS) and runs `aineb-agent doctor`. Installed from a release (the one-line installer, `npx costorah`,
+Homebrew or the `.deb`): `aineb-agent update` gets the newest signed release.
 
 ## Cloudflare DNS for app.costorah.com
 

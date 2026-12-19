@@ -38,7 +38,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           for f in scripts/*.sh packaging/*/*.sh packaging/macos/extensions/build.sh deploy/*/*.sh; do bash -n "$f"; done
-          shellcheck deploy/gcp/*.sh
+          shellcheck deploy/gcp/*.sh scripts/update-agent.sh
           sh -n scripts/install.sh
           shellcheck -s sh scripts/install.sh
           shellcheck scripts/test-install.sh
