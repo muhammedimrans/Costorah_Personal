@@ -16,7 +16,7 @@ self.addEventListener("push", (e) => {
         else { title = "Costorah"; body = "Nothing is waiting any more."; }
       }
     } catch (_) {}
-    await self.registration.showNotification(title, { body, tag: "costorah-approval", renotify: true, requireInteraction: true, icon: "/icon.svg" });
+    await self.registration.showNotification(title, { body, tag: "costorah-approval", renotify: true, requireInteraction: true, icon: "/icon-192.png", badge: "/badge-96.png" });
   })());
 });
 self.addEventListener("notificationclick", (e) => {
