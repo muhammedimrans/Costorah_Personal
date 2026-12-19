@@ -10,6 +10,9 @@ pub const APP_CSS: &str = include_str!("web/app.css");
 pub const SW_JS: &str = include_str!("web/sw.js");
 pub const MANIFEST: &str = include_str!("web/manifest.webmanifest");
 pub const ICON: &str = include_str!("web/icon.svg");
+/// Outfit (SIL Open Font License 1.1, see web/OUTFIT-OFL.txt), the typeface of the Costorah consoles. Served from
+/// here so the page keeps its `default-src 'self'` policy.
+pub const FONT: &[u8] = include_bytes!("web/outfit.woff2");
 
 pub async fn index() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], INDEX)
@@ -28,4 +31,7 @@ pub async fn manifest() -> impl IntoResponse {
 }
 pub async fn icon() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/svg+xml")], ICON)
+}
+pub async fn font() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "font/woff2")], FONT)
 }

@@ -457,7 +457,7 @@ async fn phone_approvals_and_remote_kill() {
 #[tokio::test]
 async fn phone_pages_are_served() {
     let mut t = T::new();
-    for (path, ct) in [("/sw.js", "javascript"), ("/manifest.webmanifest", "manifest"), ("/icon.svg", "svg"), ("/approve", "html")] {
+    for (path, ct) in [("/sw.js", "javascript"), ("/manifest.webmanifest", "manifest"), ("/icon.svg", "svg"), ("/approve", "html"), ("/fonts/outfit.woff2", "font/woff2")] {
         let res = t.app.clone().oneshot(Request::builder().uri(path).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK, "{path}");
         assert!(res.headers()["content-type"].to_str().unwrap().contains(ct), "{path}");

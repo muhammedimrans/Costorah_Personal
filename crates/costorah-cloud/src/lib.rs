@@ -1156,6 +1156,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/sw.js", get(web::sw_js))
         .route("/manifest.webmanifest", get(web::manifest))
         .route("/icon.svg", get(web::icon))
+        .route("/fonts/outfit.woff2", get(web::font))
         .merge(phone::routes())
         .merge(billing::routes())
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
