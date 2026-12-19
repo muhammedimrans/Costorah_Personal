@@ -2,6 +2,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 const b64u = {
   dec(s) {
     s = s.replace(/-/g, "+").replace(/_/g, "/");
@@ -15,10 +16,13 @@ const b64u = {
   },
 };
 
+let toastTimer = null;
 function say(text, err) {
   const m = $("msg");
   m.textContent = text || "";
-  m.className = err ? "err" : "";
+  m.className = "toast" + (err ? " err" : "");
+  clearTimeout(toastTimer);
+  if (text) toastTimer = setTimeout(() => { m.textContent = ""; }, err ? 9000 : 5000);
 }
 
 async function api(method, path, body) {
@@ -32,6 +36,20 @@ async function api(method, path, body) {
   try { v = await r.json(); } catch (_) {}
   if (!r.ok) { const e = new Error(v.error || ("HTTP " + r.status)); e.status = r.status; throw e; }
   return v;
+}
+
+// A small helper to build elements: el("li", {class: "x"}, "text", child, ...). Text is always set as text.
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const k of kids) if (k !== null && k !== undefined && k !== false) e.append(k instanceof Node ? k : String(k));
+  return e;
 }
 
 // WebAuthn JSON (base64url) <-> browser objects
@@ -73,16 +91,74 @@ function deviceName() {
   return "This device";
 }
 
+// ---------- theme: follows the device until the person picks one ----------
+
+function applyTheme(t) {
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+}
+function currentTheme() {
+  const t = document.documentElement.dataset.theme;
+  if (t) return t;
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+function toggleTheme() {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  applyTheme(next);
+  try { localStorage.setItem("costorah-theme", next); } catch (_) {}
+}
+try { applyTheme(localStorage.getItem("costorah-theme")); } catch (_) {}
+
+// ---------- page state ----------
+
 let me = null;
+let policy = null;          // what the server has: {rules, limits, version}
+let billing = null;
+let pushOn = false;         // this browser has a push subscription
+let formsLoaded = false;    // the rule and limit forms show a policy from the server (edits compare against it)
+const ONLINE_SECS = 180;    // laptops check in every minute; three missed check-ins reads as offline
 
 function show(id) {
   for (const s of ["welcome", "device", "home"]) $(s).hidden = s !== id;
 }
 
+const VIEWS = ["overview", "approvals", "laptops", "rules", "account"];
+function currentView() {
+  if (location.pathname === "/approve" && !location.hash) return "approvals";
+  const m = /^#\/([a-z]+)/.exec(location.hash);
+  return m && VIEWS.includes(m[1]) ? m[1] : "overview";
+}
+function showView() {
+  const v = currentView();
+  if (v !== "rules" && policyDirty()) {
+    // keep unsaved edits visible rather than losing them on a tab switch
+    say("You have unsaved changes to your rules. Save or undo them first.", true);
+    location.hash = "#/rules";
+    return;
+  }
+  for (const s of $$("[data-view]")) s.hidden = s.dataset.view !== v;
+  for (const a of $$("[data-nav]")) {
+    if (a.dataset.nav === v) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  const tab = document.querySelector('.tabs [aria-current="page"]');
+  if (tab && tab.scrollIntoView) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function greeting(email) {
+  const h = new Date().getHours();
+  const part = h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  const n = (email || "").split("@")[0].split(/[._+-]/)[0];
+  return n ? part + ", " + n.charAt(0).toUpperCase() + n.slice(1) : part;
+}
+
+function loginCommand() {
+  return "aineb-agent login --server " + location.origin;
+}
+
 async function refresh() {
   try { me = await api("GET", "/v1/me"); } catch (_) { me = null; }
-  $("who").textContent = me ? me.email : "";
-  $("logout").hidden = !me;
+  for (const w of $$("[data-who]")) w.textContent = me ? me.email : "";
   const onDevicePage = location.pathname === "/device";
   if (!me) { show("welcome"); return; }
   if (onDevicePage) {
@@ -92,46 +168,152 @@ async function refresh() {
     return;
   }
   show("home");
-  $("origin").textContent = location.origin;
+  showView();
+  $("greeting").textContent = greeting(me.email);
+  for (const c of $$("[data-login-cmd]")) c.textContent = loginCommand();
   renderDevices(me.devices);
-  const pk = $("passkeys");
-  pk.replaceChildren();
-  for (const p of me.passkeys) {
-    const li = document.createElement("li");
-    li.textContent = p.name + " (added " + new Date(p.created_at * 1000).toLocaleDateString() + ")";
-    pk.append(li);
-  }
-  const pol = await api("GET", "/v1/policy");
-  $("rules").value = JSON.stringify(pol.rules || [], null, 2);
-  $("limits").value = JSON.stringify(pol.limits || [], null, 2);
-  $("policy-version").textContent = "version " + pol.version;
+  renderPasskeys(me.passkeys);
+  await checkPush();
+  renderSetup();
+  try {
+    policy = await api("GET", "/v1/policy");
+    if (!policyDirty()) loadPolicyIntoForms(policy);
+    renderRuleSummary();
+  } catch (e) { say(e.message, true); }
   loadApprovals();
-  const u = await api("GET", "/v1/usage");
-  $("usage").textContent = u.devices + " devices (" + u.devices_active_7d + " seen this week), " + u.passkeys + " passkeys.";
+  try {
+    const u = await api("GET", "/v1/usage");
+    $("usage").textContent = u.devices + " laptops (" + u.devices_active_7d + " seen this week), " + u.passkeys + " passkeys.";
+  } catch (_) {}
   loadBilling();
 }
+
+// ---------- laptops ----------
+
+function isOnline(d) {
+  return !!d.last_seen && Date.now() / 1000 - d.last_seen < ONLINE_SECS;
+}
+function seenText(d) {
+  if (!d.last_seen) return "never seen";
+  if (isOnline(d)) return "online now";
+  return "last seen " + new Date(d.last_seen * 1000).toLocaleString();
+}
+
+function renderDevices(list) {
+  const ul = $("devices");
+  ul.replaceChildren();
+  if (!list.length) ul.append(el("li", { class: "empty" }, "No laptops yet. Run the command below on your laptop to connect it."));
+  for (const d of list) {
+    const dot = el("span", { class: "dot" + (d.paused ? " paused" : isOnline(d) ? " on" : ""), title: d.paused ? "paused" : seenText(d) });
+    const txt = el("div", { class: "txt" },
+      el("span", { class: "name", text: d.name }),
+      el("span", { class: "sub", text: d.platform + " · " + seenText(d) + (d.paused ? " · paused" : "") }),
+      el("span", { class: "sub mono", text: "key " + d.fingerprint }));
+    const ren = el("button", { type: "button", class: "btn btn-quiet", text: "Rename", onclick: async () => {
+      const n = prompt("New name", d.name);
+      if (n) { try { await api("PATCH", "/v1/devices/" + encodeURIComponent(d.id), { name: n }); } catch (e) { say(e.message, true); } refresh(); }
+    } });
+    const pause = el("button", { type: "button", class: "btn btn-quiet", text: d.paused ? "Resume" : "Pause", onclick: async () => {
+      try { await api("PATCH", "/v1/devices/" + encodeURIComponent(d.id), { paused: !d.paused }); } catch (e) { say(e.message, true); }
+      refresh();
+    } });
+    const rm = el("button", { type: "button", class: "btn btn-quiet danger", text: "Remove", onclick: async () => {
+      if (confirm("Remove " + d.name + " from your account? It keeps its local protection.")) {
+        try { await api("DELETE", "/v1/devices/" + encodeURIComponent(d.id)); } catch (e) { say(e.message, true); }
+        refresh();
+      }
+    } });
+    ul.append(el("li", {}, dot, txt, el("div", { class: "acts" }, ren, pause, rm)));
+  }
+
+  // overview card and the side menu
+  const ov = $("ov-laptops");
+  ov.replaceChildren();
+  if (!list.length) ov.append(el("li", { class: "empty" }, "No laptops yet. Step 1 above connects one."));
+  for (const d of list.slice(0, 4)) {
+    ov.append(el("li", {},
+      el("span", { class: "dot" + (d.paused ? " paused" : isOnline(d) ? " on" : "") }),
+      el("span", { class: "txt" }, el("span", { class: "name", text: d.name }), el("span", { class: "sub", text: seenText(d) + (d.paused ? " · paused" : "") }))));
+  }
+  if (list.length > 4) ov.append(el("li", { class: "empty" }, "and " + (list.length - 4) + " more"));
+  const online = list.filter((d) => isOnline(d) && !d.paused).length;
+  $("ov-online").textContent = String(online);
+  $("ov-online-sub").textContent = list.length ? "of " + list.length + (list.length === 1 ? " laptop" : " laptops") + " on your account" : "Connect a laptop to start";
+  for (const b of $$("[data-online-big]")) b.textContent = list.length ? online + " of " + list.length + " online" : "No laptops yet";
+  for (const b of $$("[data-online-bar]")) b.style.width = (list.length ? (100 * online) / list.length : 0) + "%";
+}
+
+function renderPasskeys(list) {
+  const pk = $("passkeys");
+  pk.replaceChildren();
+  for (const p of list) {
+    pk.append(el("li", {}, el("span", { class: "txt" },
+      el("span", { class: "name", text: p.name }),
+      el("span", { class: "sub", text: "added " + new Date(p.created_at * 1000).toLocaleDateString() }))));
+  }
+}
+
+// ---------- setup checklist ----------
+
+async function checkPush() {
+  pushOn = false;
+  try {
+    if ("serviceWorker" in navigator && "PushManager" in window) {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      pushOn = !!(reg && (await reg.pushManager.getSubscription()));
+    }
+  } catch (_) {}
+}
+
+function renderSetup() {
+  const steps = [
+    ["step-laptop", me.devices.length > 0],
+    ["step-phone", pushOn],
+    ["step-passkey", me.passkeys.length > 1],
+  ];
+  let done = 0;
+  for (const [id, ok] of steps) { $(id).classList.toggle("done", ok); if (ok) done++; }
+  $("setup-count").textContent = done + " of " + steps.length + " done";
+  $("setup-bar").style.width = (100 * done) / steps.length + "%";
+  $("setup").hidden = done === steps.length;
+}
+
+// ---------- plan ----------
 
 const PLAN_NAMES = { free: "Free", pro: "Pro", power: "Power", unlimited: "Self-hosted" };
 
 async function loadBilling() {
   let b;
   try { b = await api("GET", "/v1/billing"); } catch (_) { return; }
+  billing = b;
+  const phoneNote = $$("[data-phone-plan]");
   if (!b.enabled) {
     $("plan").textContent = "This server has no billing set up, so every feature is on.";
     $("plan-buttons").hidden = true;
+    $("ov-plan").textContent = "All features";
+    $("ov-plan-sub").textContent = "No billing on this server";
+    $("ov-plan-text").textContent = "Phone approvals and every laptop limit are on.";
+    for (const n of phoneNote) n.hidden = true;
     return;
   }
-  let t = (PLAN_NAMES[b.plan] || b.plan) + " plan: " + b.devices.used + " of " + b.devices.limit + " laptops";
+  const name = PLAN_NAMES[b.plan] || b.plan;
+  let t = name + " plan: " + b.devices.used + " of " + b.devices.limit + " laptops";
   t += b.phone ? ", phone approvals on." : ". Phone approvals come with Pro.";
   if (b.status === "past_due") t += " Your last payment did not go through; Stripe will try again.";
   if (b.until && b.plan !== "free") t += " Renews or ends " + new Date(b.until * 1000).toLocaleDateString() + ".";
   if (b.test_mode) t += " (Test mode: no real charges.)";
   $("plan").textContent = t;
   $("plan-buttons").hidden = false;
-  $("buy-pro").hidden = b.plan !== "free";
+  $("buy-pro").hidden = b.plan !== "free" || !(b.offered || []).includes("pro");
   $("buy-power").hidden = b.plan !== "free" || !(b.offered || []).includes("power");
-  $("buy-pro").hidden = $("buy-pro").hidden || !(b.offered || []).includes("pro");
   $("manage-billing").hidden = !b.can_manage;
+  $("ov-plan").textContent = name;
+  $("ov-plan-sub").textContent = b.test_mode ? "Test mode" : b.status === "past_due" ? "Payment did not go through" : "Your plan";
+  $("ov-plan-text").textContent = b.devices.used + " of " + b.devices.limit + " laptops used. " + (b.phone ? "Phone approvals are on." : "Phone approvals come with Pro.");
+  for (const n of phoneNote) {
+    n.hidden = !!b.phone;
+    n.textContent = "Phone approvals come with the Pro plan. Alerts still tell you when a laptop asks.";
+  }
 }
 
 async function goTo(path, body) {
@@ -141,26 +323,7 @@ async function goTo(path, body) {
   } catch (e) { say(e.message, true); }
 }
 
-function renderDevices(list) {
-  const ul = $("devices");
-  ul.replaceChildren();
-  if (!list.length) { const li = document.createElement("li"); li.textContent = "No laptops yet."; ul.append(li); }
-  for (const d of list) {
-    const li = document.createElement("li");
-    const t = document.createElement("span");
-    t.className = "grow";
-    const seen = d.last_seen ? "seen " + new Date(d.last_seen * 1000).toLocaleString() : "never seen";
-    t.textContent = d.name + " · " + d.platform + " · " + seen + (d.paused ? " · paused" : "") + " · key " + d.fingerprint;
-    const ren = document.createElement("button"); ren.className = "link"; ren.textContent = "Rename";
-    ren.onclick = async () => { const n = prompt("New name", d.name); if (n) { await api("PATCH", "/v1/devices/" + encodeURIComponent(d.id), { name: n }); refresh(); } };
-    const pause = document.createElement("button"); pause.className = "link"; pause.textContent = d.paused ? "Resume" : "Pause";
-    pause.onclick = async () => { await api("PATCH", "/v1/devices/" + encodeURIComponent(d.id), { paused: !d.paused }); refresh(); };
-    const rm = document.createElement("button"); rm.className = "link"; rm.textContent = "Remove";
-    rm.onclick = async () => { if (confirm("Remove " + d.name + " from your account? It keeps its local protection.")) { await api("DELETE", "/v1/devices/" + encodeURIComponent(d.id)); refresh(); } };
-    li.append(t, ren, pause, rm);
-    ul.append(li);
-  }
-}
+// ---------- sign in, sign up, connect a laptop ----------
 
 async function signIn(ev) {
   ev.preventDefault();
@@ -208,6 +371,7 @@ async function signUpCode(ev) {
     const cred = await navigator.credentials.create(creationOptions(s.options));
     await api("POST", "/v1/signup/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
     say("Account created.");
+    location.hash = "#/overview";
     await refresh();
   } catch (e) { say(e.message, true); }
 }
@@ -232,18 +396,6 @@ async function answerDevice(approve) {
   } catch (e) { say(e.message, true); }
 }
 
-async function savePolicy() {
-  say("");
-  let rules, limits;
-  try { rules = JSON.parse($("rules").value || "[]"); limits = JSON.parse($("limits").value || "[]"); }
-  catch (e) { say("Rules and limits must be JSON lists: " + e.message, true); return; }
-  try {
-    const r = await api("PUT", "/v1/policy", { rules, limits });
-    $("policy-version").textContent = "version " + r.version;
-    say("Saved. Your devices pick it up within a minute.");
-  } catch (e) { say(e.message, true); }
-}
-
 async function addPasskey() {
   try {
     const s = await api("POST", "/v1/passkeys/start", {});
@@ -252,6 +404,261 @@ async function addPasskey() {
     say("Passkey added.");
     refresh();
   } catch (e) { say(e.message, true); }
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); say("Copied."); }
+  catch (_) { say("Copy did not work here. Select the text and copy it yourself.", true); }
+}
+
+// ---------- rules and spending limits ----------
+//
+// The forms build the same JSON the server always took ({rules, limits}); nothing about the API changes. A rule's
+// "match" is a regular expression. "contains" writes the typed text with every special character escaped, so
+// "prod-db.example.com" matches only that text; "matches pattern" passes the pattern as typed.
+
+const TOOLS = [
+  ["*", "Any tool"],
+  ["Bash", "Shell commands"],
+  ["Read", "Reading files"],
+  ["Write", "Writing files"],
+  ["Edit", "Editing files"],
+  ["WebFetch", "Fetching web pages"],
+  ["WebSearch", "Web searches"],
+  ["mcp__*", "Any MCP tool"],
+  ["", "Another tool…"],
+];
+const SUBJECT = { Bash: "the command", Read: "the file path", Write: "the file path", Edit: "the file path", WebFetch: "the web address", WebSearch: "the search" };
+const ACTIONS = [["deny", "Block"], ["ask", "Ask me first"], ["allow", "Allow without asking"]];
+const LIMIT_TOOLS = [["mcp__stripe__*", "Stripe tools"], ["*", "Any tool"], ["", "Another tool…"]];
+
+const RULE_PRESETS = [
+  ["Ask before git push", { tool: "Bash", match: "^git push\\b", action: "ask", reason: "Check pushes before they leave the laptop" }],
+  ["Ask before publishing packages", { tool: "Bash", match: "\\b(npm|pnpm|yarn|cargo) publish\\b", action: "ask", reason: "Publishing is public and hard to undo" }],
+  ["Ask before terraform apply or kubectl delete", { tool: "Bash", match: "\\b(terraform (apply|destroy)|kubectl delete)\\b", action: "ask", reason: "Changes real infrastructure" }],
+  ["Block .env files", { tool: "*", match: "(^|[\\s/\"'])\\.env(\\.[a-z]+)?\\b", action: "deny", reason: "Keep secrets away from agents" }],
+  ["Ask before any Stripe action", { tool: "mcp__stripe__*", action: "ask", reason: "Money moves" }],
+];
+const LIMIT_PRESETS = [
+  ["Stripe: 5 per payment, 20 a day", { tool: "mcp__stripe__*", per_call: 5, per_day: 20, currency: "USD", minor_units: true }],
+  ["Any tool: 10 per payment, 50 a day", { tool: "*", per_call: 10, per_day: 50, currency: "USD" }],
+];
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// The plain text a pattern stands for, if it is only escaped text; null if it uses pattern features.
+function plainText(p) {
+  let out = "";
+  for (let i = 0; i < p.length; i++) {
+    const c = p[i];
+    if (c === "\\") { const n = p[i + 1]; if (n === undefined || !/[.*+?^${}()|[\]\\]/.test(n)) return null; out += n; i++; }
+    else if (/[.*+?^${}()|[\]]/.test(c)) return null;
+    else out += c;
+  }
+  return out;
+}
+
+function options(select, list, value) {
+  for (const [v, label] of list) select.append(el("option", { value: v, text: label }));
+  select.value = value;
+}
+
+function ruleRow(r) {
+  const known = TOOLS.some(([v]) => v && v === r.tool);
+  const action = el("select", { "aria-label": "What to do" });
+  options(action, ACTIONS, r.action || "deny");
+  const tool = el("select", { "aria-label": "Which tool" });
+  options(tool, TOOLS, known ? r.tool : (r.tool ? "" : "Bash"));
+  const other = el("input", { placeholder: "Exact tool name, or a prefix ending in *", value: known ? "" : (r.tool || ""), spellcheck: "false", autocapitalize: "off" });
+  const plain = r.match === undefined || r.match === "" ? "" : plainText(r.match);
+  const mode = el("select", { "aria-label": "How to match" });
+  options(mode, [["contains", "contains"], ["pattern", "matches pattern"]], plain === null ? "pattern" : "contains");
+  const text = el("input", { value: plain === null ? r.match : plain, spellcheck: "false", autocapitalize: "off", autocomplete: "off" });
+  const reason = el("input", { placeholder: "Why (shown to the agent and in the log)", value: r.reason || "" });
+  const rm = el("button", { type: "button", class: "icon-btn rm", "aria-label": "Remove this rule" });
+  rm.innerHTML = '<svg class="ic"><use href="#i-x"/></svg>';
+  const otherLabel = el("label", { class: "full" }, "Tool name", other);
+  const textLabel = el("label", { class: "wide" }, el("span", {}), text);
+  const row = el("div", { class: "rule-row" },
+    el("label", {}, "Do this", action),
+    el("label", {}, "For", tool),
+    el("label", {}, "When", mode),
+    textLabel,
+    rm,
+    otherLabel,
+    el("label", { class: "full" }, "Reason (optional)", reason));
+  const sync = () => {
+    otherLabel.hidden = tool.value !== "";
+    const subj = SUBJECT[tool.value] || "what the call acts on";
+    textLabel.firstChild.textContent = mode.value === "contains" ? subj + " contains" : subj + " matches";
+    text.placeholder = mode.value === "contains" ? "Leave empty for every call" : "A regular expression";
+  };
+  tool.addEventListener("change", sync);
+  mode.addEventListener("change", sync);
+  rm.addEventListener("click", () => { row.remove(); policyChanged(); });
+  row.addEventListener("input", policyChanged);
+  row.addEventListener("change", policyChanged);
+  row.read = () => {
+    const t = tool.value === "" ? other.value.trim() : tool.value;
+    const out = { tool: t, action: action.value };
+    const v = text.value;
+    if (v.trim() !== "") out.match = mode.value === "contains" ? escapeRe(v) : v;
+    if (reason.value.trim()) out.reason = reason.value.trim();
+    return out;
+  };
+  sync();
+  return row;
+}
+
+function limitRow(l) {
+  const known = LIMIT_TOOLS.some(([v]) => v && v === l.tool);
+  const tool = el("select", { "aria-label": "Which tool" });
+  options(tool, LIMIT_TOOLS, known ? l.tool : (l.tool ? "" : "mcp__stripe__*"));
+  const other = el("input", { placeholder: "Exact tool name, or a prefix ending in *", value: known ? "" : (l.tool || ""), spellcheck: "false", autocapitalize: "off" });
+  const perCall = el("input", { type: "number", min: "0", step: "any", inputmode: "decimal", value: l.per_call ?? "" });
+  const perDay = el("input", { type: "number", min: "0", step: "any", inputmode: "decimal", value: l.per_day ?? "" });
+  const cur = el("input", { maxlength: "3", value: l.currency || "USD", autocapitalize: "characters", spellcheck: "false" });
+  const cents = el("input", { type: "checkbox" });
+  cents.checked = !!l.minor_units;
+  const rm = el("button", { type: "button", class: "icon-btn rm", "aria-label": "Remove this limit" });
+  rm.innerHTML = '<svg class="ic"><use href="#i-x"/></svg>';
+  const otherLabel = el("label", { class: "full" }, "Tool name", other);
+  const row = el("div", { class: "limit-row" },
+    el("label", {}, "For", tool),
+    el("label", {}, "Most per payment", perCall),
+    el("label", {}, "Most per day", perDay),
+    el("label", { class: "cur" }, "Currency", cur),
+    rm,
+    otherLabel,
+    el("label", { class: "full check" }, cents, "This tool sends amounts in cents (Stripe does)"));
+  const sync = () => { otherLabel.hidden = tool.value !== ""; };
+  tool.addEventListener("change", sync);
+  rm.addEventListener("click", () => { row.remove(); policyChanged(); });
+  row.addEventListener("input", policyChanged);
+  row.addEventListener("change", policyChanged);
+  row.read = () => {
+    const out = { tool: tool.value === "" ? other.value.trim() : tool.value, per_call: Number(perCall.value), per_day: Number(perDay.value) };
+    if (perCall.value === "") out.per_call = NaN;
+    if (perDay.value === "") out.per_day = NaN;
+    if (cur.value.trim()) out.currency = cur.value.trim().toUpperCase();
+    if (cents.checked) out.minor_units = true;
+    return out;
+  };
+  sync();
+  return row;
+}
+
+function emptyNote(text) { return el("p", { class: "empty", text }); }
+
+function renderRows() {
+  for (const [box, cls, note] of [[$("rule-rows"), "rule-row", "No rules yet. Your laptops still use their built-in protection."], [$("limit-rows"), "limit-row", "No spending limits yet."]]) {
+    const has = box.querySelector("." + cls);
+    const n = box.querySelector(".empty");
+    if (!has && !n) box.append(emptyNote(note));
+    if (has && n) n.remove();
+  }
+}
+
+function loadPolicyIntoForms(p) {
+  formsLoaded = true;
+  $("rule-rows").replaceChildren(...(p.rules || []).map(ruleRow));
+  $("limit-rows").replaceChildren(...(p.limits || []).map(limitRow));
+  renderRows();
+  $("policy-json").value = JSON.stringify({ rules: p.rules || [], limits: p.limits || [] }, null, 2);
+  setPolicyState();
+}
+
+// Rules and limits with their fields in one order, so a saved policy and the same policy read back from the forms
+// compare equal.
+function canon(p) {
+  const pick = (o, keys) => { const r = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; };
+  return {
+    rules: (p.rules || []).map((r) => pick(r, ["tool", "match", "action", "reason"])),
+    limits: (p.limits || []).map((l) => pick(l, ["tool", "per_call", "per_day", "currency", "minor_units"])),
+  };
+}
+
+function readForms() {
+  return canon({
+    rules: $$("#rule-rows .rule-row").map((r) => r.read()),
+    limits: $$("#limit-rows .limit-row").map((r) => r.read()),
+  });
+}
+
+function policyDirty() {
+  if (!policy || !formsLoaded) return false;
+  const now = readForms();
+  return JSON.stringify(canon(now)) !== JSON.stringify(canon(policy));
+}
+
+function setPolicyState() {
+  const dirty = policyDirty();
+  $("discard-policy").hidden = !dirty;
+  document.querySelector(".savebar").classList.toggle("dirty", dirty);
+  $("policy-state").textContent = dirty ? "Unsaved changes" : policy ? "Saved · version " + policy.version : "";
+}
+
+function policyChanged() {
+  renderRows();
+  setPolicyState();
+  $("policy-json").value = JSON.stringify(readForms(), null, 2);
+}
+
+function checkPolicy(p) {
+  for (const [i, r] of p.rules.entries()) {
+    if (!r.tool) return "Rule " + (i + 1) + ": type a tool name.";
+    if (r.match !== undefined) { try { new RegExp(r.match); } catch (e) { return "Rule " + (i + 1) + ": the pattern does not work (" + e.message + ")."; } }
+  }
+  for (const [i, l] of p.limits.entries()) {
+    if (!l.tool) return "Limit " + (i + 1) + ": type a tool name.";
+    if (!Number.isFinite(l.per_call) || l.per_call < 0 || !Number.isFinite(l.per_day) || l.per_day < 0) return "Limit " + (i + 1) + ": give both amounts as numbers of 0 or more.";
+    if (l.currency && !/^[A-Z]{3}$/.test(l.currency)) return "Limit " + (i + 1) + ": the currency is a 3-letter code, like USD or INR.";
+  }
+  return null;
+}
+
+async function savePolicy() {
+  say("");
+  const p = readForms();
+  const problem = checkPolicy(p);
+  if (problem) { say(problem, true); return; }
+  try {
+    const r = await api("PUT", "/v1/policy", p);
+    policy = { rules: p.rules, limits: p.limits, version: r.version };
+    loadPolicyIntoForms(policy);
+    renderRuleSummary();
+    say("Saved. Your laptops pick it up within a minute.");
+  } catch (e) { say(e.message, true); }
+}
+
+function useJson() {
+  let v;
+  try { v = JSON.parse($("policy-json").value || "{}"); } catch (e) { say("That is not valid JSON: " + e.message, true); return; }
+  if (Array.isArray(v)) v = { rules: v };
+  if (!v || typeof v !== "object" || (v.rules && !Array.isArray(v.rules)) || (v.limits && !Array.isArray(v.limits))) {
+    say("Use an object with a rules list and a limits list.", true);
+    return;
+  }
+  $("rule-rows").replaceChildren(...(v.rules || []).map(ruleRow));
+  $("limit-rows").replaceChildren(...(v.limits || []).map(limitRow));
+  policyChanged();
+  say("Put into the forms. Press Save to keep it.");
+}
+
+function renderRuleSummary() {
+  const rules = (policy && policy.rules) || [];
+  const limits = (policy && policy.limits) || [];
+  $("ov-rules").textContent = String(rules.length);
+  $("ov-rules-word").textContent = rules.length === 1 ? "rule" : "rules";
+  const chips = $("ov-rule-chips");
+  chips.replaceChildren();
+  const count = (a) => rules.filter((r) => r.action === a).length;
+  if (count("deny")) chips.append(el("span", { class: "chip chip-red", text: count("deny") + " block" }));
+  if (count("ask")) chips.append(el("span", { class: "chip chip-orange", text: count("ask") + " ask first" }));
+  if (count("allow")) chips.append(el("span", { class: "chip chip-lime", text: count("allow") + " allow" }));
+  chips.append(el("span", { class: "chip", text: limits.length + (limits.length === 1 ? " spending limit" : " spending limits") }));
+  $("ov-rules-text").textContent = rules.length || limits.length
+    ? "Saved as version " + policy.version + ". Laptops pick up changes within a minute."
+    : "None yet, and that is fine: the built-in rules already block things like reading SSH keys or rm -rf ~.";
 }
 
 // ---------- phone control (Phase 4) ----------
@@ -274,42 +681,63 @@ async function passkeySign(challenge, rpId, credentials) {
 
 function ago(t) {
   const s = Math.max(0, Math.round(Date.now() / 1000 - t));
-  return s < 90 ? s + " s ago" : Math.round(s / 60) + " min ago";
+  if (s < 90) return s + " s ago";
+  if (s < 5400) return Math.round(s / 60) + " min ago";
+  if (s < 172800) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " days ago";
 }
+
+const STATUS = { approved: ["Approved", "chip-lime"], denied: ["Denied", "chip-red"], expired: ["Timed out", ""], cancelled: ["Cancelled", ""] };
 
 function renderApprovals(v) {
   const ul = $("pending");
   ul.replaceChildren();
   $("no-approver").hidden = v.can_approve;
-  if (!v.pending.length) { const li = document.createElement("li"); li.textContent = "Nothing is waiting."; ul.append(li); }
+  if (!v.pending.length) ul.append(el("li", { class: "empty" }, "Nothing is waiting. When a laptop asks, the request appears here within seconds."));
   for (const p of v.pending) {
-    const li = document.createElement("li");
-    li.className = "req";
-    const head = document.createElement("strong");
-    head.textContent = p.device + " wants to run " + p.tool + " (" + ago(p.created_at) + ")";
-    const what = document.createElement("code");
-    what.textContent = p.summary;
-    const row = document.createElement("div");
-    row.className = "row";
-    const ok = document.createElement("button"); ok.textContent = "Approve with passkey"; ok.disabled = !v.can_approve;
-    ok.onclick = () => answer(p, "approve");
-    const no = document.createElement("button"); no.className = "secondary"; no.textContent = "Deny";
-    no.onclick = () => answer(p, "deny");
-    row.append(ok, no);
-    li.append(head, what, row);
-    ul.append(li);
+    const ok = el("button", { type: "button", class: "btn btn-go", text: "Approve with passkey", disabled: !v.can_approve, onclick: () => answer(p, "approve") });
+    const no = el("button", { type: "button", class: "btn btn-plain", text: "Deny", onclick: () => answer(p, "deny") });
+    ul.append(el("li", {},
+      el("div", { class: "req-head" }, el("strong", { text: p.device + " wants to run " + p.tool }), el("span", { class: "hint", text: ago(p.created_at) })),
+      el("code", { text: p.summary }),
+      el("div", { class: "row" }, ok, no)));
   }
   const h = $("history");
   h.replaceChildren();
+  if (!v.history.length) h.append(el("li", { class: "empty" }, "No requests yet."));
   for (const p of v.history) {
-    const li = document.createElement("li");
-    li.textContent = new Date(p.created_at * 1000).toLocaleString() + " · " + p.device + " · " + p.tool + " · " + p.status;
-    h.append(li);
+    const [label, cls] = STATUS[p.status] || [p.status, ""];
+    h.append(el("li", {},
+      el("span", { class: "what", text: p.device + " · " + p.tool }),
+      el("span", { class: "chip " + cls, text: label }),
+      el("span", { class: "when", text: new Date(p.created_at * 1000).toLocaleString() })));
   }
-  const on = v.kill && v.kill.on;
-  $("kill-on").hidden = !!on;
-  $("kill-off").hidden = !on;
-  $("kill-state").textContent = on ? "Agents are stopped on all your devices." : "";
+
+  // kill switch, badges, overview
+  const on = !!(v.kill && v.kill.on);
+  for (const b of $$("[data-kill-on]")) b.hidden = on;
+  for (const b of $$("[data-kill-off]")) b.hidden = !on;
+  for (const s of $$("[data-protect-short]")) s.textContent = on ? "Stopped" : "On";
+  for (const s of $$("[data-switch]")) s.classList.toggle("off", on);
+  for (const s of $$("[data-protect-text]")) s.textContent = on ? "All agents are stopped" : v.pending.length ? v.pending.length + " waiting for you" : "Nothing needs you";
+  const n = v.pending.length;
+  for (const b of $$("[data-badge]")) { b.hidden = !n; b.textContent = String(n); }
+  $("ov-waiting").textContent = String(n);
+  $("ov-waiting-word").textContent = n === 1 ? "request" : "requests";
+  const day = v.history.filter((p) => Date.now() / 1000 - p.created_at < 86400);
+  const chips = $("ov-history-chips");
+  chips.replaceChildren();
+  const c = (s) => day.filter((p) => p.status === s).length;
+  if (!day.length) chips.append(el("span", { class: "chip", text: "No requests in the last day" }));
+  if (c("approved")) chips.append(el("span", { class: "chip chip-lime", text: c("approved") + " approved today" }));
+  if (c("denied")) chips.append(el("span", { class: "chip chip-red", text: c("denied") + " denied" }));
+  if (c("expired")) chips.append(el("span", { class: "chip", text: c("expired") + " timed out" }));
+  if (n) {
+    const oldest = v.pending[v.pending.length - 1];
+    $("ov-waiting-text").textContent = "Oldest: " + oldest.device + " wants to run " + oldest.tool + ", asked " + ago(oldest.created_at) + ".";
+  } else {
+    $("ov-waiting-text").textContent = on ? "Agents are stopped on all your laptops." : "Nothing is waiting. New requests appear here within seconds.";
+  }
 }
 
 async function loadApprovals() {
@@ -332,8 +760,8 @@ async function answer(p, decision) {
 }
 
 async function killOn() {
-  if (!confirm("Stop every AI agent on all your devices now? Turning them back on needs your passkey.")) return;
-  try { await api("POST", "/v1/kill", { on: true }); say("Stopping agents on all your devices."); } catch (e) { say(e.message, true); }
+  if (!confirm("Stop every AI agent on all your laptops now? Turning them back on needs your passkey.")) return;
+  try { await api("POST", "/v1/kill", { on: true }); say("Stopping agents on all your laptops."); } catch (e) { say(e.message, true); }
   loadApprovals();
 }
 
@@ -343,7 +771,7 @@ async function killOff() {
     const ch = await sha256(["costorah-kill-off-v1", k.account, String(k.next_seq)]);
     const assertion = await passkeySign(ch, k.rp_id, k.credentials);
     await api("POST", "/v1/kill", { on: false, assertion });
-    say("Agents may run again on all your devices.");
+    say("Agents may run again on all your laptops.");
   } catch (e) { say(e.message, true); }
   loadApprovals();
 }
@@ -361,18 +789,45 @@ async function enablePush() {
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u.dec(key) });
     await api("POST", "/v1/push/subscribe", { endpoint: sub.endpoint });
     say("Notifications are on for this device.");
+    pushOn = true;
+    if (me) renderSetup();
   } catch (e) { say(e.message, true); }
 }
 
+async function logout() {
+  try { await api("POST", "/v1/logout"); } catch (_) {}
+  policy = null;
+  formsLoaded = false;
+  $("rule-rows").replaceChildren();
+  $("limit-rows").replaceChildren();
+  refresh();
+}
+
 document.addEventListener("DOMContentLoaded", () => {
-  $("kill-on").addEventListener("click", killOn);
-  $("kill-off").addEventListener("click", killOff);
-  $("push-on").addEventListener("click", enablePush);
+  for (const b of $$("[data-kill-on]")) b.addEventListener("click", killOn);
+  for (const b of $$("[data-kill-off]")) b.addEventListener("click", killOff);
+  for (const b of $$("[data-push]")) b.addEventListener("click", enablePush);
+  for (const b of $$("[data-add-passkey]")) b.addEventListener("click", addPasskey);
+  for (const b of $$("[data-logout]")) b.addEventListener("click", logout);
+  for (const b of $$("[data-theme-toggle]")) b.addEventListener("click", toggleTheme);
+  for (const b of $$("[data-copy-login]")) b.addEventListener("click", () => copyText(loginCommand()));
+  for (const b of $$("[data-copy]")) b.addEventListener("click", () => copyText($(b.dataset.copy).textContent));
   $("buy-pro").addEventListener("click", () => goTo("/v1/billing/checkout", { plan: "pro" }));
   $("buy-power").addEventListener("click", () => goTo("/v1/billing/checkout", { plan: "power" }));
   $("manage-billing").addEventListener("click", () => goTo("/v1/billing/portal", {}));
-  const billing = new URLSearchParams(location.search).get("billing");
-  if (billing === "done") say("Thanks. Your plan changes as soon as Stripe confirms the payment.");
+  const rp = $("rule-presets");
+  for (const [label, rule] of RULE_PRESETS) rp.append(el("button", { type: "button", class: "chip", text: "+ " + label, onclick: () => { $("rule-rows").append(ruleRow(rule)); policyChanged(); } }));
+  const lp = $("limit-presets");
+  for (const [label, lim] of LIMIT_PRESETS) lp.append(el("button", { type: "button", class: "chip", text: "+ " + label, onclick: () => { $("limit-rows").append(limitRow(lim)); policyChanged(); } }));
+  $("add-rule").addEventListener("click", () => { const r = ruleRow({ tool: "Bash", action: "ask" }); $("rule-rows").append(r); policyChanged(); r.querySelector("input:not([hidden])").focus(); });
+  $("add-limit").addEventListener("click", () => { $("limit-rows").append(limitRow({ tool: "mcp__stripe__*", currency: "USD", minor_units: true })); policyChanged(); });
+  $("save-policy").addEventListener("click", savePolicy);
+  $("discard-policy").addEventListener("click", () => { if (policy) loadPolicyIntoForms(policy); });
+  $("use-json").addEventListener("click", useJson);
+  window.addEventListener("hashchange", showView);
+  window.addEventListener("beforeunload", (e) => { if (policyDirty()) { e.preventDefault(); e.returnValue = ""; } });
+  const billingParam = new URLSearchParams(location.search).get("billing");
+  if (billingParam === "done") say("Thanks. Your plan changes as soon as Stripe confirms the payment.");
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   setInterval(() => { if (document.visibilityState === "visible") loadApprovals(); }, 3000);
   document.addEventListener("visibilitychange", loadApprovals);
@@ -385,9 +840,6 @@ document.addEventListener("DOMContentLoaded", () => {
   $("device-form").addEventListener("submit", lookupDevice);
   $("dev-approve").addEventListener("click", () => answerDevice(true));
   $("dev-deny").addEventListener("click", () => answerDevice(false));
-  $("save-policy").addEventListener("click", savePolicy);
-  $("add-passkey").addEventListener("click", addPasskey);
-  $("logout").addEventListener("click", async () => { await api("POST", "/v1/logout"); refresh(); });
   if (!window.PublicKeyCredential) say("This browser does not support passkeys.", true);
   refresh();
 });

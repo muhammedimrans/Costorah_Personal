@@ -3,8 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0f172a">
-<title>Costorah</title>
+<meta name="theme-color" content="#eeeee7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1110" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<title>Costorah Personal</title>
+<link rel="preload" href="/fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -12,77 +15,348 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
-<header><strong>Costorah</strong><span id="who"></span><button id="logout" class="link" hidden>Sign out</button></header>
-<main>
-  <p id="msg" role="status"></p>
+<!-- icons (drawn after Lucide, ISC licence), used as <svg><use href="#i-..."/></svg> -->
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+  <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 20h20"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+</svg>
 
-  <section id="welcome" hidden>
-    <h1>Guard the AI agents on your laptop</h1>
-    <p>Your prompts, files and logs stay on your computer. Your account holds only your e-mail, your passkeys and the names and keys of your devices.</p>
-    <form id="signin-form">
-      <label>E-mail <input id="email" type="email" autocomplete="username webauthn" required></label>
-      <label id="invite-row" hidden>Invite code (for a new account) <input id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="CST-XXXX-XXXX-XXXX"></label>
-      <div class="row"><button type="submit">Sign in with passkey</button><button type="button" id="signup">Create account</button></div>
-    </form>
-    <form id="code-form" hidden>
-      <p>We sent a 6-digit code to <span id="code-email"></span>.</p>
-      <label>Code <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
-      <button type="submit">Create my passkey</button>
-    </form>
-  </section>
+<p id="msg" class="toast" role="status" aria-live="polite"></p>
 
-  <section id="device" hidden>
-    <h1>Connect a laptop</h1>
-    <form id="device-form">
-      <label>Code shown by <code>aineb-agent login</code> <input id="user-code" autocapitalize="characters" required></label>
-      <button type="submit">Look up</button>
-    </form>
-    <div id="device-info" hidden>
-      <p><strong id="dev-name"></strong> (<span id="dev-platform"></span>) wants to join your account.</p>
-      <p>Check that your terminal shows this key: <code id="dev-fp"></code></p>
-      <div class="row"><button id="dev-approve">Approve</button><button id="dev-deny" class="secondary">Deny</button></div>
-    </div>
-  </section>
-
-  <section id="home" hidden>
-    <h2>Waiting for you</h2>
-    <ul id="pending"></ul>
-    <p id="no-approver" class="hint" hidden>Your passkeys cannot sign approvals (only P-256 and Ed25519 passkeys can). Add a passkey on your phone.</p>
-    <div class="row">
-      <button id="kill-on" class="danger">Stop all agents now</button>
-      <button id="kill-off" class="secondary" hidden>Let agents run again</button>
-      <span id="kill-state" class="hint"></span>
-    </div>
-    <div class="row"><button id="push-on" class="secondary">Get notifications on this device</button></div>
-    <p class="hint">On an iPhone, add Costorah to your home screen first (Share, then Add to Home Screen), then open it from there.</p>
-    <details><summary>Recent requests</summary><ul id="history"></ul></details>
-
-    <h2>Devices</h2>
-    <ul id="devices"></ul>
-    <p class="hint">Add a laptop: run <code>aineb-agent login --server <span id="origin"></span></code> there.</p>
-
-    <h2>Rules for every device</h2>
-    <p class="hint">Same format as <code>rules.json</code>: <code>{"tool": "Bash", "match": "prod-db", "action": "deny"}</code>. Your local rules still apply; the stricter one wins.</p>
-    <textarea id="rules" rows="8" spellcheck="false"></textarea>
-    <h2>Spending limits</h2>
-    <textarea id="limits" rows="4" spellcheck="false"></textarea>
-    <div class="row"><button id="save-policy">Save rules and limits</button><span id="policy-version" class="hint"></span></div>
-
-    <h2>Passkeys</h2>
-    <ul id="passkeys"></ul>
-    <button id="add-passkey" class="secondary">Add another passkey</button>
-
-    <h2>Usage</h2>
-    <p id="usage" class="hint"></p>
-
-    <h2>Plan</h2>
-    <p id="plan" class="hint"></p>
-    <div class="row" id="plan-buttons" hidden>
-      <button id="buy-pro">Upgrade to Pro</button>
-      <button id="buy-power" class="secondary">Upgrade to Power</button>
-      <button id="manage-billing" class="secondary" hidden>Manage billing</button>
-    </div>
-  </section>
+<!-- ============================================================ sign in -->
+<main id="welcome" class="auth" hidden>
+  <div class="auth-grid">
+    <section class="panel auth-card">
+      <div class="logo">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M48.85 46.14 A22 22 0 1 1 48.85 17.86" class="logo-ring"/><circle cx="32" cy="32" r="7" class="logo-dot"/></svg></span>
+        <span class="logo-text"><span class="logo-name">Costorah Personal</span><span class="logo-sub">Agent guard for your laptop</span></span>
+      </div>
+      <h1 class="auth-title">Sign in</h1>
+      <p class="quiet">Use the passkey on this phone or laptop. Costorah never asks for a password.</p>
+      <form id="signin-form" class="stack">
+        <label class="field"><span>E-mail</span><input id="email" type="email" autocomplete="username webauthn" required></label>
+        <label id="invite-row" class="field" hidden><span>Invite code (for a new account)</span><input id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="CST-XXXX-XXXX-XXXX"></label>
+        <button type="submit" class="btn btn-go btn-lg btn-block"><svg class="ic"><use href="#i-key"/></svg>Sign in with passkey</button>
+        <button type="button" id="signup" class="btn btn-plain btn-lg btn-block">Create an account</button>
+      </form>
+      <form id="code-form" class="stack" hidden>
+        <p>We sent a 6-digit code to <strong id="code-email"></strong>.</p>
+        <label class="field"><span>Code</span><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+        <button type="submit" class="btn btn-go btn-lg btn-block">Create my passkey</button>
+      </form>
+      <p class="note"><svg class="ic ok"><use href="#i-shield"/></svg><span>Your prompts, files and logs stay on your laptop. Your account holds only your e-mail, your passkeys and the names and keys of your laptops.</span></p>
+    </section>
+    <section class="panel-glow auth-hero" aria-hidden="true">
+      <div class="hero-stack">
+        <div class="hero-row r0"><span><b>Claude Code</b><code>git status</code></span><span class="pill pill-coal-lime">Allowed</span></div>
+        <div class="hero-row r1"><span><b>Cursor</b><code>npm publish</code></span><span class="pill pill-white">Asked you</span></div>
+        <div class="hero-row r2"><span><b>Claude Code</b><code>cat ~/.ssh/id_ed25519</code></span><span class="pill pill-coal">Blocked</span></div>
+      </div>
+      <p class="hero-title">Every action your AI agents take, checked on your own laptop.</p>
+      <p class="hero-sub">Risky steps wait for your OK on your phone. One tap stops every agent.</p>
+    </section>
+  </div>
 </main>
+
+<!-- ============================================================ connect a laptop (/device) -->
+<main id="device" class="auth" hidden>
+  <div class="auth-narrow">
+    <section class="panel auth-card">
+      <div class="logo">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M48.85 46.14 A22 22 0 1 1 48.85 17.86" class="logo-ring"/><circle cx="32" cy="32" r="7" class="logo-dot"/></svg></span>
+        <span class="logo-text"><span class="logo-name">Costorah Personal</span><span class="logo-sub">Agent guard for your laptop</span></span>
+      </div>
+      <h1 class="auth-title">Connect a laptop</h1>
+      <p class="quiet">Type the code that <code>aineb-agent login</code> shows in your terminal.</p>
+      <form id="device-form" class="stack">
+        <label class="field"><span>Code from the terminal</span><input id="user-code" autocapitalize="characters" autocomplete="off" spellcheck="false" required></label>
+        <button type="submit" class="btn btn-go btn-lg btn-block">Look up</button>
+      </form>
+      <div id="device-info" class="device-info" hidden>
+        <p><strong id="dev-name"></strong> (<span id="dev-platform"></span>) wants to join your account.</p>
+        <p class="quiet">Check that your terminal shows this key:</p>
+        <code id="dev-fp" class="code-box"></code>
+        <div class="row"><button type="button" id="dev-approve" class="btn btn-go">Approve</button><button type="button" id="dev-deny" class="btn btn-plain">Deny</button></div>
+      </div>
+      <p class="center"><a href="/" class="link">Back to your account</a></p>
+    </section>
+  </div>
+</main>
+
+<!-- ============================================================ signed in -->
+<div id="home" class="shell" hidden>
+  <nav class="panel side" aria-label="Costorah">
+    <div class="logo">
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M48.85 46.14 A22 22 0 1 1 48.85 17.86" class="logo-ring"/><circle cx="32" cy="32" r="7" class="logo-dot"/></svg></span>
+      <span class="logo-text"><span class="logo-name">Costorah Personal</span><span class="logo-sub">Agent guard</span></span>
+    </div>
+    <div class="nav-list">
+      <p class="nav-section">Monitor</p>
+      <a href="#/overview" data-nav="overview"><svg class="ic"><use href="#i-grid"/></svg><span>Overview</span></a>
+      <a href="#/approvals" data-nav="approvals"><svg class="ic"><use href="#i-inbox"/></svg><span>Approvals</span><b class="badge" data-badge hidden></b></a>
+      <a href="#/laptops" data-nav="laptops"><svg class="ic"><use href="#i-laptop"/></svg><span>Laptops</span></a>
+      <p class="nav-section">Control</p>
+      <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules and limits</span></a>
+      <p class="nav-section">You</p>
+      <a href="#/account" data-nav="account"><svg class="ic"><use href="#i-user"/></svg><span>Account and plan</span></a>
+    </div>
+    <a href="#/overview" class="panel-dark side-status">
+      <span class="side-status-top"><span>Protection</span><span data-protect-short></span></span>
+      <span class="side-status-big" data-online-big></span>
+      <span class="meter"><span data-online-bar></span></span>
+      <span class="side-status-sub" data-protect-text></span>
+    </a>
+    <div class="side-foot">
+      <span class="who" data-who></span>
+      <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch between light and dark"><svg class="ic"><use href="#i-moon"/></svg></button>
+      <button type="button" class="icon-btn" data-logout aria-label="Sign out"><svg class="ic"><use href="#i-out"/></svg></button>
+    </div>
+  </nav>
+
+  <div class="content">
+    <header class="topbar">
+      <div class="logo">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M48.85 46.14 A22 22 0 1 1 48.85 17.86" class="logo-ring"/><circle cx="32" cy="32" r="7" class="logo-dot"/></svg></span>
+        <span class="logo-text"><span class="logo-name">Costorah</span></span>
+      </div>
+      <span class="grow"></span>
+      <button type="button" class="icon-btn" data-theme-toggle aria-label="Switch between light and dark"><svg class="ic"><use href="#i-moon"/></svg></button>
+      <button type="button" class="icon-btn" data-logout aria-label="Sign out"><svg class="ic"><use href="#i-out"/></svg></button>
+    </header>
+    <nav class="tabs" aria-label="Costorah (small screens)">
+      <a href="#/overview" data-nav="overview">Overview</a>
+      <a href="#/approvals" data-nav="approvals">Approvals<b class="badge" data-badge hidden></b></a>
+      <a href="#/laptops" data-nav="laptops">Laptops</a>
+      <a href="#/rules" data-nav="rules">Rules</a>
+      <a href="#/account" data-nav="account">Account</a>
+    </nav>
+
+    <!-- ---------------------------------------------------- overview -->
+    <section class="view" data-view="overview">
+      <header class="title">
+        <h1 id="greeting">Hello</h1>
+        <p class="quiet">What your AI agents are up to, and what needs you.</p>
+      </header>
+
+      <section id="setup" class="panel card setup" hidden>
+        <div class="card-head">
+          <div><h2>Get set up</h2><p class="quiet">Three steps. Nothing else on this page needs setting: the built-in rules protect a laptop as soon as it is connected.</p></div>
+          <span class="chip chip-lime" id="setup-count"></span>
+        </div>
+        <div class="meter meter-light"><span id="setup-bar"></span></div>
+        <ol class="steps">
+          <li id="step-laptop">
+            <span class="step-dot"><svg class="ic"><use href="#i-check"/></svg><span>1</span></span>
+            <div class="step-body">
+              <h3>Connect your laptop</h3>
+              <p class="quiet">On the laptop, run this in a terminal, then approve the code on the page that opens.</p>
+              <div class="cmd"><code data-login-cmd></code><button type="button" class="icon-btn" data-copy-login aria-label="Copy the command"><svg class="ic"><use href="#i-copy"/></svg></button></div>
+              <p class="hint">No Costorah on that laptop yet? Install it first:</p>
+              <div class="cmd"><code id="install-cmd">curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh</code><button type="button" class="icon-btn" data-copy="install-cmd" aria-label="Copy the install command"><svg class="ic"><use href="#i-copy"/></svg></button></div>
+            </div>
+          </li>
+          <li id="step-phone">
+            <span class="step-dot"><svg class="ic"><use href="#i-check"/></svg><span>2</span></span>
+            <div class="step-body">
+              <h3>Get alerts on your phone</h3>
+              <p class="quiet">Open this page on your phone and turn on notifications, so you can approve risky steps from anywhere.</p>
+              <div class="row"><button type="button" class="btn btn-plain" data-push><svg class="ic"><use href="#i-bell"/></svg>Turn on notifications here</button></div>
+              <p class="hint" data-phone-plan hidden></p>
+              <p class="hint">On an iPhone, add Costorah to your home screen first (Share, then Add to Home Screen) and open it from there.</p>
+            </div>
+          </li>
+          <li id="step-passkey">
+            <span class="step-dot"><svg class="ic"><use href="#i-check"/></svg><span>3</span></span>
+            <div class="step-body">
+              <h3>Add a second passkey</h3>
+              <p class="quiet">There is no password reset, so a passkey on a second device is your way back in if you lose this one.</p>
+              <div class="row"><button type="button" class="btn btn-plain" data-add-passkey><svg class="ic"><use href="#i-key"/></svg>Add a passkey</button></div>
+            </div>
+          </li>
+        </ol>
+        <p class="hint">Want to see it work? Ask your agent to read <code>~/.ssh/id_ed25519</code>. Costorah blocks it, and <code>aineb-agent log</code> on the laptop shows why.</p>
+      </section>
+
+      <div class="grid grid-top">
+        <section class="panel-glow card protect">
+          <div class="card-head">
+            <div><h2>Protection</h2><p class="soft">Every agent action checked on your laptops</p></div>
+            <span class="switch-pill"><span data-protect-short></span><span class="switch" data-switch><span></span></span></span>
+          </div>
+          <div class="push-down">
+            <p class="soft">Laptops online now</p>
+            <p class="big" id="ov-online">0</p>
+            <p class="soft" id="ov-online-sub"></p>
+            <div class="row">
+              <button type="button" class="btn btn-coal" data-kill-on><svg class="ic"><use href="#i-stop"/></svg>Stop all agents now</button>
+              <button type="button" class="btn btn-coal" data-kill-off hidden>Let agents run again</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel card">
+          <div class="card-head">
+            <div><h2>Needs you</h2><p class="quiet">Steps waiting for your OK</p></div>
+            <a class="btn btn-plain" href="#/approvals">Open</a>
+          </div>
+          <p class="big-row"><span class="big" id="ov-waiting">0</span><span class="quiet" id="ov-waiting-word">requests</span></p>
+          <div class="chips" id="ov-history-chips"></div>
+          <p class="hint" id="ov-waiting-text"></p>
+        </section>
+
+        <section class="panel card">
+          <div class="card-head">
+            <div><h2>Laptops</h2><p class="quiet">Connected to your account</p></div>
+            <a class="btn btn-plain" href="#/laptops">All</a>
+          </div>
+          <ul class="mini-list" id="ov-laptops"></ul>
+        </section>
+      </div>
+
+      <div class="grid grid-bottom">
+        <section class="panel card">
+          <div class="card-head">
+            <div><h2>Rules for every laptop</h2><p class="quiet">On top of each laptop's built-in protection</p></div>
+            <a class="btn btn-plain" href="#/rules">Edit</a>
+          </div>
+          <p class="big-row"><span class="big" id="ov-rules">0</span><span class="quiet" id="ov-rules-word">rules</span></p>
+          <div class="chips" id="ov-rule-chips"></div>
+          <p class="hint" id="ov-rules-text"></p>
+        </section>
+
+        <section class="panel-dark card">
+          <div class="card-head">
+            <div><h2>Plan</h2><p class="dim" id="ov-plan-sub"></p></div>
+            <a class="btn btn-lime" href="#/account">Manage</a>
+          </div>
+          <p class="big" id="ov-plan">-</p>
+          <p class="dim" id="ov-plan-text"></p>
+        </section>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------- approvals -->
+    <section class="view" data-view="approvals" hidden>
+      <header class="title">
+        <h1>Approvals</h1>
+        <p class="quiet">When an agent asks for a risky step and you are away from the laptop, it waits here for your OK.</p>
+      </header>
+      <section class="panel card">
+        <div class="card-head"><div><h2>Waiting for you</h2></div></div>
+        <ul id="pending" class="req-list"></ul>
+        <p id="no-approver" class="callout" hidden>Your passkeys cannot sign approvals (only P-256 and Ed25519 passkeys can). Add a passkey on your phone.</p>
+      </section>
+      <section class="panel card">
+        <div class="card-head"><div><h2>Recent requests</h2><p class="quiet">The last 50, newest first</p></div></div>
+        <ul id="history" class="hist-list"></ul>
+      </section>
+    </section>
+
+    <!-- ---------------------------------------------------- laptops -->
+    <section class="view" data-view="laptops" hidden>
+      <header class="title">
+        <h1>Laptops</h1>
+        <p class="quiet">Each laptop keeps its own rules and log. Removing one from your account keeps its local protection.</p>
+      </header>
+      <section class="panel card">
+        <ul id="devices" class="dev-list"></ul>
+      </section>
+      <section class="panel card">
+        <div class="card-head"><div><h2>Add a laptop</h2><p class="quiet">Run this on the laptop, then approve the code on the page that opens.</p></div></div>
+        <div class="cmd"><code data-login-cmd></code><button type="button" class="icon-btn" data-copy-login aria-label="Copy the command"><svg class="ic"><use href="#i-copy"/></svg></button></div>
+      </section>
+    </section>
+
+    <!-- ---------------------------------------------------- rules -->
+    <section class="view" data-view="rules" hidden>
+      <header class="title">
+        <h1>Rules and limits</h1>
+        <p class="quiet">Optional. These apply to every laptop on your account, on top of each laptop's own rules. Where two disagree, the stricter one wins.</p>
+      </header>
+
+      <section class="panel card">
+        <div class="card-head">
+          <div><h2>Rules</h2><p class="quiet">Block a step, ask you first, or let it through without asking.</p></div>
+          <button type="button" class="btn btn-plain" id="add-rule"><svg class="ic"><use href="#i-plus"/></svg>Add a rule</button>
+        </div>
+        <div id="rule-rows" class="rows"></div>
+        <p class="hint">Quick start, tap to add:</p>
+        <div class="chips" id="rule-presets"></div>
+      </section>
+
+      <section class="panel card">
+        <div class="card-head">
+          <div><h2>Spending limits</h2><p class="quiet">A payment an agent tries over a limit is stopped before it goes out.</p></div>
+          <button type="button" class="btn btn-plain" id="add-limit"><svg class="ic"><use href="#i-plus"/></svg>Add a limit</button>
+        </div>
+        <div id="limit-rows" class="rows"></div>
+        <p class="hint">Quick start, tap to add:</p>
+        <div class="chips" id="limit-presets"></div>
+      </section>
+
+      <details class="panel card advanced">
+        <summary>Edit as JSON (advanced)</summary>
+        <p class="hint">The same format as <code>rules.json</code> and <code>limits.json</code> on a laptop.</p>
+        <textarea id="policy-json" rows="10" spellcheck="false"></textarea>
+        <div class="row"><button type="button" class="btn btn-plain" id="use-json">Put this JSON into the forms</button></div>
+      </details>
+
+      <div class="savebar">
+        <span id="policy-state" class="quiet"></span>
+        <span class="grow"></span>
+        <button type="button" class="btn btn-plain" id="discard-policy" hidden>Undo changes</button>
+        <button type="button" class="btn btn-go" id="save-policy">Save rules and limits</button>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------- account -->
+    <section class="view" data-view="account" hidden>
+      <header class="title">
+        <h1>Account and plan</h1>
+        <p class="quiet" data-who></p>
+      </header>
+      <div class="grid grid-2">
+        <section class="panel card">
+          <div class="card-head">
+            <div><h2>Passkeys</h2><p class="quiet">How you sign in and approve requests</p></div>
+            <button type="button" class="btn btn-plain" data-add-passkey><svg class="ic"><use href="#i-plus"/></svg>Add</button>
+          </div>
+          <ul id="passkeys" class="mini-list"></ul>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>This device</h2><p class="quiet">Alerts when a laptop asks for your OK</p></div></div>
+          <div class="row"><button type="button" class="btn btn-plain" data-push><svg class="ic"><use href="#i-bell"/></svg>Get notifications on this device</button></div>
+          <p class="hint">On an iPhone, add Costorah to your home screen first (Share, then Add to Home Screen), then open it from there.</p>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Plan</h2></div></div>
+          <p id="plan"></p>
+          <div class="row" id="plan-buttons" hidden>
+            <button type="button" id="buy-pro" class="btn btn-go">Upgrade to Pro</button>
+            <button type="button" id="buy-power" class="btn btn-plain">Upgrade to Power</button>
+            <button type="button" id="manage-billing" class="btn btn-plain" hidden>Manage billing</button>
+          </div>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Usage</h2></div></div>
+          <p id="usage" class="quiet"></p>
+          <div class="row"><button type="button" class="btn btn-plain" data-logout><svg class="ic"><use href="#i-out"/></svg>Sign out</button></div>
+        </section>
+      </div>
+    </section>
+  </div>
+</div>
 </body>
 </html>
