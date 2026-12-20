@@ -4,7 +4,7 @@ A local guard for the AI agents on your own laptop. It checks every tool call yo
 blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a tamper-evident record of what
 happened. Everything stays on your computer.
 
-Status: early. First supported agent: Claude Code. macOS and Linux.
+Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode. macOS and Linux.
 
 ## Quick start
 
@@ -26,7 +26,8 @@ cargo build --release
 
 `setup` asks before each step and explains it, with the safe answer as the default, so pressing Enter all the way
 through gives a working install. `aineb-agent setup --yes` takes every default without asking (for scripts);
-`--no-service`, `--cursor`, `--no-mcp`, `--login`, `--server URL` and the like change single answers
+`--no-service`, `--cursor`, `--codex`, `--gemini`, `--opencode`, `--no-mcp`, `--login`, `--server URL` and the like
+change single answers
 (`aineb-agent setup --help`). Over SSH it also offers to keep the service running after you log out
 (`loginctl enable-linger`). The steps it runs can still be run one by one:
 
@@ -37,7 +38,7 @@ through gives a working install. `aineb-agent setup --yes` takes every default w
 ./target/release/aineb-agent serve
 ```
 
-Then use Claude Code as usual.
+Then use Claude Code (or Cursor, Codex CLI, Gemini CLI, OpenCode) as usual.
 
 ```sh
 aineb-agent log 20          # what did my agents do?
@@ -80,15 +81,46 @@ The local dashboard (`aineb-agent dashboard`) shows the same, with Always allow 
 on this computer only (127.0.0.1). On a remote machine over SSH, forward it to your own computer first:
 `ssh -N -L 7460:127.0.0.1:7460 you@server`, then open the address `aineb-agent dashboard` prints in your own browser.
 
-## Cursor and MCP servers
+## Cursor, Codex CLI, Gemini CLI, OpenCode and MCP servers
 
 ```sh
 aineb-agent install cursor      # adds hooks to ~/.cursor/hooks.json (backup kept)
-aineb-agent mcp wrap            # route MCP servers in Claude Code, Cursor and Claude Desktop through Costorah
+aineb-agent install codex       # adds hooks to ~/.codex/hooks.json; then type /hooks in Codex and trust them
+aineb-agent install gemini      # adds hooks to ~/.gemini/settings.json (Gemini CLI 0.26 or later)
+aineb-agent install opencode    # adds the plugin ~/.config/opencode/plugins/costorah.js
+aineb-agent mcp wrap            # route MCP servers in Claude Code, Cursor, Claude Desktop, Codex, Gemini CLI and
+                                # OpenCode through Costorah
 aineb-agent mcp pins            # tools seen and pinned per server
 aineb-agent mcp approve SERVER TOOL   # accept a tool whose description changed
 aineb-agent dashboard           # open the local dashboard
 ```
+
+`aineb-agent uninstall codex` (or `gemini`, `opencode`) takes Costorah out again. What each agent gives Costorah:
+
+| Agent | How Costorah sees a call | Before the call | After the call | Can it ask you itself? |
+|---|---|---|---|---|
+| Claude Code | `PreToolUse` / `PostToolUse` hooks | every tool, MCP included | output checked, warning added | yes |
+| Cursor | `hooks.json` | shell, MCP, file reads | shell, MCP, file edits | yes (not for reads) |
+| Codex CLI | `PreToolUse` / `PostToolUse` hooks ([docs](https://developers.openai.com/codex/hooks)) | shell, `apply_patch` (each file), MCP, other local tools | output checked, warning added | no |
+| Gemini CLI | `BeforeTool` / `AfterTool` hooks ([docs](https://geminicli.com/docs/hooks/reference/)) | every tool, MCP included | output checked, warning added | no |
+| OpenCode | a plugin's `tool.execute.before` / `after` ([docs](https://opencode.ai/docs/plugins/)) | every tool the plugin API passes on | output checked, warning added | no |
+
+Codex, Gemini CLI and OpenCode cannot show "this needs your OK" in their own window. For them a call Costorah would
+ask about waits for your phone or the local dashboard, like any question, and is refused when nobody answers in time;
+the refusal tells the agent (and you) how to let it through. If the service is not running, their calls are refused.
+
+Limits worth knowing:
+
+- **Codex** runs a new or changed hook only after you trust it (`/hooks` in Codex), and lets a call through when a
+  hook fails or times out. Costorah's hook always answers, and Costorah puts its hooks back (same definition) if they
+  are taken out. Hosted tools such as Codex's web search do not go through hooks. `[features] hooks = false` in
+  `~/.codex/config.toml` turns every hook off; `aineb-agent doctor` reports it, and agents may not write that file.
+- **Gemini CLI** lets a call through when a hook exits with an unexpected code or prints something that is not JSON;
+  Costorah's hook always prints JSON. `/hooks disable` in Gemini CLI switches it off for you; doctor reports it.
+- **OpenCode**'s plugin API is cooperative too: OpenCode's `batch` tool has been reported to run tools without
+  calling plugins. Use `aineb-run opencode` on Linux when that matters.
+- For agents without any hook (Aider, Goose, ...), `aineb-run` on Linux is the way: network and files locked, no
+  per-command questions.
 
 ## Allowed hosts (egress)
 
@@ -242,7 +274,7 @@ counts with `costorah-cloud stats`. [docs/LAUNCH.md](docs/LAUNCH.md) has the bet
 | "What did it do while I was away?" | a signed, hash-chained log in plain language |
 | "Stop it now" | the kill switch |
 
-When Costorah has no objection, Claude Code's own permission prompts stay in charge.
+When Costorah has no objection, the agent's own permission prompts stay in charge.
 
 ## What it does not do (yet)
 

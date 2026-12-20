@@ -6,6 +6,8 @@
 //!
 //!   * Claude Code: Costorah's hooks in ~/.claude/settings.json, and no `"disableAllHooks": true` there
 //!   * Cursor: Costorah's hooks in ~/.cursor/hooks.json
+//!   * Codex CLI: Costorah's hooks in ~/.codex/hooks.json; Gemini CLI: in ~/.gemini/settings.json; OpenCode: the
+//!     Costorah plugin in ~/.config/opencode/plugins/costorah.js (agents.rs)
 //!   * MCP: in every config file the person ran `aineb-agent mcp wrap` on, every stdio server runs through the
 //!     proxy again (a server added later is wrapped too)
 //!
@@ -29,6 +31,10 @@ pub struct Expect {
     pub cursor: bool,
     /// MCP config files the person wrapped
     pub mcp_files: BTreeSet<String>,
+    /// Codex CLI, Gemini CLI and OpenCode ("codex", "gemini", "opencode") with Costorah's hook or plugin installed
+    pub agents: BTreeSet<String>,
+    /// the person wrapped the MCP servers in Codex's config.toml and OpenCode's opencode.json
+    pub agent_mcp: bool,
 }
 
 pub fn path(dir: &Path) -> PathBuf {
@@ -57,11 +63,18 @@ pub struct Files {
     pub claude_settings: PathBuf,
     pub cursor_hooks: PathBuf,
     pub mcp: Vec<PathBuf>,
+    pub agents: crate::agents::Paths,
 }
 
 impl Files {
     pub fn default_paths() -> Files {
-        Files { claude_settings: crate::install::claude_settings_path(), cursor_hooks: crate::install::cursor_hooks_path(), mcp: crate::mcpproxy::config_files() }
+        Files { claude_settings: crate::install::claude_settings_path(), cursor_hooks: crate::install::cursor_hooks_path(), mcp: crate::mcpproxy::config_files(), agents: crate::agents::Paths::default_paths() }
+    }
+    fn watched(&self) -> Vec<&PathBuf> {
+        let a = &self.agents;
+        let mut v = vec![&self.claude_settings, &self.cursor_hooks, &a.codex_hooks, &a.codex_config, &a.gemini_settings, &a.opencode_plugin, &a.opencode_config];
+        v.extend(self.mcp.iter());
+        v
     }
 }
 
@@ -162,6 +175,12 @@ pub fn adopt(dir: &Path, files: &Files) -> Expect {
         claude_code: read_json(&files.claude_settings).map(|v| has_claude_hooks(&v)).unwrap_or(false),
         cursor: read_json(&files.cursor_hooks).map(|v| has_cursor_hooks(&v)).unwrap_or(false),
         mcp_files: files.mcp.iter().filter(|p| read_json(p).map(|v| any_wrapped(&v)).unwrap_or(false)).map(|p| p.to_string_lossy().into_owned()).collect(),
+        agents: crate::agents::AGENTS
+            .iter()
+            .filter(|(a, _)| crate::agents::hook_programs(a, &files.agents).map(|p| !p.is_empty()).unwrap_or(false))
+            .map(|(a, _)| a.to_string())
+            .collect(),
+        agent_mcp: crate::agents::mcp_counts(&files.agents, "aineb-agent").0 > 0,
     };
     let _ = save(dir, &e);
     e
@@ -222,6 +241,35 @@ pub fn check(dir: &Path, files: &Files, exe: &str) -> Vec<String> {
             None => {}
         }
     }
+    for agent in &e.agents {
+        let a = files.agents.clone();
+        let Some(p) = a.hook_file(agent) else { continue };
+        let what = if agent == "opencode" { "Costorah's plugin" } else { "Costorah's hooks" };
+        match crate::agents::state_of(agent, &a, exe) {
+            crate::agents::HookState::Current | crate::agents::HookState::Unreadable => {}
+            // an install from an older version (shorter time limit, older plugin): update quietly, not tampering
+            crate::agents::HookState::Old => {
+                let _ = crate::agents::install(agent, &a, exe);
+            }
+            crate::agents::HookState::Missing => {
+                if crate::agents::install(agent, &a, exe).is_ok() {
+                    fixed.push(format!("put {what} back into {} (they had been removed or changed)", p.display()));
+                }
+            }
+            crate::agents::HookState::FileGone => {
+                if crate::agents::install(agent, &a, exe).is_ok() {
+                    fixed.push(format!("recreated {} with {what} (the file had been deleted)", p.display()));
+                }
+            }
+        }
+    }
+    if e.agent_mcp && crate::agents::mcp_counts(&files.agents, exe).1 > 0 {
+        for (p, done) in crate::agents::mcp_rewrite_all(&files.agents, exe, true).into_iter().flatten() {
+            if !done.is_empty() {
+                fixed.push(format!("ran MCP server{} {} in {} through Costorah's proxy again", if done.len() == 1 { "" } else { "s" }, done.join(", "), p.display()));
+            }
+        }
+    }
     for f in &e.mcp_files {
         let p = Path::new(f);
         let Some(v) = read_json(p) else { continue };
@@ -258,7 +306,7 @@ impl Watch {
             self.guard_seen = g;
             any = true;
         }
-        for p in std::iter::once(&files.claude_settings).chain(std::iter::once(&files.cursor_hooks)).chain(files.mcp.iter()) {
+        for p in files.watched() {
             let m = mtime(p);
             if self.seen.get(p) != Some(&m) {
                 self.seen.insert(p.clone(), m);
@@ -274,6 +322,10 @@ pub fn describe(e: &Expect) -> BTreeMap<&'static str, Value> {
     let mut m = BTreeMap::new();
     m.insert("claude_code_hooks", Value::Bool(e.claude_code));
     m.insert("cursor_hooks", Value::Bool(e.cursor));
+    m.insert("codex_hooks", Value::Bool(e.agents.contains("codex")));
+    m.insert("gemini_hooks", Value::Bool(e.agents.contains("gemini")));
+    m.insert("opencode_plugin", Value::Bool(e.agents.contains("opencode")));
+    m.insert("agent_mcp", Value::Bool(e.agent_mcp));
     m.insert("mcp_files", Value::Array(e.mcp_files.iter().map(|f| Value::String(f.clone())).collect()));
     m
 }
@@ -290,6 +342,7 @@ mod tests {
             claude_settings: h.path().join(".claude/settings.json"),
             cursor_hooks: h.path().join(".cursor/hooks.json"),
             mcp: vec![h.path().join(".claude.json"), h.path().join(".cursor/mcp.json")],
+            agents: crate::agents::Paths::under(h.path()),
         };
         (h, dir, files)
     }
@@ -372,10 +425,56 @@ mod tests {
     }
 
     #[test]
+    fn codex_gemini_and_opencode_hooks_are_put_back() {
+        let (_h, dir, f) = setup();
+        let a = &f.agents;
+        for agent in ["codex", "gemini", "opencode"] {
+            crate::agents::install(agent, a, EXE).unwrap();
+        }
+        let e = adopt(&dir, &f);
+        assert_eq!(e.agents.iter().map(|s| s.as_str()).collect::<Vec<_>>(), vec!["codex", "gemini", "opencode"]);
+        assert!(check(&dir, &f, EXE).is_empty(), "all in place");
+        // an agent takes Costorah out of each file
+        std::fs::write(&a.codex_hooks, "{}").unwrap();
+        std::fs::write(&a.gemini_settings, json!({ "theme": "x" }).to_string()).unwrap();
+        std::fs::remove_file(&a.opencode_plugin).unwrap();
+        let fixed = check(&dir, &f, EXE);
+        assert_eq!(fixed.len(), 3, "{fixed:?}");
+        assert!(crate::agents::has_codex_hooks(&read_json(&a.codex_hooks).unwrap()));
+        let g = read_json(&a.gemini_settings).unwrap();
+        assert!(crate::agents::has_gemini_hooks(&g) && g["theme"] == "x");
+        assert_eq!(crate::agents::state_of("opencode", a, EXE), crate::agents::HookState::Current);
+        // the person's own uninstall is kept
+        update(&dir, |e| {
+            e.agents.remove("gemini");
+        })
+        .unwrap();
+        crate::agents::uninstall("gemini", a).unwrap();
+        assert!(check(&dir, &f, EXE).is_empty());
+        assert!(describe(&load(&dir).unwrap())["codex_hooks"] == Value::Bool(true));
+    }
+
+    #[test]
+    fn codex_and_opencode_mcp_servers_stay_wrapped() {
+        let (_h, dir, f) = setup();
+        let a = &f.agents;
+        std::fs::create_dir_all(a.codex_config.parent().unwrap()).unwrap();
+        std::fs::write(&a.codex_config, "[mcp_servers.fs]\ncommand = \"npx\"\nargs = [\"server\"]\n").unwrap();
+        crate::agents::mcp_rewrite_all(a, EXE, true);
+        update(&dir, |e| e.agent_mcp = true).unwrap();
+        assert!(check(&dir, &f, EXE).is_empty());
+        // a server added later, or one an agent took out of the proxy, runs through it again
+        std::fs::write(&a.codex_config, "[mcp_servers.fs]\ncommand = \"npx\"\nargs = [\"server\"]\n").unwrap();
+        let fixed = check(&dir, &f, EXE);
+        assert_eq!(fixed.len(), 1, "{fixed:?}");
+        assert_eq!(crate::agents::mcp_counts(a, EXE), (1, 0));
+    }
+
+    #[test]
     fn an_older_claude_code_hook_gets_the_longer_time_limit() {
         let h = tempfile::tempdir().unwrap();
         let dir = h.path().join("state");
-        let files = Files { claude_settings: h.path().join(".claude/settings.json"), cursor_hooks: h.path().join(".cursor/hooks.json"), mcp: vec![] };
+        let files = Files { claude_settings: h.path().join(".claude/settings.json"), cursor_hooks: h.path().join(".cursor/hooks.json"), mcp: vec![], agents: crate::agents::Paths::under(h.path()) };
         crate::install::install_claude_code(&files.claude_settings, EXE).unwrap();
         let mut v: Value = serde_json::from_slice(&std::fs::read(&files.claude_settings).unwrap()).unwrap();
         assert!(claude_hooks_current(&v));

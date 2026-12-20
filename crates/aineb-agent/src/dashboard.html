@@ -251,7 +251,7 @@
         <ol class="steps">
           <li data-step="agent"><span class="step-dot"><span>1</span><svg class="ic"><use href="#i-check"/></svg></span>
             <div class="step-body"><h3>Connect an agent</h3>
-              <p class="hint">In a terminal, run <code>aineb-agent setup</code>. It finds Claude Code and Cursor and adds Costorah's check before each action.</p></div></li>
+              <p class="hint">In a terminal, run <code>aineb-agent setup</code>. It finds Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode and adds Costorah's check before each action.</p></div></li>
           <li data-step="seen"><span class="step-dot"><span>2</span><svg class="ic"><use href="#i-check"/></svg></span>
             <div class="step-body"><h3>See it work, safely</h3>
               <p class="hint">Open a new Claude Code session and ask it to run <code>mkdir ~/costorah-test &amp;&amp; rm -rf ~/costorah-test</code>. Costorah asks before the folder is deleted (saying yes is harmless), and the step shows up under Activity. Or try a command without running it: <code>aineb-agent check 'rm -rf ~'</code>.</p></div></li>
@@ -534,7 +534,10 @@
       var g = s.guard || {}, on = [];
       if (g.claude_code_hooks) on.push('Claude Code');
       if (g.cursor_hooks) on.push('Cursor');
-      if ((g.mcp_files || []).length) on.push('MCP servers');
+      if (g.codex_hooks) on.push('Codex CLI');
+      if (g.gemini_hooks) on.push('Gemini CLI');
+      if (g.opencode_plugin) on.push('OpenCode');
+      if ((g.mcp_files || []).length || g.agent_mcp) on.push('MCP servers');
       $('err').hidden = !s.rules_error;
       $('err').textContent = s.rules_error ? 'Your rules file has an error, so the last good rules still apply: ' + s.rules_error : '';
       $('protect').className = 'panel-glow card' + (killed ? ' stopped' : '');

@@ -8,7 +8,7 @@ agent starts (curl, python, node, a shell script) are not seen by the hooks.
   comes from the system, or from the TLS server name or HTTP Host header in the first bytes, and must resolve to the
   address the connection really goes to. Loopback is allowed. Mode `off` turns it off. Other apps are not touched.
 - **Endpoint Security client** (`EndpointSecurity/`): the same processes may not write, replace, delete, link or
-  create agent config files (`.claude/settings*.json`, `.cursor/hooks.json`, `.cursor/mcp.json`, `.mcp.json`, Claude
+  create agent config files (`.claude/settings*.json`, `.cursor/hooks.json`, `.cursor/mcp.json`, `.mcp.json`, `.codex/hooks.json`, Costorah's OpenCode plugin, Claude
   Desktop's config) or Costorah's files and program, may not read `secrets.json` or `device.key`, and may not signal
   the Costorah service.
 - **Costorah Guard.app** (`HostApp/`): asks macOS to install both, turns the filter on, and sends it the allowlist from

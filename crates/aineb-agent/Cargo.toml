@@ -23,6 +23,7 @@ base64 = "0.22"
 rand = "0.8"
 regex = "1"
 ureq = { version = "2", default-features = false, features = ["tls"] }
+toml_edit = "0.25"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # system calls for the hard lock (namespaces, mounts, seccomp); the crate the Rust standard library itself uses

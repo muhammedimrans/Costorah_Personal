@@ -296,7 +296,7 @@ pub fn audit(listen: &str, decision: &str, detail: &str) {
 /// Files and folders mounted read-only inside the box (only those that exist), and files hidden.
 pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut ro = vec![];
-    for rel in [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".config/Claude/claude_desktop_config.json", ".mcp.json"] {
+    for rel in [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".config/Claude/claude_desktop_config.json", ".mcp.json", ".codex/hooks.json", ".config/opencode/plugins/costorah.js"] {
         ro.push(home.join(rel));
     }
     for rel in [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json"] {

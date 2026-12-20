@@ -14,7 +14,7 @@ pub fn claude_settings_path() -> PathBuf {
     state::home().join(".claude/settings.json")
 }
 
-fn shell_quote(s: &str) -> String {
+pub(crate) fn shell_quote(s: &str) -> String {
     if s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c)) {
         s.to_string()
     } else {
@@ -73,7 +73,7 @@ pub fn without_hooks(mut settings: Value) -> Value {
     settings
 }
 
-fn read_settings(p: &Path) -> Result<Value, String> {
+pub(crate) fn read_settings(p: &Path) -> Result<Value, String> {
     match fs::read(p) {
         Ok(b) if b.iter().all(|c| c.is_ascii_whitespace()) => Ok(json!({})),
         Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{} is not valid JSON ({e}); not touching it", p.display())),

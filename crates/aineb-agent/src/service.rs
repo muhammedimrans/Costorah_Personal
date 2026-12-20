@@ -7,6 +7,7 @@
 //!
 //!   POST /v1/claude-code/pre-tool-use    body = Claude Code's PreToolUse hook input  -> {decision, reason}
 //!   POST /v1/claude-code/post-tool-use   body = Claude Code's PostToolUse hook input -> {tainted, sensitive}
+//!   (the same for cursor, codex, gemini and opencode: their hooks turn what the agent sends into this shape)
 //!   GET  /v1/status                      kill switch, sessions, audit size
 //!   POST /v1/kill   {"on": true|false}   the kill switch
 //!   GET  /v1/audit?n=50                  the last n audit records, plain language
@@ -51,7 +52,7 @@ enum Reply {
 }
 
 /// Agents with a hook route (`/v1/<agent>/pre-tool-use`). `mcp-proxy` is the MCP wrapper.
-pub const KNOWN_AGENTS: &[&str] = &["claude-code", "cursor", "mcp-proxy", "sdk"];
+pub const KNOWN_AGENTS: &[&str] = &["claude-code", "cursor", "codex", "gemini", "opencode", "mcp-proxy", "sdk"];
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)

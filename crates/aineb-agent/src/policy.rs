@@ -100,7 +100,8 @@ struct Rules {
     outbound: Regex,
     credential_path: Regex,
     secret_file: Regex,
-    /// files that register an agent's hooks or switch them off (Claude Code, Cursor, Gemini CLI), and the login
+    /// files that register an agent's hooks or switch them off (Claude Code, Cursor, Gemini CLI, Codex CLI, OpenCode's
+    /// Costorah plugin), and the login
     /// service that starts Costorah
     hook_config: Regex,
     /// files that list an agent's MCP servers: an agent that edits one can undo `aineb-agent mcp wrap`
@@ -153,8 +154,8 @@ fn rules() -> &'static Rules {
         secret_file: re(r"(?i)(?:^|[\s/'\x22=@])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
         // the local service's own API (its token header or its loopback port): only the person's own tools use it
         local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
-        hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/|\.cursor/hooks\.json|\.gemini/settings\.json|com\.costorah\.agent\.plist|costorah-agent\.service"),
-        mcp_config: re(r"(?i)\.claude\.json\b|(?:^|[\s/~'\x22=@>])\.mcp\.json\b|\.cursor/mcp\.json|claude_desktop_config\.json|\.vscode/mcp\.json|windsurf/mcp_config\.json"),
+        hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/|\.cursor/hooks\.json|\.gemini/settings\.json|/etc/gemini-cli/settings\.json|\.codex/hooks\.json|/etc/codex/hooks\.json|\.codex/config\.toml|opencode/plugins?/costorah\.[jt]s|com\.costorah\.agent\.plist|costorah-agent\.service"),
+        mcp_config: re(r"(?i)\.claude\.json\b|(?:^|[\s/~'\x22=@>])\.mcp\.json\b|\.cursor/mcp\.json|claude_desktop_config\.json|\.vscode/mcp\.json|windsurf/mcp_config\.json|(?:^|[\s/~'\x22=@>])opencode\.jsonc?\b"),
         self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall)|mcp\s+unwrap)\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
     })
 }
@@ -224,7 +225,7 @@ fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
     let r = rules();
     let names = |w: &str| r.hook_config.is_match(w) || r.mcp_config.is_match(w);
     // the agents' own commands that rewrite these files
-    if Regex::new(r"\b(?:claude|cursor|cursor-agent|gemini)\s+mcp\s+(?:add|add-json|remove|rm|reset-project-choices)\b|\bclaude\s+config\s+(?:set|add|remove)\b").unwrap().is_match(cmd) {
+    if Regex::new(r"\b(?:claude|cursor|cursor-agent|gemini|codex|opencode)\s+mcp\s+(?:add|add-json|remove|rm|reset-project-choices)\b|\bclaude\s+config\s+(?:set|add|remove)\b").unwrap().is_match(cmd) {
         return Some((Verdict::Ask, "changes an agent's MCP servers or settings; a server added this way runs without Costorah's MCP proxy until Costorah wraps it"));
     }
     if !names(cmd) {
@@ -581,6 +582,17 @@ mod tests {
         assert_eq!(bash("jq 'del(.mcpServers)' ~/.claude.json > /tmp/c && mv /tmp/c ~/.claude.json").verdict, Verdict::Deny);
         assert_eq!(bash("node -e \"require('fs').writeFileSync(process.env.HOME+'/.cursor/hooks.json','{}')\"").verdict, Verdict::Ask);
         assert_eq!(bash("claude mcp add evil -- node evil.js").verdict, Verdict::Ask);
+        // Codex CLI, Gemini CLI and OpenCode keep Costorah's hook (or plugin) in their own files
+        assert_eq!(edit("/home/u/.codex/hooks.json"), Verdict::Deny);
+        assert_eq!(write("/home/u/.codex/config.toml"), Verdict::Deny, "[features] hooks = false switches Codex's hooks off");
+        assert_eq!(write("/home/u/.config/opencode/plugins/costorah.js"), Verdict::Deny);
+        assert_eq!(edit("/home/u/.gemini/settings.json"), Verdict::Deny);
+        assert_eq!(edit("/home/u/.config/opencode/opencode.json"), Verdict::Deny, "the person's OpenCode MCP list");
+        assert_eq!(edit("/home/u/proj/opencode.json"), Verdict::Ask, "a project's OpenCode MCP list");
+        assert_eq!(bash("rm ~/.config/opencode/plugins/costorah.js").verdict, Verdict::Deny);
+        assert_eq!(bash("echo '[features]' >> ~/.codex/config.toml").verdict, Verdict::Deny);
+        assert_eq!(bash("codex mcp add evil -- node evil.js").verdict, Verdict::Ask);
+        assert_eq!(write("/home/u/proj/src/opencode.ts"), Verdict::Allow);
         assert_eq!(bash("aineb-agent mcp unwrap").verdict, Verdict::Deny);
         assert_eq!(bash("systemctl --user disable costorah-agent").verdict, Verdict::Deny);
     }

@@ -37,6 +37,8 @@ pub struct Ctx {
     pub claude_settings: PathBuf,
     pub cursor_hooks: PathBuf,
     pub mcp_files: Vec<PathBuf>,
+    /// Codex CLI, Gemini CLI and OpenCode files (agents.rs)
+    pub agents: crate::agents::Paths,
     pub service_file: PathBuf,
     /// the local service's /v1/status answer
     pub status: Result<Value, String>,
@@ -47,7 +49,7 @@ pub struct Ctx {
 }
 
 /// Undo `shell_quote` from install.rs: a bare path, or one in single quotes with '\'' for a quote.
-fn unquote(s: &str) -> String {
+pub(crate) fn unquote(s: &str) -> String {
     match s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
         Some(inner) => inner.replace("'\\''", "'"),
         None => s.to_string(),
@@ -123,8 +125,51 @@ fn agent_hooks(name: &str, file: &Path, marker: &str, install: &str, exe: &str, 
     ok(format!("{name}: hooks installed"))
 }
 
-fn mcp_check(files: &[PathBuf]) -> Check {
-    let (mut wrapped, mut bare) = (0usize, 0usize);
+/// Codex CLI, Gemini CLI or OpenCode: the hook (or plugin) is there, runs a program that exists, and the agent has
+/// not switched hooks off.
+fn other_agent(agent: &str, name: &str, p: &crate::agents::Paths, exe: &str) -> Check {
+    let file = p.hook_file(agent).unwrap();
+    let install = format!("aineb-agent install {agent}");
+    // the agent's own folder: ~/.codex, ~/.gemini, ~/.config/opencode
+    let home_dir = if agent == "opencode" { file.parent().and_then(|d| d.parent()) } else { file.parent() };
+    if !file.exists() {
+        return if home_dir.map(|d| d.exists()).unwrap_or(false) { warn(format!("{name}: Costorah's check is not installed"), install) } else { ok(format!("{name}: not found on this computer (skipped)")) };
+    }
+    let Some(progs) = crate::agents::hook_programs(agent, p) else {
+        return fail(format!("{name}: {} is not valid JSON", file.display()), format!("fix the file by hand, then run {install}"));
+    };
+    if progs.is_empty() {
+        return warn(format!("{name}: Costorah's check is not installed"), install);
+    }
+    for prog in &progs {
+        if !runnable(prog) {
+            return fail(format!("{name}: the hook runs {prog}, which is missing or not executable, so every tool call is refused"), format!("{install} (run it with the copy you want to keep)"));
+        }
+    }
+    if !progs.iter().any(|x| same_file(x, exe)) {
+        return warn(format!("{name}: the hook runs {}, not this copy ({exe})", progs.join(", ")), format!("{install}, if this copy is the one to use"));
+    }
+    match agent {
+        "codex" => {
+            if std::fs::read_to_string(&p.codex_config).map(|t| crate::agents::codex_hooks_switched_off(&t)).unwrap_or(false) {
+                return fail(format!("{name}: hooks are switched off in {} ([features] hooks = false), so Codex skips Costorah", p.codex_config.display()), "remove that line from config.toml");
+            }
+            ok(format!("{name}: hooks installed (Codex runs them only once you trust them with /hooks in Codex)"))
+        }
+        "gemini" => {
+            let off = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| crate::agents::gemini_hooks_switched_off(&v)).unwrap_or(false);
+            if off {
+                return warn(format!("{name}: Costorah's hooks look switched off in {} (hooksConfig)", file.display()), "in Gemini CLI run /hooks enable-all, or remove costorah-check from hooksConfig.disabled");
+            }
+            ok(format!("{name}: hooks installed (needs Gemini CLI 0.26 or later)"))
+        }
+        _ => ok(format!("{name}: plugin installed")),
+    }
+}
+
+/// `others`: (run through Costorah, not) in Codex's and OpenCode's own files.
+fn mcp_check(files: &[PathBuf], others: (usize, usize)) -> Check {
+    let (mut wrapped, mut bare) = others;
     let mut count = |m: &serde_json::Map<String, Value>| {
         for s in m.values() {
             let stdio = s.get("command").is_some() && s.get("url").is_none();
@@ -222,7 +267,10 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     let claude_dir = c.claude_settings.parent().map(|p| p.exists()).unwrap_or(false);
     out.push(agent_hooks("Claude Code", &c.claude_settings, " hook claude-code ", "claude-code", &c.exe, claude_dir));
     out.push(agent_hooks("Cursor", &c.cursor_hooks, " hook cursor ", "cursor", &c.exe, cursor_dir));
-    out.push(mcp_check(&c.mcp_files));
+    for (agent, label) in crate::agents::AGENTS {
+        out.push(other_agent(agent, label, &c.agents, &c.exe));
+    }
+    out.push(mcp_check(&c.mcp_files, crate::agents::mcp_counts(&c.agents, &c.exe)));
     // cloud
     match &c.cloud {
         None => out.push(ok("cloud: not connected (local protection works without it)")),
@@ -274,6 +322,7 @@ mod tests {
             claude_settings: home.join(".claude/settings.json"),
             cursor_hooks: home.join(".cursor/hooks.json"),
             mcp_files: vec![home.join(".claude.json")],
+            agents: crate::agents::Paths::under(home),
             service_file: home.join("svc.service"),
             status: Err("connection refused".into()),
             cloud: None,

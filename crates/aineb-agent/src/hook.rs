@@ -150,6 +150,11 @@ pub fn pre_wait(cfg: &Config) -> u64 {
 }
 
 pub fn run(agent: &str, event: &str) {
+    if crate::agents::AGENTS.iter().any(|(a, _)| *a == agent) {
+        let mut input = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut input);
+        return crate::agents::run_hook(agent, event, &input);
+    }
     if agent == "cursor" {
         let mut input = Vec::new();
         let _ = std::io::stdin().read_to_end(&mut input);
