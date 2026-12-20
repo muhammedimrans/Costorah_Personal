@@ -46,6 +46,8 @@ pub struct Ctx {
     pub cloud: Option<Result<Value, String>>,
     pub release_key: bool,
     pub managed_by: Option<&'static str>,
+    /// whether the hard lock (`aineb-run`) can run here, and on Linux how much of Landlock the kernel enforces
+    pub hard_lock: Result<String, String>,
 }
 
 /// Undo `shell_quote` from install.rs: a bare path, or one in single quotes with '\'' for a quote.
@@ -257,6 +259,12 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     } else {
         out.push(ok(format!("login service file {}", c.service_file.display())));
     }
+    // the hard lock: optional (the hooks work without it), so never a failure
+    match &c.hard_lock {
+        Ok(m) if m.contains("Landlock not available") || m.contains("Landlock could not") => out.push(warn(format!("hard lock (aineb-run) works, but {}", m.rsplit("; ").next().unwrap_or(m)), "a newer kernel (5.13 or later, with Landlock on) limits what the box can read")),
+        Ok(m) => out.push(ok(format!("hard lock (aineb-run) works here: {m}"))),
+        Err(e) => out.push(warn(format!("hard lock (aineb-run) cannot run here: {e}"), "the hooks still protect agents; see the README's hard lock section")),
+    }
     // rules file, read here too so a broken file shows even while the service is down
     if let Ok(t) = std::fs::read_to_string(c.dir.join("rules.json")) {
         if let Err(e) = crate::rules::parse(&t) {
@@ -331,6 +339,7 @@ mod tests {
             cloud: None,
             release_key: false,
             managed_by: None,
+            hard_lock: Ok("test".into()),
         }
     }
     fn find<'a>(c: &'a [Check], s: &str) -> &'a Check {

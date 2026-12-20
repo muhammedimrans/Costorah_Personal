@@ -657,6 +657,7 @@ pub(crate) fn doctor_report() -> bool {
         cloud,
         release_key: update::built_in_key().is_some() && cfg.update_check,
         managed_by: exe_path.as_deref().and_then(update::managed_by),
+        hard_lock: hardlock::check(),
     };
     let checks = doctor::checks(&ctx);
     print!("{}", doctor::render(&checks));

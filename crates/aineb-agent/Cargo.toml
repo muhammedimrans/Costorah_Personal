@@ -30,6 +30,11 @@ toml_edit = "0.25"
 # library itself uses
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Landlock inside the hard lock: reads and program starts limited to the system folders, the home folder, the
+# project and /tmp; signals and abstract Unix sockets kept inside the box (MIT/Apache-2.0, the Landlock project)
+landlock = "0.4"
+
 [target.'cfg(windows)'.dependencies]
 # Win32 calls on Windows: the owner-only access list on the state folder, DPAPI for the device key, hiding the
 # service's console window (Microsoft's own bindings, MIT/Apache-2.0)
