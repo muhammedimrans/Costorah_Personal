@@ -70,8 +70,8 @@ chmod 755 "$tmp/aineb-agent"
 # copy next to the target, then rename: replaces a copy that is running (the service) without "text file busy"
 cp "$tmp/aineb-agent" "$BIN_DIR/.aineb-agent.new"
 mv -f "$BIN_DIR/.aineb-agent.new" "$BIN_DIR/aineb-agent"
-# `aineb-run CMD` is the Linux hard lock (the same program)
-if [ "$(uname -s)" = Linux ]; then ln -sf aineb-agent "$BIN_DIR/aineb-run"; fi
+# `aineb-run CMD` is the hard lock (the same program): namespaces on Linux, Seatbelt on macOS
+ln -sf aineb-agent "$BIN_DIR/aineb-run"
 say "Installed $BIN_DIR/aineb-agent ($("$BIN_DIR/aineb-agent" version 2>/dev/null || echo installed))."
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;

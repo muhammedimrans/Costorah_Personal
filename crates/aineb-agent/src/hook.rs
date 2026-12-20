@@ -38,9 +38,18 @@ pub fn http(addr: &str, method: &str, path: &str, token: &str, body: &[u8], time
     Ok((code, buf[split + 4..].to_vec()))
 }
 
+/// The token for the local API. Outside the hard lock: the full token. Inside `aineb-run` the full token cannot be
+/// read (hidden on Linux, refused by the profile on macOS), so the hooks use `box-token`, which the service accepts
+/// only for tool-call checks and log events (`state::box_token`).
 pub fn read_token() -> Result<String, String> {
-    let p = state::state_dir().join("token");
-    std::fs::read_to_string(&p).map(|s| s.trim().to_string()).map_err(|e| format!("{}: {e}", p.display()))
+    let dir = state::state_dir();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if std::env::var_os("COSTORAH_SANDBOX").is_none() {
+        if let Some(t) = read("token") {
+            return Ok(t);
+        }
+    }
+    read("box-token").ok_or_else(|| format!("{}: cannot read the token", dir.join("token").display()))
 }
 
 /// Map the service's answer to Claude Code's PreToolUse output. None = print nothing (no objection).
