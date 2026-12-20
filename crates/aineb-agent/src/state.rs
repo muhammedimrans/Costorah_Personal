@@ -8,6 +8,8 @@
 //!   device.key       Ed25519 seed, when not in the Keychain / Secret Service (see keystore.rs); signs audit
 //!                    checkpoints and enrolls this device with the cloud account
 //!   secrets.json     HMAC key for audit details, canary and honeypot keys, the local API token
+//!   token            the local API token, for the hooks and the `aineb-agent` commands (unreadable inside aineb-run)
+//!   box-token        a one-way derivative of the token for code inside `aineb-run` (see `box_token`)
 //!   audit.jsonl      the audit chain, one record per line, with its plain-language detail
 //!   checkpoints.jsonl signed checkpoints over the chain
 //!   killswitch       present = every tool call is refused
@@ -114,8 +116,33 @@ impl Keys {
             }
         };
         let k = |s: &str| unhex32(s).ok_or_else(|| format!("{}: bad key", sp.display()));
+        let _ = ensure_box_token(dir);
         Ok(Keys { device, mac_key: k(&sec.mac_key)?, canary_key: k(&sec.canary_key)?, honey_key: k(&sec.honey_key)?, token: sec.token })
     }
+}
+
+/// The API token handed to code inside the hard lock (`aineb-run`). Derived one-way from the full token, so the box
+/// cannot work the full token out from it. The service accepts it only for what the hooks and the MCP proxy need
+/// (tool-call checks, log events, status): code in the box cannot answer its own approvals, add an allow rule or turn
+/// the kill switch off, even though it can reach the service.
+pub fn box_token(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"costorah box token v1\0");
+    h.update(token.as_bytes());
+    hex(&h.finalize())
+}
+
+/// Write `box-token` next to `token` (when it is missing or stale). Called by the service at start and by aineb-run
+/// before it closes the box, both outside the box.
+pub fn ensure_box_token(dir: &Path) -> Result<String, String> {
+    let tok = fs::read_to_string(dir.join("token")).map_err(|e| format!("{}: {e}", dir.join("token").display()))?;
+    let want = box_token(tok.trim());
+    let p = dir.join("box-token");
+    if fs::read_to_string(&p).ok().as_deref().map(str::trim) != Some(want.as_str()) {
+        write_private(&p, want.as_bytes()).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(want)
 }
 
 /// What the hook does when the agent cannot be reached.

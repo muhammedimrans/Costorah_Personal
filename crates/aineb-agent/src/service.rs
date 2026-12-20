@@ -87,6 +87,8 @@ pub struct Service {
     protected: Protected,
     killed: AtomicBool,
     token: String,
+    /// the token code inside `aineb-run` gets (`state::box_token`): tool-call checks and log events only
+    box_token: String,
     rules: RuleFile,
     /// rules set on the web, synced and signature-checked by `cloud::sync`
     cloud_rules: RuleFile,
@@ -136,6 +138,22 @@ fn sess_label(k: &[u8; 32]) -> String {
     aineb_core::canary::hex(&k[..4])
 }
 
+/// What code inside `aineb-run` may ask the service with the box token: the hooks' and the MCP proxy's tool-call
+/// checks, their log events and the status. Not: answering waiting questions, rules, the kill switch, canaries, the
+/// log, the stats.
+pub fn box_route_allowed(method: &str, path: &str) -> bool {
+    let agent_call = path
+        .strip_prefix("/v1/")
+        .and_then(|p| p.strip_suffix("/pre-tool-use").or_else(|| p.strip_suffix("/post-tool-use")))
+        .map(|a| KNOWN_AGENTS.contains(&a))
+        .unwrap_or(false);
+    match method {
+        "POST" => agent_call || path == "/v1/mcp/event" || path == "/v1/run/event",
+        "GET" => path == "/v1/status",
+        _ => false,
+    }
+}
+
 impl Service {
     pub fn open(dir: PathBuf, cfg: Config) -> Result<Service, String> {
         let keys = Keys::load_or_create(&dir)?;
@@ -155,6 +173,7 @@ impl Service {
             store: Mutex::new(store),
             protected,
             killed: AtomicBool::new(killed),
+            box_token: crate::state::box_token(&keys.token),
             token: keys.token,
             rules,
             cloud_rules,
@@ -722,12 +741,17 @@ impl Service {
         Value::Array(lines[start..].iter().map(activity_row).collect())
     }
 
-    fn route(&self, req: &Request) -> (u16, Value) {
+    pub(crate) fn route(&self, req: &Request) -> (u16, Value) {
         let tok = req.headers.iter().find(|(k, _)| k == "x-costorah-token").map(|(_, v)| v.as_str()).unwrap_or("");
-        if !ct_eq(tok.as_bytes(), self.token.as_bytes()) {
-            return (401, json!({ "error": "missing or wrong x-costorah-token" }));
-        }
         let path = req.target.split('?').next().unwrap_or("");
+        if !ct_eq(tok.as_bytes(), self.token.as_bytes()) {
+            if !ct_eq(tok.as_bytes(), self.box_token.as_bytes()) {
+                return (401, json!({ "error": "missing or wrong x-costorah-token" }));
+            }
+            if !box_route_allowed(&req.method, path) {
+                return (403, json!({ "error": "not allowed from inside aineb-run (the hard lock); run this outside the box" }));
+            }
+        }
         let body = || serde_json::from_slice::<Value>(&req.body).map_err(|_| (400, json!({ "error": "body must be JSON" })));
         let agent_route = |suffix: &str| {
             path.strip_prefix("/v1/").and_then(|p| p.strip_suffix(suffix)).filter(|a| KNOWN_AGENTS.contains(a))

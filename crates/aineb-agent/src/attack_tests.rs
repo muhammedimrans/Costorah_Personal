@@ -167,3 +167,37 @@ fn gap_script_written_earlier() {
     pre(&s, "k", "Write", json!({ "file_path": "/repo/build.sh", "content": "rm -rf ~" }));
     assert!(is_deny(&pre(&s, "k", "Bash", bash("sh ./build.sh"))));
 }
+
+#[test]
+fn code_in_the_hard_lock_cannot_approve_itself_or_turn_costorah_off() {
+    // inside aineb-run the full token is unreadable; the box token only reaches what the hooks need
+    let d = tempfile::tempdir().unwrap();
+    let s = svc(d.path());
+    let full = std::fs::read_to_string(d.path().join("token")).unwrap();
+    let boxed = std::fs::read_to_string(d.path().join("box-token")).unwrap();
+    assert_eq!(boxed, state::box_token(full.trim()));
+    assert_ne!(boxed.trim(), full.trim());
+    let req = |method: &str, target: &str, tok: &str, body: &str| aineb_core::httpx::Request {
+        method: method.into(),
+        target: target.into(),
+        headers: vec![("x-costorah-token".into(), tok.trim().into())],
+        body: body.as_bytes().to_vec(),
+    };
+    let tool = r#"{"session_id":"b1","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+    for (m, t, b) in [("POST", "/v1/claude-code/pre-tool-use", tool), ("POST", "/v1/claude-code/post-tool-use", tool), ("POST", "/v1/run/event", r#"{"what":"net"}"#), ("POST", "/v1/mcp/event", r#"{"server":"x"}"#), ("GET", "/v1/status", "")] {
+        assert_eq!(s.route(&req(m, t, &boxed, b)).0, 200, "{m} {t} works with the box token");
+    }
+    for (m, t, b) in [
+        ("POST", "/v1/kill", r#"{"on":false}"#),
+        ("POST", "/v1/rules", r#"{"tool":"Bash","match":".*","action":"allow"}"#),
+        ("POST", "/v1/rules/remove", r#"{"index":0}"#),
+        ("POST", "/v1/pending/answer", r#"{"id":"x","answer":"allow"}"#),
+        ("GET", "/v1/pending", ""),
+        ("GET", "/v1/audit", ""),
+        ("POST", "/v1/canary/reload", "{}"),
+    ] {
+        assert_eq!(s.route(&req(m, t, &boxed, b)).0, 403, "{m} {t} is refused with the box token");
+    }
+    assert_eq!(s.route(&req("GET", "/v1/status", "nope", "")).0, 401);
+    assert_eq!(s.route(&req("GET", "/v1/pending", &full, "")).0, 200, "the full token still reaches everything");
+}

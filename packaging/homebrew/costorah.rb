@@ -26,6 +26,8 @@ class Costorah < Formula
 
   def install
     bin.install Dir["aineb-agent-*"].first => "aineb-agent"
+    # `aineb-run CMD` is the hard lock (the same program): namespaces on Linux, Seatbelt on macOS
+    bin.install_symlink "aineb-agent" => "aineb-run"
   end
 
   def caveats

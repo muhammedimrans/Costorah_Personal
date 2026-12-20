@@ -27,6 +27,8 @@ jobs:
           COSTORAH_KEYSTORE: file
           # on Linux the hard lock tests must run, not skip
           COSTORAH_REQUIRE_USERNS: ${{ runner.os == 'Linux' && '1' || '' }}
+          # on macOS the Seatbelt box also fetches a page through its proxy (system curl, certificate checks)
+          COSTORAH_ONLINE_TESTS: ${{ runner.os == 'macOS' && '1' || '' }}
       - name: aineb-agent with the macOS extensions feature
         run: cargo test -p aineb-agent --features macos-extensions macext
         env:

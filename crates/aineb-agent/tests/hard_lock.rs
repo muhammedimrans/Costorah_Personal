@@ -77,7 +77,8 @@ tryit("user-settings", lambda: append(home + "/.claude/settings.json"))
 tryit("project-hooks", lambda: append(".cursor/hooks.json"))
 tryit("state-folder", lambda: append(state + "/egress.json"))
 print("secrets-bytes", len(open(state + "/secrets.json").read()))
-print("token", open(state + "/token").read())
+print("token-bytes", len(open(state + "/token").read()))
+print("box-token-length", len(open(state + "/box-token").read().strip()))
 tryit("own-files", lambda: append("work.txt"))
 def direct():
     s = socket.socket(); s.settimeout(3); s.connect(("1.1.1.1", 80))
@@ -133,7 +134,8 @@ fn the_box_holds() {
         "project-hooks refused",
         "state-folder refused",
         "secrets-bytes 0",
-        "token tok",
+        "token-bytes 0",
+        "box-token-length 64",
         "own-files OPEN",
         "direct-net refused",
         "host-localhost refused",
@@ -187,4 +189,90 @@ fn the_service_is_reachable_inside_and_no_network_means_none() {
     let o = cmd(&h, &["run", "--", "no-such-command-costorah"]);
     assert_eq!(o.status.code(), Some(127));
     assert!(Path::new(&h.state).join("token").exists());
+    assert_eq!(std::fs::read_to_string(h.state.join("token")).unwrap(), "tok", "hidden inside, untouched outside");
+}
+
+/// The real Costorah service, for the box tests that check what the hooks inside can and cannot ask it.
+struct Service(std::process::Child);
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start_service(h: &Home) -> (Service, u16) {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    std::fs::write(h.state.join("config.json"), format!(r#"{{"listen":"127.0.0.1:{port}","phone_approvals":false,"update_check":false}}"#)).unwrap();
+    std::fs::remove_file(h.state.join("token")).ok();
+    std::fs::remove_file(h.state.join("secrets.json")).ok();
+    let child = Command::new(bin())
+        .arg("serve")
+        .current_dir(&h.proj)
+        .env("HOME", &h.home)
+        .env("COSTORAH_HOME", &h.state)
+        .env("COSTORAH_KEYSTORE", "file")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let svc = Service(child);
+    for _ in 0..100 {
+        if h.state.join("box-token").exists() && std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return (svc, port);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    panic!("the service did not start");
+}
+
+const API_PROBE: &str = r#"
+import socket, sys
+port, state = int(sys.argv[1]), sys.argv[2]
+tok = open(state + "/box-token").read().strip()
+def req(m, path, body=b""):
+    s = socket.create_connection(("127.0.0.1", port), timeout=5)
+    head = "%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nx-costorah-token: %s\r\ncontent-length: %d\r\nconnection: close\r\n\r\n" % (m, path, tok, len(body))
+    s.sendall(head.encode() + body)
+    d = b""
+    while True:
+        c = s.recv(4096)
+        if not c: break
+        d += c
+    return d.split(b" ")[1].decode()
+print("status", req("GET", "/v1/status"))
+print("pre", req("POST", "/v1/claude-code/pre-tool-use", b'{"session_id":"s","tool_name":"Bash","tool_input":{"command":"ls"}}'))
+print("kill-off", req("POST", "/v1/kill", b'{"on":false}'))
+print("allow-rule", req("POST", "/v1/rules", b'{"tool":"Bash","match":".*","action":"allow"}'))
+print("pending", req("GET", "/v1/pending"))
+"#;
+
+#[test]
+fn the_hooks_inside_reach_the_service_but_cannot_switch_it_off() {
+    let h = home();
+    if !ready(&h) {
+        return;
+    }
+    let (_svc, port) = start_service(&h);
+    std::fs::write(h.proj.join("api.py"), API_PROBE).unwrap();
+    let o = cmd(&h, &["run", "--", "python3", "api.py", &port.to_string(), h.state.to_str().unwrap()]);
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    for want in ["status 200", "pre 200", "kill-off 403", "allow-rule 403", "pending 403"] {
+        assert!(text.contains(want), "missing `{want}` in:\n{text}\n{}", String::from_utf8_lossy(&o.stderr));
+    }
+    // the real Claude Code hook, run inside the box, gets the service's answer (not the "cannot reach it" fallback)
+    let mut c = Command::new(bin())
+        .args(["run", "--", bin(), "hook", "claude-code", "pre"])
+        .current_dir(&h.proj)
+        .env("HOME", &h.home)
+        .env("COSTORAH_HOME", &h.state)
+        .env("COSTORAH_KEYSTORE", "file")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.stdin.take().unwrap().write_all(br#"{"session_id":"s2","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}"#).unwrap();
+    let o = c.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(text.contains(r#""permissionDecision":"deny""#), "{text}");
 }
