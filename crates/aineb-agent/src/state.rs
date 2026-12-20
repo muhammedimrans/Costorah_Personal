@@ -34,6 +34,21 @@ pub fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Windows: `canonicalize` gives `\\?\C:\...` (a verbatim path), which hook settings, the logon task and people
+/// should see as `C:\...`. Elsewhere the path is returned as it is.
+pub fn plain_path(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(rest);
+        }
+    }
+    p
+}
+
 pub fn state_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("COSTORAH_HOME") {
         return PathBuf::from(d);

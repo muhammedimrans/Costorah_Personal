@@ -92,7 +92,7 @@ fn die(msg: &str) -> ! {
 }
 
 fn exe() -> String {
-    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "aineb-agent".into())
+    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| state::plain_path(p).to_string_lossy().into_owned()).unwrap_or_else(|| "aineb-agent".into())
 }
 
 fn call(method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
@@ -163,7 +163,7 @@ fn main() {
                 None => println!("aineb-agent {} is the newest version.", env!("CARGO_PKG_VERSION")),
                 Some(m) if only_check => println!("Version {} is out (you have {}). Run `aineb-agent update`.", m.version, env!("CARGO_PKG_VERSION")),
                 Some(m) => {
-                    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_else(|e| die(&e.to_string()));
+                    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map(state::plain_path).unwrap_or_else(|e| die(&e.to_string()));
                     if let Some(how) = update::managed_by(&exe) {
                         die(&format!("version {} is out; this copy is managed by {how}", m.version));
                     }
@@ -642,7 +642,7 @@ pub(crate) fn doctor_report() -> bool {
     let cfg = state::Config::load(&dir);
     let status = call("GET", "/v1/status", b"");
     let cloud = cloud::load(&dir).map(|_| state::Keys::load_or_create(&dir).and_then(|k| cloud::heartbeat(&dir, &k)));
-    let exe_path = std::env::current_exe().and_then(|p| p.canonicalize()).ok();
+    let exe_path = std::env::current_exe().and_then(|p| p.canonicalize()).map(state::plain_path).ok();
     let ctx = doctor::Ctx {
         dir: dir.clone(),
         exe: exe(),

@@ -455,7 +455,7 @@ impl Service {
     /// One look by the config guard (guard.rs); each repair is logged as a block.
     pub fn guard_check(&self) -> usize {
         let _one = self.guard_lock.lock().unwrap();
-        let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "aineb-agent".into());
+        let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| crate::state::plain_path(p).to_string_lossy().into_owned()).unwrap_or_else(|| "aineb-agent".into());
         let fixed = crate::guard::check(&self.dir, &crate::guard::Files::default_paths(), &exe);
         for f in &fixed {
             self.audit_plain("guard", "repair", "deny:tamper", f);
@@ -1035,7 +1035,7 @@ pub fn spawn_updates(svc: Arc<Service>) {
                 Ok(Some(m)) if m.version != noted => {
                     noted = m.version.clone();
                     svc.audit_plain("costorah", "update", "available", &format!("version {} is out (run `aineb-agent update`)", m.version));
-                    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+                    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(crate::state::plain_path);
                     if let (true, Some(exe)) = (svc.cfg.auto_update, exe) {
                         if crate::update::managed_by(&exe).is_none() {
                             match crate::update::install(&m, &exe) {

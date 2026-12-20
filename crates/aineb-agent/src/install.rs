@@ -317,6 +317,14 @@ mod tests {
     }
 
     #[test]
+    fn verbatim_windows_paths_are_made_plain() {
+        use std::path::PathBuf;
+        assert_eq!(crate::state::plain_path(PathBuf::from(r"\\?\D:\a\b\aineb-agent.exe")), PathBuf::from(r"D:\a\b\aineb-agent.exe"));
+        assert_eq!(crate::state::plain_path(PathBuf::from(r"\\?\UNC\srv\share\x.exe")), PathBuf::from(r"\\srv\share\x.exe"));
+        assert_eq!(crate::state::plain_path(PathBuf::from("/usr/bin/aineb-agent")), PathBuf::from("/usr/bin/aineb-agent"));
+    }
+
+    #[test]
     fn the_windows_logon_task() {
         let x = windows_task_xml(r"C:\Program Files\Costorah\aineb-agent.exe", r"PC\k&j");
         assert!(x.contains("<LogonTrigger>") && x.contains("<LogonType>InteractiveToken</LogonType>") && x.contains("<RunLevel>LeastPrivilege</RunLevel>"));
