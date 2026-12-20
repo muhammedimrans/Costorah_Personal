@@ -28,11 +28,34 @@ pub const MAX_WAIT_SECS: u64 = 120;
 /// is cut off blocks the call (`onFailure: block`), so it must outlast the wait.
 pub const PRE_HOOK_TIMEOUT: u64 = MAX_WAIT_SECS + 30;
 
+/// A hook entry as one line: `command`, then `args` when the entry is in exec form (`"command": program,
+/// "args": [...]`, which Costorah writes on Windows so no shell has to parse the program's path).
+pub fn hook_line(x: &Value) -> String {
+    let mut c = x["command"].as_str().unwrap_or("").to_string();
+    if let Some(a) = x.get("args").and_then(|a| a.as_array()) {
+        for w in a {
+            c.push(' ');
+            c.push_str(w.as_str().unwrap_or(""));
+        }
+    }
+    c
+}
+
 fn ours(h: &Value) -> bool {
     h.get("hooks").and_then(|v| v.as_array()).map(|a| a.iter().any(|x| {
-        let c = x["command"].as_str().unwrap_or("");
+        let c = hook_line(x);
         c.ends_with(" hook claude-code pre") || c.ends_with(" hook claude-code post")
     })).unwrap_or(false)
+}
+
+/// One Claude Code hook entry. Windows: exec form (no shell, so a path with spaces needs no quoting for Git Bash or
+/// PowerShell, whichever Claude Code would pick). Elsewhere: the shell form, as before.
+fn claude_hook(exe: &str, ev: &str, windows: bool) -> Value {
+    if windows {
+        json!({ "type": "command", "command": exe, "args": ["hook", "claude-code", ev] })
+    } else {
+        json!({ "type": "command", "command": format!("{} hook claude-code {ev}", shell_quote(exe)) })
+    }
 }
 
 fn strip(settings: &mut Value) {
@@ -50,21 +73,25 @@ fn strip(settings: &mut Value) {
 }
 
 /// Return the settings with our hooks added (pure, for tests).
-pub fn with_hooks(mut settings: Value, exe: &str) -> Value {
+pub fn with_hooks(settings: Value, exe: &str) -> Value {
+    with_hooks_for(settings, exe, cfg!(windows))
+}
+
+pub fn with_hooks_for(mut settings: Value, exe: &str, windows: bool) -> Value {
     if !settings.is_object() {
         settings = json!({});
     }
     strip(&mut settings);
-    let cmd = |ev: &str| format!("{} hook claude-code {ev}", shell_quote(exe));
+    let mut pre = claude_hook(exe, "pre", windows);
+    pre["timeout"] = json!(PRE_HOOK_TIMEOUT);
+    pre["onFailure"] = json!("block");
+    let mut post = claude_hook(exe, "post", windows);
+    post["timeout"] = json!(30);
     let obj = settings.as_object_mut().unwrap();
     let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
-    // no "matcher": the hook runs for every tool, MCP tools included
-    hooks.as_object_mut().unwrap().entry("PreToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({
-        "hooks": [{ "type": "command", "command": cmd("pre"), "timeout": PRE_HOOK_TIMEOUT, "onFailure": "block" }]
-    }));
-    hooks.as_object_mut().unwrap().entry("PostToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({
-        "hooks": [{ "type": "command", "command": cmd("post"), "timeout": 30 }]
-    }));
+    // no "matcher": the hook runs for every tool (Bash, PowerShell, MCP tools, ...)
+    hooks.as_object_mut().unwrap().entry("PreToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [pre] }));
+    hooks.as_object_mut().unwrap().entry("PostToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [post] }));
     settings
 }
 
@@ -171,13 +198,71 @@ pub fn uninstall_cursor(p: &Path) -> Result<(), String> {
 pub fn service_path() -> PathBuf {
     if cfg!(target_os = "macos") {
         state::home().join("Library/LaunchAgents/com.costorah.agent.plist")
+    } else if cfg!(windows) {
+        // the Task Scheduler definition, kept for `schtasks /Create /XML` and for the hard lock's read-only list
+        state::state_dir().join("costorah-agent-task.xml")
     } else {
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| state::home().join(".config")).join("systemd/user/costorah-agent.service")
     }
 }
 
+/// The Task Scheduler task that starts the service at login on Windows.
+pub const WINDOWS_TASK: &str = "Costorah\\Agent";
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+}
+
+/// A per-user logon task (no admin): starts `aineb-agent serve --background` when this user logs in, restarts it if
+/// it stops, never stops it on battery or after a time limit. `user` is DOMAIN\name.
+pub fn windows_task_xml(exe: &str, user: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Costorah agent (local AI agent guard)</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{u}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{u}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+    <StartWhenAvailable>true</StartWhenAvailable>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{e}</Command><Arguments>serve --background</Arguments></Exec></Actions>
+</Task>
+"#,
+        u = xml_escape(user),
+        e = xml_escape(exe)
+    )
+}
+
+/// `schtasks /XML` wants the file in UTF-16 with a byte order mark.
+pub fn utf16_with_bom(s: &str) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xFE];
+    for u in s.encode_utf16() {
+        out.extend_from_slice(&u.to_le_bytes());
+    }
+    out
+}
+
+pub fn windows_user() -> String {
+    let name = std::env::var("USERNAME").unwrap_or_default();
+    match std::env::var("USERDOMAIN") {
+        Ok(d) if !d.is_empty() => format!("{d}\\{name}"),
+        _ => name,
+    }
+}
+
 /// Write the login service file and return (path, the command that starts it).
 pub fn service_file(exe: &str) -> Result<(PathBuf, String), String> {
+    if cfg!(windows) {
+        let p = service_path();
+        state::ensure_dir(p.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::write(&p, utf16_with_bom(&windows_task_xml(exe, &windows_user()))).map_err(|e| e.to_string())?;
+        return Ok((p.clone(), format!("schtasks /Create /TN {WINDOWS_TASK} /XML \"{}\" /F && schtasks /Run /TN {WINDOWS_TASK}", p.display())));
+    }
     if cfg!(target_os = "macos") {
         let p = service_path();
         let log = state::state_dir().join("agent.log");
@@ -217,13 +302,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_hooks_use_exec_form_and_are_found_again() {
+        let exe = r"C:\Users\First Last\AppData\Local\Programs\costorah\aineb-agent.exe";
+        let v = with_hooks_for(json!({}), exe, true);
+        let pre = &v["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(pre["command"], exe, "no shell, so the space needs no quoting");
+        assert_eq!(pre["args"], json!(["hook", "claude-code", "pre"]));
+        assert_eq!(pre["onFailure"], "block");
+        assert!(crate::guard::has_claude_hooks(&v) && crate::guard::claude_hooks_current(&v));
+        // installing again replaces ours instead of adding a second copy; uninstall removes them
+        let twice = with_hooks_for(v.clone(), exe, true);
+        assert_eq!(twice["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+        assert!(without_hooks(twice).get("hooks").is_none());
+    }
+
+    #[test]
+    fn the_windows_logon_task() {
+        let x = windows_task_xml(r"C:\Program Files\Costorah\aineb-agent.exe", r"PC\k&j");
+        assert!(x.contains("<LogonTrigger>") && x.contains("<LogonType>InteractiveToken</LogonType>") && x.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+        assert!(x.contains(r"<Command>C:\Program Files\Costorah\aineb-agent.exe</Command>") && x.contains("<Arguments>serve --background</Arguments>"));
+        assert!(x.contains(r"<UserId>PC\k&amp;j</UserId>"), "escaped");
+        let b = utf16_with_bom(&x);
+        assert_eq!(&b[..2], &[0xFF, 0xFE]);
+        assert_eq!(b.len(), 2 + 2 * x.encode_utf16().count());
+    }
+
+    #[test]
     fn merge_keeps_other_settings_and_is_idempotent() {
         let orig = json!({
             "model": "opus",
             "hooks": { "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-linter" }] }] }
         });
-        let once = with_hooks(orig.clone(), "/usr/local/bin/aineb-agent");
-        let twice = with_hooks(once.clone(), "/usr/local/bin/aineb-agent");
+        let once = with_hooks_for(orig.clone(), "/usr/local/bin/aineb-agent", false);
+        let twice = with_hooks_for(once.clone(), "/usr/local/bin/aineb-agent", false);
         assert_eq!(once, twice);
         assert_eq!(once["model"], "opus");
         let pre = once["hooks"]["PreToolUse"].as_array().unwrap();
@@ -249,7 +360,7 @@ mod tests {
 
     #[test]
     fn quotes_paths_with_spaces() {
-        let v = with_hooks(json!({}), "/Users/a b/bin/aineb-agent");
+        let v = with_hooks_for(json!({}), "/Users/a b/bin/aineb-agent", false);
         assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'/Users/a b/bin/aineb-agent' hook claude-code pre");
     }
 }

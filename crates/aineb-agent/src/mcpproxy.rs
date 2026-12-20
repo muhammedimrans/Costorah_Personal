@@ -608,12 +608,21 @@ pub fn unwrap_servers(servers: &mut serde_json::Map<String, Value>) -> Vec<Strin
 pub fn config_files() -> Vec<std::path::PathBuf> {
     let h = state::home();
     let mut v = vec![h.join(".claude.json"), h.join(".cursor/mcp.json"), h.join(".gemini/settings.json")];
-    if cfg!(target_os = "macos") {
-        v.push(h.join("Library/Application Support/Claude/claude_desktop_config.json"));
-    } else {
-        v.push(h.join(".config/Claude/claude_desktop_config.json"));
-    }
+    v.push(claude_desktop_config());
     v
+}
+
+/// Claude Desktop's MCP server list: macOS ~/Library/Application Support/Claude, Windows %APPDATA%\Claude,
+/// Linux ~/.config/Claude.
+pub fn claude_desktop_config() -> std::path::PathBuf {
+    let h = state::home();
+    if cfg!(target_os = "macos") {
+        h.join("Library/Application Support/Claude/claude_desktop_config.json")
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA").filter(|a| !a.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| h.join("AppData").join("Roaming")).join("Claude").join("claude_desktop_config.json")
+    } else {
+        h.join(".config/Claude/claude_desktop_config.json")
+    }
 }
 
 /// Wrap (or unwrap) every stdio server, and remote servers with headers, in one config file. Claude Code's ~/.claude.json also keeps per-project

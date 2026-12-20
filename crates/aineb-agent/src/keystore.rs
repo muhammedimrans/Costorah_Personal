@@ -3,6 +3,7 @@
 //!   macOS: the login Keychain (`security` command), service `com.costorah.device-key`
 //!   Linux: the Secret Service (GNOME Keyring, KWallet) through `secret-tool`, when it is installed and a desktop
 //!          session bus is running
+//!   Windows: `device.key.dpapi` in the state folder, encrypted with DPAPI for this Windows account on this PC
 //!   otherwise, or with COSTORAH_KEYSTORE=file: `device.key` in the state folder (mode 0600)
 //!
 //! `device.key.ref` in the state folder records which store holds the key, so a key that later goes missing from the
@@ -23,6 +24,7 @@ pub enum Backend {
     File,
     Keychain,
     SecretService,
+    Dpapi,
 }
 
 impl Backend {
@@ -31,6 +33,7 @@ impl Backend {
             Backend::File => "file",
             Backend::Keychain => "keychain",
             Backend::SecretService => "secret-service",
+            Backend::Dpapi => "dpapi",
         }
     }
     fn parse(s: &str) -> Option<Backend> {
@@ -38,12 +41,16 @@ impl Backend {
             "file" => Some(Backend::File),
             "keychain" => Some(Backend::Keychain),
             "secret-service" => Some(Backend::SecretService),
+            "dpapi" => Some(Backend::Dpapi),
             _ => None,
         }
     }
 }
 
 fn have(cmd: &str) -> bool {
+    if cfg!(windows) {
+        return false;
+    }
     Command::new("sh").arg("-c").arg(format!("command -v {cmd} >/dev/null 2>&1")).status().map(|s| s.success()).unwrap_or(false)
 }
 
@@ -55,6 +62,9 @@ pub fn preferred() -> Backend {
     }
     if let Some(b) = std::env::var("COSTORAH_KEYSTORE").ok().and_then(|v| Backend::parse(&v)) {
         return b;
+    }
+    if cfg!(windows) {
+        return Backend::Dpapi;
     }
     if cfg!(target_os = "macos") && have("security") {
         return Backend::Keychain;
@@ -68,6 +78,11 @@ pub fn preferred() -> Backend {
 fn read_store(b: Backend, dir: &Path) -> Result<Option<String>, String> {
     let out = match b {
         Backend::File => return Ok(std::fs::read(dir.join("device.key")).ok().map(|k| aineb_core::canary::hex(&k))),
+        Backend::Dpapi => {
+            let Ok(sealed) = std::fs::read(dir.join("device.key.dpapi")) else { return Ok(None) };
+            let seed = dpapi_unprotect(&sealed)?;
+            return Ok((seed.len() == 32).then(|| aineb_core::canary::hex(&seed)));
+        }
         Backend::Keychain => Command::new("security").args(["find-generic-password", "-a", ACCOUNT, "-s", SERVICE, "-w"]).output(),
         Backend::SecretService => Command::new("secret-tool").args(["lookup", "service", SERVICE, "account", ACCOUNT]).output(),
     }
@@ -79,6 +94,10 @@ fn read_store(b: Backend, dir: &Path) -> Result<Option<String>, String> {
 fn write_store(b: Backend, dir: &Path, seed_hex: &str, seed: &[u8; 32]) -> Result<(), String> {
     match b {
         Backend::File => crate::state::write_private(&dir.join("device.key"), seed).map_err(|e| e.to_string()),
+        Backend::Dpapi => {
+            let sealed = dpapi_protect(seed)?;
+            crate::state::write_private(&dir.join("device.key.dpapi"), &sealed).map_err(|e| e.to_string())
+        }
         Backend::Keychain => {
             let st = Command::new("security")
                 .args(["add-generic-password", "-U", "-a", ACCOUNT, "-s", SERVICE, "-l", "Costorah device key", "-w", seed_hex])
@@ -97,6 +116,23 @@ fn write_store(b: Backend, dir: &Path, seed_hex: &str, seed: &[u8; 32]) -> Resul
             st.success().then_some(()).ok_or_else(|| "could not save the device key to the Secret Service".into())
         }
     }
+}
+
+#[cfg(windows)]
+fn dpapi_protect(b: &[u8]) -> Result<Vec<u8>, String> {
+    crate::winsec::protect(b)
+}
+#[cfg(windows)]
+fn dpapi_unprotect(b: &[u8]) -> Result<Vec<u8>, String> {
+    crate::winsec::unprotect(b)
+}
+#[cfg(not(windows))]
+fn dpapi_protect(_b: &[u8]) -> Result<Vec<u8>, String> {
+    Err("DPAPI is Windows-only".into())
+}
+#[cfg(not(windows))]
+fn dpapi_unprotect(_b: &[u8]) -> Result<Vec<u8>, String> {
+    Err("DPAPI is Windows-only".into())
 }
 
 /// Load the device key seed, creating it in the preferred store on first run.
