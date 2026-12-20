@@ -683,8 +683,8 @@
       $('waiting').hidden = !items.length;
       each('[data-waiting-count]', function (x) { x.hidden = !items.length; x.textContent = items.length; x.title = items.length + ' question(s) waiting for you'; });
       setText('[data-wait-explain]', (p.phone.ready
-        ? 'Your agent is paused. Answer here or on your phone, whichever is first. With no answer in ' + waits.phone + ' s, the agent asks you in its own window.'
-        : 'Your agent is paused. Answer here; with no answer in ' + waits.dashboard + ' s, the agent asks you in its own window.'));
+        ? 'Your agent is paused. Answer here or on your phone, whichever is first. With no answer in ' + waits.phone + ' s, the agent asks you in its own window (Codex, Gemini CLI and OpenCode can\'t ask there, so they refuse the step instead).'
+        : 'Your agent is paused. Answer here; with no answer in ' + waits.dashboard + ' s, the agent asks you in its own window (Codex, Gemini CLI and OpenCode can\'t ask there, so they refuse the step instead).'));
       tick();
     }).catch(function () {});
   }

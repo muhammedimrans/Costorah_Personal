@@ -161,7 +161,7 @@
           <li>A WebAuthn passkey signs the laptop, the request and a hash of the exact action</li>
           <li>The laptop verifies that signature with P-256 before the call runs</li>
           <li>Web Push with no content in it: the phone fetches the details after you sign in</li>
-          <li>No answer in a minute: your agent's own prompt asks</li>
+          <li>No answer in a minute: your agent's own prompt asks (Codex, Gemini CLI and OpenCode refuse the step instead)</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/flow.rs</code>: phone approvals and the remote kill switch, end to end.</p>
       </div>
