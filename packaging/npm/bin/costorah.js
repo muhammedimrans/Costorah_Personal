@@ -94,8 +94,8 @@ function placeBinary(binDir, bytes) {
   const tmp = path.join(binDir, `.aineb-agent.${process.pid}.new`);
   fs.writeFileSync(tmp, bytes, { mode: 0o755 });
   fs.renameSync(tmp, dest);
-  if (process.platform === 'linux') {
-    // `aineb-run CMD` is the Linux hard lock (the same program)
+  if (process.platform === 'linux' || process.platform === 'darwin') {
+    // `aineb-run CMD` is the hard lock (the same program): namespaces on Linux, Seatbelt on macOS
     const run = path.join(binDir, 'aineb-run');
     try { fs.unlinkSync(run); } catch (e) { /* not there yet */ }
     fs.symlinkSync('aineb-agent', run);

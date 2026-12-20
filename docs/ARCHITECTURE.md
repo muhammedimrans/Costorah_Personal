@@ -130,11 +130,22 @@ Linux, `aineb-run` (`hardlock.rs`) is the non-cooperative layer: the command run
 and IPC namespaces. Outside, the `aineb-run` process serves two Unix sockets: one forwards to the service, one is an
 HTTP CONNECT proxy that checks every destination against `egress.json` (ports 80/443, no loopback, link-local or
 metadata addresses). Inside, pid 1 makes the agent settings, the state folder and the program read-only, hides
-`secrets.json` and `device.key`, mounts a private /proc, brings up loopback, listens on the service address and on
+`secrets.json`, `device.key` and `token`, mounts a private /proc, brings up loopback, listens on the service address and on
 127.0.0.1:7470 for the proxy, drops every capability, sets no_new_privs, installs a seccomp filter and starts the
 command. Landlock is not used yet, so reading files is not limited by the kernel.
 
-Hard confinement on macOS is Costorah Guard (`packaging/macos/extensions`): a Network Extension content filter and an
+On macOS, `aineb-run` (`seatbelt.rs`) starts the command under `/usr/bin/sandbox-exec` with a profile generated per
+run: closed by default (base rules from OpenAI Codex, Apache-2.0, `third_party/openai-codex`), reads allowed except
+credential folders and Costorah's secrets, writes only in the project, temporary folders, caches and the agents' own
+state folders, with hook settings, MCP lists, `.git/hooks`, `.git/config` and the state folder denied after that (the
+last matching rule wins), network only to 127.0.0.1 on the proxy's and the service's ports, XPC refused and Mach
+services allowlisted. The proxy is the same `handle_proxy` as on Linux, listening on 127.0.0.1 outside the box. Paths
+are passed as `-D` parameters, never pasted into the profile.
+
+Inside either box the hooks cannot read the service token. They use `box-token`, a one-way hash of it
+(`state::box_token`) that the service accepts only for tool-call checks, log events and status (`box_route_allowed`).
+
+System-wide confinement on macOS (beyond `aineb-run`) is Costorah Guard (`packaging/macos/extensions`): a Network Extension content filter and an
 Endpoint Security client for agent processes and what they start. It is written and compiled in CI but not shipped
 until Apple grants the entitlements. HTTPS traffic is not inspected; the filter reads only the server name.
 

@@ -1,4 +1,6 @@
-//! `aineb-run`: the hard lock on Linux. Runs an agent (or any command) in a box it cannot talk its way out of.
+//! `aineb-run`: the hard lock. Runs an agent (or any command) in a box it cannot talk its way out of. This file has
+//! the Linux box and the parts every box shares (options, the egress proxy, the protected paths); the macOS box is
+//! `seatbelt.rs`.
 //!
 //! The hooks and the MCP proxy are cooperative: they see what the agent reports. A script the agent runs, or an agent
 //! that ignores its hooks, goes around them. `aineb-agent run -- claude` (or `aineb-run claude`) starts the command
@@ -10,7 +12,9 @@
 //!     point at it; programs that ignore those variables simply cannot connect. The Costorah service is reachable on
 //!     its usual address, so the hooks and the MCP proxy keep working inside.
 //!   * Files: the agents' hook settings and MCP lists, the Costorah state folder and the aineb-agent program are
-//!     mounted read-only; `secrets.json` and `device.key` are hidden. The rest of the home folder stays writable.
+//!     mounted read-only; `secrets.json`, `device.key` and `token` are hidden (the hooks inside use `box-token`,
+//!     which cannot answer approvals, change rules or turn the kill switch off). The rest of the home folder stays
+//!     writable.
 //!   * Escapes: a private /proc (other processes are invisible), the per-user runtime folder (D-Bus, keyring and
 //!     agent sockets) and the X11 socket folder are hidden, Docker and Podman sockets are blanked, every capability is
 //!     dropped, no_new_privs is set, and a seccomp filter refuses ptrace, mount, new namespaces, kernel keyrings, BPF,
@@ -19,7 +23,7 @@
 //! Not covered (yet): ~/.claude.json stays writable because Claude Code writes its own state there (the config guard
 //! repairs MCP changes in it); settings files that do not exist yet cannot be mounted over; a host on the allowed list
 //! (github.com) can still receive data; Landlock is not used, so reading files is not limited (the hooks ask about
-//! secrets). macOS has no namespaces: hard confinement there needs Apple's Network Extension / Endpoint Security.
+//! secrets). macOS: see `seatbelt.rs`.
 
 // the shared proxy code is used by the Linux and macOS boxes (Windows: the MXC box, later)
 #![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
@@ -37,13 +41,15 @@ pub const PROXY_PORT: u16 = 7470;
 pub struct Options {
     /// extra hosts allowed for this run only
     pub allow_hosts: Vec<String>,
+    /// macOS: extra folders the command may write to (on Linux the home folder is writable already)
+    pub allow_write: Vec<String>,
     /// false: no proxy at all, the command has no network
     pub network: bool,
     pub cmd: Vec<String>,
 }
 
 pub fn parse_args(a: &[&str]) -> Result<Options, String> {
-    let mut o = Options { allow_hosts: vec![], network: true, cmd: vec![] };
+    let mut o = Options { allow_hosts: vec![], allow_write: vec![], network: true, cmd: vec![] };
     let mut i = 0;
     while i < a.len() {
         match a[i] {
@@ -54,6 +60,11 @@ pub fn parse_args(a: &[&str]) -> Result<Options, String> {
             "--allow-host" => {
                 let h = a.get(i + 1).ok_or("--allow-host needs a host")?;
                 o.allow_hosts.push(crate::egress::clean_host(h));
+                i += 1;
+            }
+            "--allow-write" => {
+                let d = a.get(i + 1).ok_or("--allow-write needs a folder")?;
+                o.allow_write.push(d.to_string());
                 i += 1;
             }
             "--no-network" => o.network = false,
@@ -310,7 +321,7 @@ pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, 
     if let Ok(e) = std::env::current_exe() {
         ro.push(e);
     }
-    let hide = vec![state.join("secrets.json"), state.join("device.key")];
+    let hide = vec![state.join("secrets.json"), state.join("device.key"), state.join("token")];
     let keep = |v: Vec<PathBuf>| {
         let mut out: Vec<PathBuf> = v.into_iter().filter_map(|p| p.canonicalize().ok()).collect();
         out.sort();
@@ -323,15 +334,18 @@ pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, 
 #[cfg(target_os = "linux")]
 pub use linux::{check, run};
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub use crate::seatbelt::{check, run};
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn run(_o: Options) -> i32 {
-    eprintln!("aineb-run: the hard lock needs Linux namespaces. On macOS, hard confinement needs Apple's Network Extension / Endpoint Security (see docs/ARCHITECTURE.md); the hooks and the MCP proxy still protect you.");
+    eprintln!("aineb-run: the hard lock is not available on this system yet (Linux and macOS have it); the hooks and the MCP proxy still protect you.");
     2
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn check() -> Result<String, String> {
-    Err("the hard lock (aineb-run) is Linux-only".into())
+    Err("the hard lock (aineb-run) runs on Linux and macOS for now".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -644,6 +658,10 @@ mod linux {
         let dir = crate::state::state_dir();
         let cfg = crate::state::Config::load(&dir);
         let rules = Arc::new(Rules { egress: crate::egress::load(&dir), extra: o.allow_hosts.clone() });
+        // before the token is hidden: the hooks inside use the box token
+        if let Err(e) = crate::state::ensure_box_token(&dir) {
+            eprintln!("aineb-run: warning: {e}; the hooks inside the box cannot reach the Costorah service (is it set up? `aineb-agent setup`)");
+        }
         let home = crate::state::home();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let (ro, hide) = protected_paths(&home, &cwd, &dir);
@@ -929,6 +947,7 @@ mod tests {
         assert_eq!(o.cmd, vec!["claude", "--resume"]);
         assert!(parse_args(&["claude", "-p", "x"]).unwrap().network);
         assert!(!parse_args(&["--no-network", "sh"]).unwrap().network);
+        assert_eq!(parse_args(&["--allow-write", "/data", "make"]).unwrap().allow_write, vec!["/data"]);
         assert!(parse_args(&[]).is_err() && parse_args(&["--bogus", "sh"]).is_err());
     }
 
@@ -976,6 +995,7 @@ mod tests {
         std::fs::create_dir_all(&s).unwrap();
         std::fs::write(h.path().join(".claude/settings.json"), "{}").unwrap();
         std::fs::write(s.join("secrets.json"), "{}").unwrap();
+        std::fs::write(s.join("token"), "t").unwrap();
         std::fs::create_dir_all(w.path().join(".cursor")).unwrap();
         std::fs::write(w.path().join(".cursor/hooks.json"), "{}").unwrap();
         let (ro, hide) = protected_paths(h.path(), w.path(), &s);
@@ -984,7 +1004,7 @@ mod tests {
         assert!(ro.contains(&c(w.path().join(".cursor/hooks.json"))));
         assert!(ro.contains(&c(s.clone())));
         assert!(!ro.iter().any(|p| p.ends_with(".mcp.json")), "missing files are skipped");
-        assert_eq!(hide, vec![c(s.join("secrets.json"))]);
+        assert_eq!(hide, vec![c(s.join("secrets.json")), c(s.join("token"))]);
     }
 
     #[cfg(target_os = "linux")]

@@ -28,6 +28,8 @@ jobs:
           COSTORAH_KEYSTORE: file
           # on Linux the hard lock tests must run, not skip
           COSTORAH_REQUIRE_USERNS: ${{ runner.os == 'Linux' && '1' || '' }}
+          # on macOS the Seatbelt box also fetches a page through its proxy (system curl, certificate checks)
+          COSTORAH_ONLINE_TESTS: ${{ runner.os == 'macOS' && '1' || '' }}
       - name: Windows (the cloud server needs OpenSSL, which this runner lacks; Linux and macOS test it)
         if: runner.os == 'Windows'
         run: cargo test --workspace --exclude costorah-cloud
