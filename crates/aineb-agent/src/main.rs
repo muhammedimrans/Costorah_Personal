@@ -14,6 +14,7 @@ mod keystore;
 #[cfg(feature = "macos-extensions")]
 mod macext;
 mod mcpproxy;
+mod mxcbox;
 mod policy;
 mod rules;
 mod seatbelt;
