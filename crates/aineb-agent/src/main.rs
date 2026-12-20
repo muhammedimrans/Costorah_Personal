@@ -23,6 +23,8 @@ mod spend;
 mod state;
 mod stats;
 mod update;
+#[cfg(windows)]
+mod winsec;
 
 use serde_json::Value;
 use std::net::TcpListener;
@@ -92,7 +94,7 @@ fn die(msg: &str) -> ! {
 }
 
 fn exe() -> String {
-    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "aineb-agent".into())
+    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| state::plain_path(p).to_string_lossy().into_owned()).unwrap_or_else(|| "aineb-agent".into())
 }
 
 fn call(method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
@@ -133,7 +135,12 @@ fn main() {
             std::process::exit(hardlock::run(o));
         }
         ["hook", agent, event] => hook::run(agent, event),
-        ["serve"] => {
+        ["serve"] | ["serve", "--background"] => {
+            // started by the Windows logon task: no console window left open
+            #[cfg(windows)]
+            if a.get(1) == Some(&"--background") {
+                winsec::hide_console();
+            }
             let dir = state::state_dir();
             let cfg = state::Config::load(&dir);
             let listen = cfg.listen.clone();
@@ -158,7 +165,7 @@ fn main() {
                 None => println!("aineb-agent {} is the newest version.", env!("CARGO_PKG_VERSION")),
                 Some(m) if only_check => println!("Version {} is out (you have {}). Run `aineb-agent update`.", m.version, env!("CARGO_PKG_VERSION")),
                 Some(m) => {
-                    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_else(|e| die(&e.to_string()));
+                    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map(state::plain_path).unwrap_or_else(|e| die(&e.to_string()));
                     if let Some(how) = update::managed_by(&exe) {
                         die(&format!("version {} is out; this copy is managed by {how}", m.version));
                     }
@@ -267,10 +274,9 @@ fn main() {
             let cfg = state::Config::load(&state::state_dir());
             let tok = hook::read_token().unwrap_or_else(|e| die(&e));
             let url = format!("http://{}/#t={tok}", cfg.listen);
-            let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
             // over SSH there is no browser here (and xdg-open could start a text browser in this terminal)
             let remote = setup::is_remote();
-            if remote || std::process::Command::new(opener).arg(&url).status().map(|s| !s.success()).unwrap_or(true) {
+            if remote || setup::opener(&url).status().map(|s| !s.success()).unwrap_or(true) {
                 println!("Open this address in your browser (it holds your local key, so do not share it):\n  {url}");
                 if remote {
                     println!("\n{}", setup::tunnel_help(&cfg.listen));
@@ -479,7 +485,8 @@ fn main() {
             } else {
                 let has = |p: std::path::PathBuf, m: &str| std::fs::read_to_string(p).map(|t| t.contains(m)).unwrap_or(false);
                 let ap = agents::Paths::default_paths();
-                let mut list = vec![("claude-code", has(install::claude_settings_path(), " hook claude-code ")), ("cursor", has(install::cursor_hooks_path(), " hook cursor "))];
+                let claude = std::fs::read(install::claude_settings_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).map(|v| guard::has_claude_hooks(&v)).unwrap_or(false);
+                let mut list = vec![("claude-code", claude), ("cursor", has(install::cursor_hooks_path(), " hook cursor "))];
                 for (a, _) in agents::AGENTS {
                     list.push((*a, agents::hook_programs(a, &ap).map(|p| !p.is_empty()).unwrap_or(false)));
                 }
@@ -637,7 +644,7 @@ pub(crate) fn doctor_report() -> bool {
     let cfg = state::Config::load(&dir);
     let status = call("GET", "/v1/status", b"");
     let cloud = cloud::load(&dir).map(|_| state::Keys::load_or_create(&dir).and_then(|k| cloud::heartbeat(&dir, &k)));
-    let exe_path = std::env::current_exe().and_then(|p| p.canonicalize()).ok();
+    let exe_path = std::env::current_exe().and_then(|p| p.canonicalize()).map(state::plain_path).ok();
     let ctx = doctor::Ctx {
         dir: dir.clone(),
         exe: exe(),
@@ -658,7 +665,8 @@ pub(crate) fn doctor_report() -> bool {
 
 #[cfg(test)]
 mod attack_tests;
-#[cfg(test)]
+// end to end with the cloud server, which needs OpenSSL (not on the Windows CI runner): Linux and macOS
+#[cfg(all(test, unix))]
 mod bas_tests;
 
 #[cfg(test)]

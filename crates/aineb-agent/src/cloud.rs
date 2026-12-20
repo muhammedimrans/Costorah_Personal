@@ -164,8 +164,7 @@ pub fn login(dir: &Path, o: &LoginOptions, say: &mut dyn FnMut(&str)) -> Result<
     say(&format!("To connect this laptop, open {uri} and enter the code {user_code}"));
     say(&format!("Check that the page shows this laptop's key: {fp}"));
     if o.open_browser && complete.starts_with(&server) {
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let _ = std::process::Command::new(opener).arg(&complete).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        let _ = crate::setup::opener(&complete).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
     }
     let mut interval = v.get("interval").and_then(|x| x.as_u64()).unwrap_or(5).clamp(1, 60);
     let started = std::time::Instant::now();
@@ -485,6 +484,8 @@ mod tests {
 
     /// The whole path against a real cloud on a local port: device login, approval on the "web", a rule saved on the
     /// web, signed sync, and that rule taking effect here.
+    // the cloud server needs OpenSSL (webauthn-rs), which the Windows CI runner does not have: Linux and macOS run it
+    #[cfg(unix)]
     #[test]
     fn login_and_sync_against_a_local_cloud() {
         use std::sync::{mpsc, Arc};

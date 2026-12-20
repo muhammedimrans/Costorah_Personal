@@ -62,9 +62,12 @@ fn hook_programs(v: &Value, marker: &str) -> Vec<String> {
     fn walk(v: &Value, marker: &str, out: &mut Vec<String>) {
         match v {
             Value::Object(m) => {
-                if let Some(c) = m.get("command").and_then(|c| c.as_str()) {
+                if m.get("command").and_then(|c| c.as_str()).is_some() {
+                    let c = crate::install::hook_line(&Value::Object(m.clone()));
                     if let Some(i) = c.find(marker) {
-                        out.push(unquote(&c[..i]));
+                        // exec form (Windows) has the bare path; the shell form quotes it
+                        let prog = if m.contains_key("args") { c[..i].to_string() } else { unquote(&c[..i]) };
+                        out.push(prog);
                     }
                 }
                 m.values().for_each(|x| walk(x, marker, out));
@@ -387,8 +390,11 @@ mod tests {
 
     #[test]
     fn quoted_hook_paths() {
-        let v = crate::install::with_hooks(json!({}), "/Users/a b/it's/aineb-agent");
+        let v = crate::install::with_hooks_for(json!({}), "/Users/a b/it's/aineb-agent", false);
         assert_eq!(hook_programs(&v, " hook claude-code "), vec!["/Users/a b/it's/aineb-agent".to_string()]);
+        // Windows exec form: the bare path, spaces and all
+        let v = crate::install::with_hooks_for(json!({}), r"C:\Users\A B\aineb-agent.exe", true);
+        assert_eq!(hook_programs(&v, " hook claude-code "), vec![r"C:\Users\A B\aineb-agent.exe".to_string()]);
         let v = crate::install::with_cursor_hooks(json!({}), "/opt/aineb-agent");
         assert_eq!(hook_programs(&v, " hook cursor "), vec!["/opt/aineb-agent".to_string()]);
     }

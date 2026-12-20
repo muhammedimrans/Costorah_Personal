@@ -25,6 +25,9 @@
 //! (github.com) can still receive data; Landlock is not used, so reading files is not limited (the hooks ask about
 //! secrets). macOS: see `seatbelt.rs`.
 
+// the shared proxy code is used by the Linux and macOS boxes (Windows: the MXC box, later)
+#![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+
 use serde_json::json;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};

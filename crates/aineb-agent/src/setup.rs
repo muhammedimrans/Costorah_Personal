@@ -160,6 +160,20 @@ pub fn on_path(name: &str) -> bool {
     std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file())).unwrap_or(false)
 }
 
+/// The command that opens a web address in the person's browser. Windows: `rundll32 url.dll,FileProtocolHandler`,
+/// which takes the address as one argument (`cmd /c start` would split it at `&`).
+pub fn opener(url: &str) -> Command {
+    if cfg!(windows) {
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler").arg(url);
+        c
+    } else {
+        let mut c = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+        c.arg(url);
+        c
+    }
+}
+
 pub fn is_remote() -> bool {
     std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some()
 }
@@ -187,9 +201,13 @@ pub fn count_mcp(v: &Value) -> usize {
     n(v) + v.get("projects").and_then(|p| p.as_object()).map(|ps| ps.values().map(n).sum()).unwrap_or(0)
 }
 
-/// The commands that start the login service now, in order.
+/// The commands that start the login service now, in order (Windows: register the logon task, then run it).
 pub fn start_commands(macos: bool, plist: &Path, uid: &str) -> Vec<Vec<String>> {
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    if cfg!(windows) {
+        let p = plist.to_string_lossy().into_owned();
+        return vec![s(&["schtasks", "/Create", "/TN", crate::install::WINDOWS_TASK, "/XML", &p, "/F"]), s(&["schtasks", "/Run", "/TN", crate::install::WINDOWS_TASK])];
+    }
     if macos {
         let p = plist.to_string_lossy().into_owned();
         let domain = format!("gui/{uid}");
@@ -215,6 +233,9 @@ fn run_quiet(cmd: &[String]) -> Result<(), String> {
 }
 
 fn user_name() -> String {
+    if cfg!(windows) {
+        return std::env::var("USERNAME").unwrap_or_default();
+    }
     std::env::var("USER").ok().filter(|u| !u.is_empty()).or_else(|| Command::new("id").arg("-un").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())).unwrap_or_else(|| "$USER".into())
 }
 
@@ -480,7 +501,7 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
             Err(e) => ask.say(&format!("  Could not write the service file: {e}")),
             Ok((p, manual)) => {
                 ask.say(&format!("  Wrote {}.", p.display()));
-                let uid = Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+                let uid = if macos { Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default() } else { String::new() };
                 let cmds = start_commands(macos, &p, &uid);
                 let mut failed = None;
                 for (i, c) in cmds.iter().enumerate() {
@@ -496,7 +517,9 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
                     Some(e) => {
                         ask.say(&format!("  Could not start it: {e}"));
                         ask.say(&format!("  Start it yourself with:\n    {manual}"));
-                        if !macos {
+                        if cfg!(windows) {
+                            ask.say("  (Where Task Scheduler is locked down, `aineb-agent serve` in a terminal you keep open works too.)");
+                        } else if !macos {
                             ask.say("  (On a computer without a systemd user session, such as some containers, run `aineb-agent serve` in the background instead.)");
                         }
                     }
@@ -505,7 +528,7 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
                         ask.say(if running { "  The service is running." } else { "  Started, but it is not answering yet. `aineb-agent doctor` says more in a moment." });
                     }
                 }
-                if !macos && found.remote && !lingering() {
+                if !macos && !cfg!(windows) && found.remote && !lingering() {
                     ask.say("  You are logged in over SSH. Linux stops your services when you log out, which would stop your");
                     ask.say("  agents too (for example one left running in tmux). Keeping them running after logout fixes that.");
                     if ask.yes_no("  Keep Costorah running after you log out?", true, o.linger) {
@@ -654,6 +677,12 @@ mod tests {
 
     #[test]
     fn start_commands_per_os() {
+        if cfg!(windows) {
+            let w = start_commands(false, Path::new(r"C:\u\costorah-agent-task.xml"), "");
+            assert_eq!(w[0], ["schtasks", "/Create", "/TN", "Costorah\\Agent", "/XML", r"C:\u\costorah-agent-task.xml", "/F"]);
+            assert_eq!(w[1], ["schtasks", "/Run", "/TN", "Costorah\\Agent"]);
+            return;
+        }
         let mac = start_commands(true, Path::new("/u/Library/LaunchAgents/com.costorah.agent.plist"), "501");
         assert_eq!(mac[0], ["launchctl", "bootout", "gui/501", "/u/Library/LaunchAgents/com.costorah.agent.plist"]);
         assert_eq!(mac[1][1], "bootstrap");

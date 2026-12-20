@@ -213,6 +213,34 @@ Put a `limits.json` in the state folder:
 
 Payments within the limits go through; above them, or when the amount can't be read, Costorah asks you.
 
+## Windows (preview)
+
+Costorah builds and runs on Windows 10 and 11. There is no installer or release binary yet, so build it yourself:
+
+```powershell
+cargo build --release -p aineb-agent
+.\target\release\aineb-agent.exe setup
+```
+
+What works, the same as on Linux and macOS: Claude Code hooks (they cover both the Bash and the PowerShell tool),
+phone approvals and the local dashboard, your own rules, the MCP proxy (`mcp wrap`, including Claude Desktop in
+`%APPDATA%\Claude`), allowed hosts, canaries, the kill switch and the signed audit log.
+
+Windows specifics:
+
+- State lives in `%LOCALAPPDATA%\Costorah`, with an access list that lets in only you and SYSTEM. The device key is
+  encrypted with DPAPI for your Windows account on this PC.
+- The service starts at login through a per-user Task Scheduler task (`Costorah\Agent`, no admin needed);
+  `aineb-agent setup` registers it.
+- Claude Code's hooks are written in its exec form (the program and its arguments separately), so a path with
+  spaces works whether Claude Code uses Git Bash or PowerShell.
+- PowerShell and cmd.exe commands get their own rules: `Remove-Item -Recurse`, `rd /s` and `del /s` outside build
+  folders, `format`, deleting restore points, switching off Defender, `iwr ... | iex`, `-EncodedCommand`, Run keys,
+  scheduled tasks, `certutil -urlcache`, and Windows credential stores.
+
+Not on Windows yet: the hard lock (`aineb-run`); Cursor, Codex CLI, Gemini CLI and OpenCode hooks are written but not
+tested on Windows; the cloud end-to-end tests run only on Linux and macOS.
+
 ## Install a release
 
 ```sh

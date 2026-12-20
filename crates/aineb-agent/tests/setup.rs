@@ -43,7 +43,9 @@ fn setup_without_a_terminal_takes_the_defaults() {
     assert!(!o.status.success());
 
     let settings = std::fs::read_to_string(h.join(".claude/settings.json")).unwrap();
-    assert!(settings.contains("hook claude-code pre") && settings.contains("\"model\": \"opus\""), "{settings}");
+    // Unix: one command line; Windows: exec form, the program and its arguments apart (and no \\?\ prefix)
+    let ours = settings.contains("hook claude-code pre") || (settings.contains("\"claude-code\"") && settings.contains("\"pre\""));
+    assert!(ours && settings.contains("\"model\": \"opus\"") && !settings.contains(r"\\\\?\\"), "{settings}");
     let mcp = std::fs::read_to_string(h.join(".claude.json")).unwrap();
     assert!(mcp.contains("mcp") && mcp.contains("--name"), "{mcp}");
     assert!(!h.join(".cursor/hooks.json").exists());

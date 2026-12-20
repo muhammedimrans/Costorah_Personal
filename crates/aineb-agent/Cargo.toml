@@ -30,9 +30,17 @@ toml_edit = "0.25"
 # library itself uses
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# Win32 calls on Windows: the owner-only access list on the state folder, DPAPI for the device key, hiding the
+# service's console window (Microsoft's own bindings, MIT/Apache-2.0)
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_System_Console"] }
+
 [dev-dependencies]
 tempfile = "3"
-costorah-cloud = { path = "../costorah-cloud", features = ["test-helpers"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
 axum = "0.8"
 url = "2"
+
+# the cloud server, for end-to-end tests; it needs OpenSSL (webauthn-rs), so not on Windows
+[target.'cfg(unix)'.dev-dependencies]
+costorah-cloud = { path = "../costorah-cloud", features = ["test-helpers"] }
