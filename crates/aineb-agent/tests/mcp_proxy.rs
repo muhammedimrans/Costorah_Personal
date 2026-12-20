@@ -5,6 +5,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+/// The Python the fake MCP servers run on (Windows runners have `python`, not `python3`).
+const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
 const BIN: &str = env!("CARGO_BIN_EXE_aineb-agent");
 
 struct Kill(Child);
@@ -21,7 +24,7 @@ fn free_port() -> u16 {
 
 fn session(home: &std::path::Path, rugpull: bool, msgs: &[Value]) -> Vec<Value> {
     let server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_mcp_server.py");
-    proxy(home, &["mcp", "run", "--name", "fake", "--", "python3", server], &[("RUGPULL", if rugpull { "1" } else { "0" })], msgs)
+    proxy(home, &["mcp", "run", "--name", "fake", "--", PYTHON, server], &[("RUGPULL", if rugpull { "1" } else { "0" })], msgs)
 }
 
 /// Run the proxy with `args`, send `msgs` and collect one reply for each message that has an id.
@@ -138,7 +141,7 @@ struct FakeHttp {
 }
 fn fake_http(mode: &str) -> FakeHttp {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_mcp_http.py");
-    let mut c = Command::new("python3").args([script, mode]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut c = Command::new(PYTHON).args([script, mode]).stdout(Stdio::piped()).spawn().unwrap();
     let mut line = String::new();
     BufReader::new(c.stdout.take().unwrap()).read_line(&mut line).unwrap();
     FakeHttp { _server: Kill(c), port: line.trim().parse().unwrap() }

@@ -34,6 +34,9 @@
 //! repairs MCP changes in it); settings files that do not exist yet cannot be mounted over; a host on the allowed list
 //! (github.com) can still receive data. macOS: see `seatbelt.rs`.
 
+// the shared proxy code is used by the Linux and macOS boxes (Windows: the MXC box, later)
+#![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+
 use serde_json::json;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};

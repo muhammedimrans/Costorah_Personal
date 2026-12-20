@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -23,13 +23,20 @@ jobs:
           sed "s#@EXE@#$GITHUB_WORKSPACE/target/debug/aineb-agent#" packaging/linux/apparmor/aineb-agent | sudo tee /etc/apparmor.d/costorah-aineb-agent >/dev/null
           sudo apparmor_parser -r /etc/apparmor.d/costorah-aineb-agent
       - run: cargo test --all
+        if: runner.os != 'Windows'
         env:
           COSTORAH_KEYSTORE: file
           # on Linux the hard lock tests must run, not skip
           COSTORAH_REQUIRE_USERNS: ${{ runner.os == 'Linux' && '1' || '' }}
           # on macOS the Seatbelt box also fetches a page through its proxy (system curl, certificate checks)
           COSTORAH_ONLINE_TESTS: ${{ runner.os == 'macOS' && '1' || '' }}
+      - name: Windows (the cloud server needs OpenSSL, which this runner lacks; Linux and macOS test it)
+        if: runner.os == 'Windows'
+        run: cargo test --workspace --exclude costorah-cloud
+        env:
+          COSTORAH_KEYSTORE: file
       - name: aineb-agent with the macOS extensions feature
+        if: runner.os != 'Windows'
         run: cargo test -p aineb-agent --features macos-extensions macext
         env:
           COSTORAH_KEYSTORE: file

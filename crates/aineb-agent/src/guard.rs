@@ -92,7 +92,7 @@ pub fn has_claude_hooks(v: &Value) -> bool {
 pub fn claude_hooks_current(v: &Value) -> bool {
     v["hooks"]["PreToolUse"].as_array().map(|a| {
         a.iter().flat_map(|h| h["hooks"].as_array().cloned().unwrap_or_default()).any(|x| {
-            x["command"].as_str().map(|c| c.ends_with(" hook claude-code pre")).unwrap_or(false) && x["timeout"].as_u64().unwrap_or(0) >= crate::install::PRE_HOOK_TIMEOUT
+            crate::install::hook_line(&x).ends_with(" hook claude-code pre") && x["timeout"].as_u64().unwrap_or(0) >= crate::install::PRE_HOOK_TIMEOUT
         })
     }).unwrap_or(false)
 }
@@ -116,8 +116,8 @@ fn commands(v: &Value) -> Vec<String> {
     fn walk(v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Object(m) => {
-                if let Some(c) = m.get("command").and_then(|c| c.as_str()) {
-                    out.push(c.to_string());
+                if m.get("command").and_then(|c| c.as_str()).is_some() {
+                    out.push(crate::install::hook_line(&Value::Object(m.clone())));
                 }
                 m.values().for_each(|x| walk(x, out));
             }

@@ -2,9 +2,11 @@
 //!
 //!   macOS: ~/Library/Application Support/Costorah
 //!   Linux: $XDG_DATA_HOME/costorah, else ~/.local/share/costorah
+//!   Windows: %LOCALAPPDATA%\Costorah
 //!   override: COSTORAH_HOME
 //!
-//! Directory mode 0700, files 0600. Files:
+//! Directory mode 0700, files 0600 (Windows: an access list on the folder that lets only its owner and SYSTEM in,
+//! inherited by the files). Files:
 //!   device.key       Ed25519 seed, when not in the Keychain / Secret Service (see keystore.rs); signs audit
 //!                    checkpoints and enrolls this device with the cloud account
 //!   secrets.json     HMAC key for audit details, canary and honeypot keys, the local API token
@@ -27,7 +29,26 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7460";
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    if let Some(h) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        return PathBuf::from(h);
+    }
+    // Windows has USERPROFILE (HOME is set only by Git Bash and some shells)
+    std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Windows: `canonicalize` gives `\\?\C:\...` (a verbatim path), which hook settings, the logon task and people
+/// should see as `C:\...`. Elsewhere the path is returned as it is.
+pub fn plain_path(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(rest);
+        }
+    }
+    p
 }
 
 pub fn state_dir() -> PathBuf {
@@ -36,6 +57,9 @@ pub fn state_dir() -> PathBuf {
     }
     if cfg!(target_os = "macos") {
         return home().join("Library/Application Support/Costorah");
+    }
+    if cfg!(windows) {
+        return std::env::var_os("LOCALAPPDATA").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join("AppData").join("Local")).join("Costorah");
     }
     match std::env::var_os("XDG_DATA_HOME") {
         Some(x) if !x.is_empty() => PathBuf::from(x).join("costorah"),
@@ -49,16 +73,31 @@ fn set_mode(p: &Path, mode: u32) -> std::io::Result<()> {
     fs::set_permissions(p, fs::Permissions::from_mode(mode))
 }
 
+/// Windows: give the folder an access list that lets only its owner and SYSTEM in, not inherited from above, so
+/// other accounts on the PC (and administrators, unless they take ownership) cannot read the keys and the token.
+/// New files inside inherit it. `mode` is the Unix mode; on Windows only "private" (no group/other bits) matters.
+#[cfg(windows)]
+fn set_mode(p: &Path, mode: u32) -> std::io::Result<()> {
+    if mode & 0o077 != 0 {
+        return Ok(());
+    }
+    crate::winsec::owner_only(p)
+}
+
 pub fn ensure_dir(d: &Path) -> std::io::Result<()> {
     fs::create_dir_all(d)?;
     set_mode(d, 0o700)
 }
 
-/// Write a private file atomically (temp file + rename), mode 0600 from the start.
+/// Write a private file atomically (temp file + rename), mode 0600 from the start (Windows: the folder's
+/// owner-only access list).
 pub fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
     let tmp = p.with_extension("tmp");
-    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&tmp)?;
     f.write_all(data)?;
     f.sync_all()?;
     fs::rename(&tmp, p)

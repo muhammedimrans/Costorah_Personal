@@ -8,10 +8,18 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::state::unhex32;
+
+/// Open for appending; mode 0600 on Unix (on Windows the state folder's owner-only access list applies).
+fn append_private(p: &Path) -> std::io::Result<fs::File> {
+    let mut o = OpenOptions::new();
+    o.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(p)
+}
 
 pub const CHECKPOINT_EVERY: usize = 32;
 
@@ -108,7 +116,7 @@ impl Store {
             return Ok(());
         }
         let details = log.pending_details_from(self.persisted).to_vec();
-        let mut f = OpenOptions::new().create(true).append(true).mode(0o600).open(&self.path)?;
+        let mut f = append_private(&self.path)?;
         let mut buf = String::new();
         for (r, d) in recs.iter().zip(details.iter()) {
             buf.push_str(&serde_json::to_string(&Line::from(r, d)).unwrap());
@@ -130,7 +138,7 @@ impl Store {
         }
         let c = log.checkpoint();
         let line = CpLine { size: c.cp.size, head: hex(&c.cp.head), sig: hex(&c.sig) };
-        let mut f = OpenOptions::new().create(true).append(true).mode(0o600).open(&self.cp_path)?;
+        let mut f = append_private(&self.cp_path)?;
         f.write_all(format!("{}\n", serde_json::to_string(&line).unwrap()).as_bytes())?;
         f.sync_data()?;
         self.last_cp = log.len();

@@ -165,7 +165,7 @@ pub fn hosts_in_text(t: &str) -> Vec<String> {
 pub fn hosts(tool: &str, input: &Value) -> Vec<String> {
     match tool {
         "WebFetch" => hosts_in_text(input["url"].as_str().unwrap_or("")),
-        "Bash" => hosts_in_text(input["command"].as_str().unwrap_or("")),
+        "Bash" | "PowerShell" => hosts_in_text(input["command"].as_str().unwrap_or("")),
         t if t.starts_with("mcp__") => {
             let mut v = vec![];
             collect_mcp(input, &mut v, 0);
@@ -215,7 +215,7 @@ pub fn check(f: &EgressFile, tool: &str, input: &Value, outbound: bool, seen: Se
     let hs = hosts(tool, input);
     let blocked: Vec<&String> = hs.iter().filter(|h| !allowed(f, h)).collect();
     if blocked.is_empty() {
-        let unknown = hs.is_empty() && outbound && tool == "Bash";
+        let unknown = hs.is_empty() && outbound && (tool == "Bash" || tool == "PowerShell");
         if unknown && (f.mode == "deny" || seen.secrets) {
             return Some((Verdict::Ask, "may send data to a host Costorah can't read from the command, and you only allow listed hosts".into()));
         }
