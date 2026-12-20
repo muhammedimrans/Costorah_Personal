@@ -1,0 +1,6 @@
+[env]
+# Microsoft Execution Containers (mxc-sdk, the Windows hard lock): its Windows release builds would otherwise embed
+# Microsoft's signed telemetry component and send four "Required" events per container (start, end, failure
+# categories, exits) that need no consent. An empty path builds it unrouted, so nothing leaves the laptop.
+# `src/mxcbox.rs` refuses to compile unless this is set and empty.
+MXC_TELEMETRY_COMPONENT_PATH = { value = "", force = true }
