@@ -245,8 +245,16 @@ Windows specifics:
   folders, `format`, deleting restore points, switching off Defender, `iwr ... | iex`, `-EncodedCommand`, Run keys,
   scheduled tasks, `certutil -urlcache`, and Windows credential stores.
 
-Not on Windows yet: the hard lock (`aineb-run`); Cursor, Codex CLI, Gemini CLI and OpenCode hooks are written but not
-tested on Windows; the cloud end-to-end tests run only on Linux and macOS.
+The hard lock (`aineb-run claude`) on Windows 11 24H2 or later (build 26100.9278+, or 25H2) runs the agent in a
+Microsoft Execution Container: no direct network (only Costorah's proxy, which also carries the hooks' calls to the
+service), only the project, the temporary folder and the agents' session folders writable, the agents' settings
+read-only, and the credential folders, Windows' credential stores and Costorah's token unreadable. On an older PC it
+says so and does not start the command. MXC is built without Microsoft's telemetry routing (`.cargo/config.toml`), so
+nothing about your containers leaves the PC. While the box runs, MXC's setting for a plain-program proxy also lets the
+container accept connections from your local network.
+
+Not on Windows yet: Cursor, Codex CLI, Gemini CLI and OpenCode hooks are written but not tested on Windows; the hard
+lock has not run on a PC that supports it; the cloud end-to-end tests run only on Linux and macOS.
 
 ## Install a release
 

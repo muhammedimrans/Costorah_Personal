@@ -146,7 +146,18 @@ last matching rule wins), network only to 127.0.0.1 on the proxy's and the servi
 services allowlisted. The proxy is the same `handle_proxy` as on Linux, listening on 127.0.0.1 outside the box. Paths
 are passed as `-D` parameters, never pasted into the profile.
 
-Inside either box the hooks cannot read the service token. They use `box-token`, a one-way hash of it
+On Windows 11 24H2+, `aineb-run` (`mxcbox.rs`) starts the command in a Microsoft Execution Container
+(ProcessContainer through `mxc-sdk`): `egress.default: deny`, `ingress.default: allow` and `hostLoopback: allow` with
+`runtimeConfig.networkProxy` set to the same `hardlock` proxy on 127.0.0.1 (MXC's mapping for an unpackaged proxy;
+the firewall lets the container reach only that endpoint). Because the box can reach nothing else, the proxy also
+passes `/v1/...` requests to the service (`handle_proxy_or_service`) and the hooks inside are pointed at it
+(`COSTORAH_SERVICE_ADDR`). Files: read-write the project, %TEMP%, the agents' session folders and package caches;
+read-only the agents' settings folders, PATH tools (MXC's discovery), the program, Costorah's config and box token;
+denied the credential folders, %APPDATA%\Microsoft\{Credentials,Protect,Vault}, Costorah's secrets and `.git/hooks`.
+`probe()` runs first and aineb-run exits 2 where the PC cannot enforce the request. mxc-sdk is built with an empty
+`MXC_TELEMETRY_COMPONENT_PATH` (unrouted); `mxcbox.rs` fails to compile otherwise.
+
+Inside each box the hooks cannot read the service token. They use `box-token`, a one-way hash of it
 (`state::box_token`) that the service accepts only for tool-call checks, log events and status (`box_route_allowed`).
 
 System-wide confinement on macOS (beyond `aineb-run`) is Costorah Guard (`packaging/macos/extensions`): a Network Extension content filter and an

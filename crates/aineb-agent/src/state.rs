@@ -234,7 +234,14 @@ impl Default for Config {
 
 impl Config {
     pub fn load(dir: &Path) -> Config {
-        fs::read(dir.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let mut c: Config = fs::read(dir.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // inside the Windows hard lock the box reaches the service only through its proxy (aineb-run sets this)
+        if std::env::var_os("COSTORAH_SANDBOX").is_some() {
+            if let Some(a) = std::env::var("COSTORAH_SERVICE_ADDR").ok().filter(|a| a.parse::<std::net::SocketAddr>().map(|s| s.ip().is_loopback()).unwrap_or(false)) {
+                c.listen = a;
+            }
+        }
+        c
     }
 }
 

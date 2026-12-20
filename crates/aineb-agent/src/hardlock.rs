@@ -34,7 +34,7 @@
 //! repairs MCP changes in it); settings files that do not exist yet cannot be mounted over; a host on the allowed list
 //! (github.com) can still receive data. macOS: see `seatbelt.rs`.
 
-// the shared proxy code is used by the Linux and macOS boxes (Windows: the MXC box, later)
+// the Windows box uses only part of the shared code (the proxy, the command line)
 #![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 
 use serde_json::json;
@@ -305,9 +305,33 @@ fn refuse(c: &mut impl Write, code: u16, why: &str) {
 }
 
 /// Serve one connection from inside the box. `log(decision, detail)` records what happened.
-pub fn handle_proxy<C: Duplex>(mut c: C, rules: &Rules, log: &dyn Fn(&str, &str)) {
+pub fn handle_proxy<C: Duplex>(c: C, rules: &Rules, log: &dyn Fn(&str, &str)) {
+    handle_proxy_or_service(c, rules, None, log)
+}
+
+/// Is this request head a call to Costorah's own API (`GET` or `POST /v1/...`, origin form)?
+pub fn is_service_call(head: &[u8]) -> bool {
+    let first = head.split(|&b| b == b'\r').next().unwrap_or(b"");
+    let mut parts = first.split(|&b| b == b' ');
+    matches!((parts.next(), parts.next()), (Some(m), Some(t)) if (m == b"GET" || m == b"POST") && t.starts_with(b"/v1/"))
+}
+
+/// As `handle_proxy`, and where the box can reach nothing but the proxy (Windows ProcessContainer: the firewall lets
+/// it connect only to the proxy's address), a request for Costorah's API (`/v1/...`) is passed to the service at
+/// `service`. The service still checks the token: the box only has the box token.
+pub fn handle_proxy_or_service<C: Duplex>(mut c: C, rules: &Rules, service: Option<SocketAddr>, log: &dyn Fn(&str, &str)) {
     c.set_timeout(Some(Duration::from_secs(30)));
     let Ok((head, extra)) = read_head(&mut c) else { return };
+    if let (Some(svc), true) = (service, is_service_call(&head)) {
+        let Ok(mut up) = TcpStream::connect_timeout(&svc, Duration::from_secs(3)) else {
+            return refuse(&mut c, 502, "the Costorah service is not running");
+        };
+        c.set_timeout(None);
+        if up.write_all(&head).is_err() || (!extra.is_empty() && up.write_all(&extra).is_err()) {
+            return;
+        }
+        return splice(c, up);
+    }
     let req = match parse_request(&head) {
         Ok(r) => r,
         Err(e) => return refuse(&mut c, 403, &e),
@@ -334,6 +358,41 @@ pub fn handle_proxy<C: Duplex>(mut c: C, rules: &Rules, log: &dyn Fn(&str, &str)
         return;
     }
     splice(c, up);
+}
+
+/// One Windows command line from separate arguments, quoted the way the C runtime and most programs split it again
+/// (`CommandLineToArgvW` rules): spaces and tabs need quotes, a quote is escaped, backslashes before a quote double.
+pub fn windows_command_line(args: &[String]) -> String {
+    let mut out = String::new();
+    for (i, a) in args.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if !a.is_empty() && !a.contains([' ', '\t', '"']) {
+            out.push_str(a);
+            continue;
+        }
+        out.push('"');
+        let mut backslashes = 0;
+        for ch in a.chars() {
+            match ch {
+                '\\' => backslashes += 1,
+                '"' => {
+                    out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                    out.push('"');
+                    backslashes = 0;
+                }
+                _ => {
+                    out.push_str(&"\\".repeat(backslashes));
+                    out.push(ch);
+                    backslashes = 0;
+                }
+            }
+        }
+        out.push_str(&"\\".repeat(backslashes * 2));
+        out.push('"');
+    }
+    out
 }
 
 /// Report a blocked connection to the service's audit log (best effort).
@@ -388,15 +447,18 @@ pub use linux::{check, run};
 #[cfg(target_os = "macos")]
 pub use crate::seatbelt::{check, run};
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+pub use crate::mxcbox::{check, run};
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn run(_o: Options) -> i32 {
-    eprintln!("aineb-run: the hard lock is not available on this system yet (Linux and macOS have it); the hooks and the MCP proxy still protect you.");
+    eprintln!("aineb-run: the hard lock is not available on this system (Linux, macOS and Windows 11 have it); the hooks and the MCP proxy still protect you.");
     2
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn check() -> Result<String, String> {
-    Err("the hard lock (aineb-run) runs on Linux and macOS for now".into())
+    Err("the hard lock (aineb-run) runs on Linux, macOS and Windows 11".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -1081,6 +1143,25 @@ mod tests {
         assert!(!parse_args(&["--no-network", "sh"]).unwrap().network);
         assert_eq!(parse_args(&["--allow-write", "/data", "make"]).unwrap().allow_write, vec!["/data"]);
         assert!(parse_args(&[]).is_err() && parse_args(&["--bogus", "sh"]).is_err());
+    }
+
+    #[test]
+    fn windows_command_lines_split_back_the_same() {
+        let a = |v: &[&str]| windows_command_line(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&["claude", "--resume"]), "claude --resume");
+        assert_eq!(a(&[r"C:\Program Files\x.exe", "a b"]), r#""C:\Program Files\x.exe" "a b""#);
+        assert_eq!(a(&["say", r#"he said "hi""#]), r#"say "he said \"hi\"""#);
+        assert_eq!(a(&[r"C:\dir with space\"]), r#""C:\dir with space\\""#);
+        assert_eq!(a(&[""]), r#""""#);
+    }
+
+    #[test]
+    fn only_api_calls_go_to_the_service() {
+        assert!(is_service_call(b"POST /v1/claude-code/pre-tool-use HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+        assert!(is_service_call(b"GET /v1/status HTTP/1.1\r\n\r\n"));
+        assert!(!is_service_call(b"CONNECT github.com:443 HTTP/1.1\r\n\r\n"));
+        assert!(!is_service_call(b"GET http://x.test/v1/ HTTP/1.1\r\n\r\n"));
+        assert!(!is_service_call(b"GET / HTTP/1.1\r\n\r\n"), "not the dashboard page");
     }
 
     #[test]
