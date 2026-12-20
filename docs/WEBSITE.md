@@ -17,7 +17,6 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/styles.css` | Styles for every page, light and dark (follows the visitor's system setting) |
 | `site/_headers` | Security and cache headers that Cloudflare Pages adds to every response (CSP allows only the site's own files) |
 | `site/logo.svg` | Logo and favicon |
-| `site/img/` | Screenshots from a test build with made-up data (WebP) |
 | `site/fonts/` | Plus Jakarta Sans, self-hosted (SIL Open Font License, `OFL.txt`) |
 
 The pages, their order in the header and the footer follow costorah.com (Home, How it works, Technology, Follow a
