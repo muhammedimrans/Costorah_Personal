@@ -108,7 +108,7 @@
         <p class="muted">When an agent wants something that needs your OK, your phone gets a notification. Approving asks for your passkey, and the laptop checks that signature itself before the call runs. No answer in a minute? Your agent's own prompt asks as before.</p>
       </div>
       <figure class="phone">
-        <img src="/img/phone-approval.webp" width="780" height="1160" loading="lazy" decoding="async" alt="Phone screen titled Waiting for you: Alex MacBook Pro wants to run mcp__stripe__create_payment for 120 US dollars, over the limit of 50 per payment, with Approve with passkey and Deny buttons.">
+        <img src="/img/phone-approvals.webp" width="780" height="1220" loading="lazy" decoding="async" alt="The Approvals tab of the Costorah web app on a phone, under Waiting for you: Alex's ThinkPad wants to run mcp__stripe__create_payment, which spends 12.00 US dollars, over the limit of 5.00 per payment, with Approve with passkey and Deny buttons. A second request, a force push, waits below it.">
       </figure>
     </div>
     <div class="card lime span-6">
@@ -147,19 +147,23 @@
 
   <section class="wrap gallery" aria-labelledby="see-title">
     <h2 id="see-title" class="section-title">See it work</h2>
-    <p class="muted">Screens from a test build with made-up data.</p>
+    <p class="muted">Screens from the current build, with made-up data.</p>
     <div class="bento">
+      <figure class="card span-12">
+        <img src="/img/web-overview.webp" width="1400" height="875" loading="lazy" decoding="async" alt="The Overview page of the Costorah web app: a side menu with Overview, Approvals, Laptops, Rules and limits, and Account and plan; a Protection card with protection on, 1 laptop online and a Stop all agents now button; a Needs you card with 2 requests, 1 approved today and 1 denied; a Laptops card with Alex's ThinkPad online now; a card with 3 rules for every laptop; and a Plan card.">
+        <figcaption>Your account on the web: approvals, laptops, rules and the kill switch on one page. On a phone the side menu becomes tabs.</figcaption>
+      </figure>
+      <figure class="card span-12">
+        <img src="/img/dashboard-waiting.webp" width="1400" height="1215" loading="lazy" decoding="async" alt="The local dashboard's Overview page. A Waiting for you panel holds two paused requests, a force push to main and a 12 US dollar Stripe payment, each with the time left, a Sent to your phone note, the reason Costorah asks, and Approve once, Deny, Always allow and Always block buttons. Below are a Get started checklist with every step done, and Protection, Questions and Your rules cards.">
+        <figcaption>The local dashboard, served only on your laptop by <code>aineb-agent dashboard</code>. A paused request waits here and on your phone; whichever answers first wins.</figcaption>
+      </figure>
       <figure class="card span-6">
-        <img src="/img/hook-blocks.webp" width="1400" height="607" loading="lazy" decoding="async" alt="Terminal output: Costorah denies Claude Code's request to run rm -rf ~ because it deletes your home folder, and denies reading ~/.aws/credentials because it is a credential file.">
+        <img src="/img/terminal-blocks.webp" width="1400" height="608" loading="lazy" decoding="async" alt="Terminal output: Costorah denies Claude Code's request to run rm -rf ~ because it deletes your home folder, and denies reading ~/.aws/credentials because it is a credential file.">
         <figcaption>What Claude Code is told when Costorah blocks <code>rm -rf ~</code> and a read of <code>~/.aws/credentials</code>.</figcaption>
       </figure>
       <figure class="card span-6">
-        <img src="/img/terminal-log.webp" width="1400" height="552" loading="lazy" decoding="async" alt="Terminal output of aineb-agent log 12, listing allowed actions, blocked reads of credentials, phone timeouts, a payment within the daily limit, and the kill switch turned on and off.">
+        <img src="/img/terminal-history.webp" width="1400" height="580" loading="lazy" decoding="async" alt="Terminal output of aineb-agent log 12, listing allowed actions, a git push approved on the phone with a passkey, a terraform apply denied on the phone, two requests that waited for the phone and timed out, and blocked attempts to delete the home folder and read AWS credentials.">
         <figcaption><code>aineb-agent log</code>: what your agents did, in plain words.</figcaption>
-      </figure>
-      <figure class="card span-12">
-        <img src="/img/dashboard-activity.webp" width="1400" height="657" loading="lazy" decoding="async" alt="The local dashboard: kill switch state, records in the signed log, tainted sessions, spending today, and a recent activity table with deny and kill switch entries and Always allow, Always ask and Always block buttons.">
-        <figcaption>The local dashboard, served only on your laptop by <code>aineb-agent dashboard</code>.</figcaption>
       </figure>
     </div>
   </section>
