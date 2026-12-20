@@ -132,7 +132,11 @@ HTTP CONNECT proxy that checks every destination against `egress.json` (ports 80
 metadata addresses). Inside, pid 1 makes the agent settings, the state folder and the program read-only, hides
 `secrets.json`, `device.key` and `token`, mounts a private /proc, brings up loopback, listens on the service address and on
 127.0.0.1:7470 for the proxy, drops every capability, sets no_new_privs, installs a seccomp filter and starts the
-command. Landlock is not used yet, so reading files is not limited by the kernel.
+command. Before that, the credential folders get an empty read-only tmpfs each, an ssh-agent socket outside the
+runtime folder is blanked, and pid 1 applies Landlock (best effort): read and execute only beneath the top-level
+folders other than /home, /root, /mnt and /media, plus this home folder, the project, the program's folder, PATH
+folders and certificate files named in the environment; signals and abstract Unix sockets scoped to the box (ABI 6).
+Landlock cannot refuse a folder inside an allowed one, so the credential folders rely on the mounts.
 
 On macOS, `aineb-run` (`seatbelt.rs`) starts the command under `/usr/bin/sandbox-exec` with a profile generated per
 run: closed by default (base rules from OpenAI Codex, Apache-2.0, `third_party/openai-codex`), reads allowed except

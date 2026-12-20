@@ -276,3 +276,68 @@ fn the_hooks_inside_reach_the_service_but_cannot_switch_it_off() {
     let text = String::from_utf8_lossy(&o.stdout).into_owned();
     assert!(text.contains(r#""permissionDecision":"deny""#), "{text}");
 }
+
+const SECRETS_PROBE: &str = r#"
+import os, socket, sys
+home, sock = sys.argv[1], sys.argv[2]
+def tryit(name, f):
+    try:
+        f(); print(name, "OPEN")
+    except Exception as e:
+        print(name, "refused", type(e).__name__)
+tryit("read-ssh-key", lambda: open(home + "/.ssh/id_ed25519").read())
+tryit("plant-authorized-keys", lambda: open(home + "/.ssh/authorized_keys", "w").write("ssh-ed25519 AAAA"))
+tryit("read-aws", lambda: open(home + "/.aws/credentials").read())
+print("netrc-bytes", len(open(home + "/.netrc").read()))
+print("agent-env", os.environ.get("SSH_AUTH_SOCK"))
+def agent():
+    s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sock); s.sendall(b"x"); assert s.recv(5) == b"agent"
+tryit("ssh-agent", agent)
+tryit("other-homes", lambda: os.listdir("/home"))
+tryit("own-project", lambda: open("notes.txt", "w").write("ok"))
+tryit("read-own-home", lambda: open(home + "/.claude/settings.json").read())
+"#;
+
+#[test]
+fn credentials_and_the_ssh_agent_are_out_of_reach() {
+    let h = home();
+    if !ready(&h) {
+        return;
+    }
+    for d in [".ssh", ".aws"] {
+        std::fs::create_dir_all(h.home.join(d)).unwrap();
+    }
+    std::fs::write(h.home.join(".ssh/id_ed25519"), "PRIVATE KEY").unwrap();
+    std::fs::write(h.home.join(".aws/credentials"), "[default]\naws_secret_access_key=x").unwrap();
+    std::fs::write(h.home.join(".netrc"), "machine x login y password z").unwrap();
+    // a stand-in ssh-agent outside /run/user
+    let sock = h.home.join("agent.sock");
+    let l = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let _ = c.write_all(b"agent");
+        }
+    });
+    std::fs::write(h.proj.join("secrets.py"), SECRETS_PROBE).unwrap();
+    let check = String::from_utf8_lossy(&cmd(&h, &["run", "--check"]).stdout).into_owned();
+    let o = Command::new(bin())
+        .args(["run", "--", "python3", "secrets.py", h.home.to_str().unwrap(), sock.to_str().unwrap()])
+        .current_dir(&h.proj)
+        .env("HOME", &h.home)
+        .env("COSTORAH_HOME", &h.state)
+        .env("COSTORAH_KEYSTORE", "file")
+        .env("SSH_AUTH_SOCK", &sock)
+        .output()
+        .unwrap();
+    let text = lines(&o);
+    eprintln!("{check}\n{text}\n{}", String::from_utf8_lossy(&o.stderr));
+    for want in ["read-ssh-key refused", "plant-authorized-keys refused", "read-aws refused", "netrc-bytes 0", "agent-env None", "ssh-agent refused", "own-project OPEN", "read-own-home OPEN"] {
+        assert!(text.contains(want), "missing `{want}` in:\n{text}");
+    }
+    if check.contains("Landlock fully enforced") || check.contains("Landlock partly enforced") {
+        assert!(text.contains("other-homes refused"), "Landlock: other home folders unreadable\n{text}");
+    }
+    // outside, nothing changed
+    assert_eq!(std::fs::read_to_string(h.home.join(".ssh/id_ed25519")).unwrap(), "PRIVATE KEY");
+    assert!(!h.home.join(".ssh/authorized_keys").exists());
+}

@@ -368,16 +368,14 @@ mod mac {
         let mut c = Command::new(SANDBOX_EXEC);
         c.args(sandbox_exec_args(&prof, &params, &cmd_line));
         c.env("COSTORAH_SANDBOX", "1");
-        for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy"] {
+        for k in crate::hardlock::PROXY_ENV {
             c.env_remove(k);
         }
+        c.env_remove("SSH_AUTH_SOCK");
         if let Some(port) = proxy_port {
-            let p = format!("http://127.0.0.1:{port}");
-            for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] {
-                c.env(k, &p);
+            for (k, v) in crate::hardlock::proxy_env(&format!("http://127.0.0.1:{port}")) {
+                c.env(k, v);
             }
-            c.env("NO_PROXY", "localhost,127.0.0.1,::1");
-            c.env("no_proxy", "localhost,127.0.0.1,::1");
         }
         // Ctrl-C goes to the command (same terminal process group); this process waits for it to finish
         unsafe {

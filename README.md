@@ -156,12 +156,19 @@ what follows holds whatever runs inside. On Linux the box is made from namespace
 - **Files**: the agents' hook settings and MCP lists (yours and the project's), the Costorah state folder and the
   `aineb-agent` program are read-only inside; `secrets.json`, `device.key` and the service token are hidden.
   Everything else in your home and project stays writable.
+- **Secrets**: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube` and `~/.docker` look empty inside and cannot be written,
+  `~/.netrc` is empty, and an ssh-agent socket is out of reach (SSH_AUTH_SOCK removed).
+- **Landlock** (kernel 5.13+, best effort): reading files and starting programs only in the system folders, your
+  home folder, the project, /tmp and the folders on your PATH; other people's home folders, /root, /mnt and /media
+  are unreadable. From kernel 6.12 it also stops signals and abstract Unix sockets reaching anything outside.
+  `aineb-agent run --check` and `aineb-agent doctor` say how much of it your kernel enforces.
 - **Escapes**: other processes are invisible, the D-Bus, keyring and X11 sockets are hidden, Docker and Podman
   sockets are blanked, and ptrace, mount, new namespaces, kernel keyrings, BPF and typing into your terminal are
   refused.
 
 Not covered yet: `~/.claude.json` stays writable (Claude Code writes its own state there; the config guard repairs
-MCP changes), settings files that do not exist yet, and data sent to a host on the list. Claude Code cannot save
+MCP changes), settings files that do not exist yet, and data sent to a host on the list. With the credential folders
+hidden, `ssh`, `kubectl`, `docker login` and git commit signing do not work inside the box. Claude Code cannot save
 settings changes (such as "don't ask again") while it runs in the box.
 
 On macOS the box is made with Seatbelt (`/usr/bin/sandbox-exec`), the sandbox Claude Code, Codex and Gemini CLI use
@@ -300,8 +307,9 @@ When Costorah has no objection, the agent's own permission prompts stay in charg
 
 Protection is **cooperative**: Costorah sees what goes through the agent's hooks. A program that deliberately goes
 around them (for example a script the agent wrote earlier and then runs under an innocent name) is not stopped by the
-text rules. A Linux "hard lock" (network namespace, Landlock, seccomp) is planned; hard confinement on macOS needs
-Apple entitlements and is not part of v1. HTTPS traffic is not inspected.
+text rules unless the agent runs in the hard lock (`aineb-run`, Linux and macOS), which only holds for agents started
+with it. System-wide confinement on macOS (Costorah Guard) needs Apple entitlements and is not part of v1. HTTPS
+traffic is not inspected.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture and [docs/PLAN.md](docs/PLAN.md) for the build plan.
 
