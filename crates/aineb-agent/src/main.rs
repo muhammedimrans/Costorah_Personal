@@ -16,6 +16,7 @@ mod macext;
 mod mcpproxy;
 mod policy;
 mod rules;
+mod seatbelt;
 mod service;
 mod setup;
 mod spend;
@@ -62,9 +63,10 @@ USAGE:
   aineb-agent egress mode tainted|ask|deny|off   how strictly other hosts are handled (default: tainted)
   aineb-agent egress reset                back to the default list
   aineb-agent ext policy|status           macOS Costorah Guard extensions: their policy (JSON), or whether they are installed
-  aineb-agent run [--allow-host H]... [--no-network] -- CMD...
-                                          Linux hard lock: run an agent in a box (own network through Costorah's
-                                          allowed hosts, agent settings read-only); also installed as `aineb-run`
+  aineb-agent run [--allow-host H]... [--allow-write DIR]... [--no-network] -- CMD...
+                                          hard lock (Linux, macOS): run an agent in a box (network only through
+                                          Costorah's allowed hosts, agent settings read-only, secrets hidden); also
+                                          installed as `aineb-run`. --allow-write: macOS, another writable folder
   aineb-agent run --check                 can this computer run the hard lock?
   aineb-agent canary plant|list|remove    decoy credentials that stop an agent that tries to send them out
   aineb-agent dashboard                   open the local dashboard in your browser
@@ -655,6 +657,7 @@ pub(crate) fn doctor_report() -> bool {
         cloud,
         release_key: update::built_in_key().is_some() && cfg.update_check,
         managed_by: exe_path.as_deref().and_then(update::managed_by),
+        hard_lock: hardlock::check(),
     };
     let checks = doctor::checks(&ctx);
     print!("{}", doctor::render(&checks));

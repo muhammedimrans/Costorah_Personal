@@ -25,9 +25,15 @@ regex = "1"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 toml_edit = "0.25"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# system calls for the hard lock (namespaces, mounts, seccomp); the crate the Rust standard library itself uses
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+# system calls for the hard lock (Linux: namespaces, mounts, seccomp; macOS: signals); the crate the Rust standard
+# library itself uses
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Landlock inside the hard lock: reads and program starts limited to the system folders, the home folder, the
+# project and /tmp; signals and abstract Unix sockets kept inside the box (MIT/Apache-2.0, the Landlock project)
+landlock = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # Win32 calls on Windows: the owner-only access list on the state folder, DPAPI for the device key, hiding the

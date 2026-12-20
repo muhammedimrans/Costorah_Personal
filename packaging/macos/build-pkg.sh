@@ -22,6 +22,8 @@ chmod 755 "$root/usr/local/bin/aineb-agent"
 if [ -n "${MACOS_SIGN_APP:-}" ]; then
   codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_APP" "$root/usr/local/bin/aineb-agent"
 fi
+# `aineb-run CMD` is the hard lock (the same program, Seatbelt on macOS)
+ln -s aineb-agent "$root/usr/local/bin/aineb-run"
 pkg="$out/costorah-$ver.pkg"
 args=(--root "$root" --identifier com.costorah.agent --version "$ver" --install-location /)
 if [ -n "${MACOS_SIGN_INSTALLER:-}" ]; then args+=(--sign "$MACOS_SIGN_INSTALLER"); fi

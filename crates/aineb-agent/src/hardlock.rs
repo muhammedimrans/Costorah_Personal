@@ -1,4 +1,6 @@
-//! `aineb-run`: the hard lock on Linux. Runs an agent (or any command) in a box it cannot talk its way out of.
+//! `aineb-run`: the hard lock. Runs an agent (or any command) in a box it cannot talk its way out of. This file has
+//! the Linux box and the parts every box shares (options, the egress proxy, the protected paths); the macOS box is
+//! `seatbelt.rs`.
 //!
 //! The hooks and the MCP proxy are cooperative: they see what the agent reports. A script the agent runs, or an agent
 //! that ignores its hooks, goes around them. `aineb-agent run -- claude` (or `aineb-run claude`) starts the command
@@ -10,16 +12,27 @@
 //!     point at it; programs that ignore those variables simply cannot connect. The Costorah service is reachable on
 //!     its usual address, so the hooks and the MCP proxy keep working inside.
 //!   * Files: the agents' hook settings and MCP lists, the Costorah state folder and the aineb-agent program are
-//!     mounted read-only; `secrets.json` and `device.key` are hidden. The rest of the home folder stays writable.
+//!     mounted read-only; `secrets.json`, `device.key` and `token` are hidden (the hooks inside use `box-token`,
+//!     which cannot answer approvals, change rules or turn the kill switch off). The rest of the home folder stays
+//!     writable.
 //!   * Escapes: a private /proc (other processes are invisible), the per-user runtime folder (D-Bus, keyring and
 //!     agent sockets) and the X11 socket folder are hidden, Docker and Podman sockets are blanked, every capability is
 //!     dropped, no_new_privs is set, and a seccomp filter refuses ptrace, mount, new namespaces, kernel keyrings, BPF,
 //!     module loading and terminal input injection (TIOCSTI).
 //!
+//!   * Secrets: the credential folders (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`) are covered by an
+//!     empty read-only folder and `~/.netrc` by an empty file; an ssh-agent socket outside the runtime folder is
+//!     blanked and SSH_AUTH_SOCK removed.
+//!   * Landlock (best effort, whatever the kernel supports): reading files and starting programs only in the system
+//!     folders, your home folder, the project and /tmp (not other people's home folders, /root, /mnt or /media), and
+//!     no signals or abstract Unix sockets to anything outside the box (kernel 6.12+). Landlock can only allow, not
+//!     refuse a folder inside an allowed one, so the credential folders are hidden by the mounts above; allowing
+//!     the home folder entry by entry instead would lose files agents replace by renaming (~/.claude.json).
+//!     `aineb-agent run --check` and `doctor` say how much of it this kernel enforces.
+//!
 //! Not covered (yet): ~/.claude.json stays writable because Claude Code writes its own state there (the config guard
 //! repairs MCP changes in it); settings files that do not exist yet cannot be mounted over; a host on the allowed list
-//! (github.com) can still receive data; Landlock is not used, so reading files is not limited (the hooks ask about
-//! secrets). macOS has no namespaces: hard confinement there needs Apple's Network Extension / Endpoint Security.
+//! (github.com) can still receive data. macOS: see `seatbelt.rs`.
 
 // the shared proxy code is used by the Linux and macOS boxes (Windows: the MXC box, later)
 #![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
@@ -30,6 +43,33 @@ use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Proxy settings the command must not inherit (they would point it around the box's proxy, or at a proxy it cannot
+/// reach): the usual variables and npm's own, in both spellings.
+pub const PROXY_ENV: &[&str] = &[
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    "npm_config_proxy", "npm_config_https_proxy", "npm_config_http_proxy", "npm_config_noproxy", "NPM_CONFIG_PROXY",
+    "NPM_CONFIG_HTTPS_PROXY", "NPM_CONFIG_HTTP_PROXY", "NPM_CONFIG_NOPROXY", "YARN_HTTP_PROXY", "YARN_HTTPS_PROXY",
+];
+
+/// The proxy settings the command gets: every spelling points at the box's proxy (`url`), local addresses go direct.
+pub fn proxy_env(url: &str) -> Vec<(&'static str, String)> {
+    let mut v: Vec<(&'static str, String)> = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "npm_config_proxy", "npm_config_https_proxy"].iter().map(|k| (*k, url.to_string())).collect();
+    for k in ["NO_PROXY", "no_proxy", "npm_config_noproxy"] {
+        v.push((k, "localhost,127.0.0.1,::1".into()));
+    }
+    v
+}
+
+/// Files that certificate settings point at (SSL_CERT_FILE, NODE_EXTRA_CA_CERTS, ...): the box must be able to read
+/// them even where they live outside the folders it may read.
+pub fn ca_env_paths() -> Vec<PathBuf> {
+    ["SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "PIP_CERT", "CARGO_HTTP_CAINFO", "AWS_CA_BUNDLE", "DENO_CERT"]
+        .iter()
+        .filter_map(|k| std::env::var_os(k))
+        .filter_map(|v| PathBuf::from(v).canonicalize().ok())
+        .collect()
+}
+
 /// Port of the proxy inside the box (its own loopback, so it cannot clash with anything outside).
 pub const PROXY_PORT: u16 = 7470;
 
@@ -37,13 +77,15 @@ pub const PROXY_PORT: u16 = 7470;
 pub struct Options {
     /// extra hosts allowed for this run only
     pub allow_hosts: Vec<String>,
+    /// macOS: extra folders the command may write to (on Linux the home folder is writable already)
+    pub allow_write: Vec<String>,
     /// false: no proxy at all, the command has no network
     pub network: bool,
     pub cmd: Vec<String>,
 }
 
 pub fn parse_args(a: &[&str]) -> Result<Options, String> {
-    let mut o = Options { allow_hosts: vec![], network: true, cmd: vec![] };
+    let mut o = Options { allow_hosts: vec![], allow_write: vec![], network: true, cmd: vec![] };
     let mut i = 0;
     while i < a.len() {
         match a[i] {
@@ -54,6 +96,11 @@ pub fn parse_args(a: &[&str]) -> Result<Options, String> {
             "--allow-host" => {
                 let h = a.get(i + 1).ok_or("--allow-host needs a host")?;
                 o.allow_hosts.push(crate::egress::clean_host(h));
+                i += 1;
+            }
+            "--allow-write" => {
+                let d = a.get(i + 1).ok_or("--allow-write needs a folder")?;
+                o.allow_write.push(d.to_string());
                 i += 1;
             }
             "--no-network" => o.network = false,
@@ -310,7 +357,7 @@ pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, 
     if let Ok(e) = std::env::current_exe() {
         ro.push(e);
     }
-    let hide = vec![state.join("secrets.json"), state.join("device.key")];
+    let hide = vec![state.join("secrets.json"), state.join("device.key"), state.join("token")];
     let keep = |v: Vec<PathBuf>| {
         let mut out: Vec<PathBuf> = v.into_iter().filter_map(|p| p.canonicalize().ok()).collect();
         out.sort();
@@ -320,18 +367,36 @@ pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, 
     (keep(ro), keep(hide))
 }
 
+/// Credential folders covered by an empty read-only folder in the Linux box, and credential files covered by an empty
+/// file (only those that exist).
+pub fn secret_paths(home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let dirs = [".ssh", ".aws", ".gnupg", ".kube", ".docker"].iter().map(|r| home.join(r)).filter(|p| p.is_dir()).filter_map(|p| p.canonicalize().ok()).collect();
+    let files = [".netrc"].iter().map(|r| home.join(r)).filter(|p| p.is_file()).filter_map(|p| p.canonicalize().ok()).collect();
+    (dirs, files)
+}
+
+/// An ssh-agent socket the box must not reach: SSH_AUTH_SOCK, unless it is inside the runtime folder (hidden whole).
+pub fn agent_socket(runtime_dir: &Path) -> Option<PathBuf> {
+    let s = PathBuf::from(std::env::var_os("SSH_AUTH_SOCK")?);
+    let s = s.canonicalize().ok()?;
+    (!s.starts_with(runtime_dir)).then_some(s)
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::{check, run};
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub use crate::seatbelt::{check, run};
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn run(_o: Options) -> i32 {
-    eprintln!("aineb-run: the hard lock needs Linux namespaces. On macOS, hard confinement needs Apple's Network Extension / Endpoint Security (see docs/ARCHITECTURE.md); the hooks and the MCP proxy still protect you.");
+    eprintln!("aineb-run: the hard lock is not available on this system yet (Linux and macOS have it); the hooks and the MCP proxy still protect you.");
     2
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn check() -> Result<String, String> {
-    Err("the hard lock (aineb-run) is Linux-only".into())
+    Err("the hard lock (aineb-run) runs on Linux and macOS for now".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -375,15 +440,78 @@ mod linux {
         }
         if pid == 0 {
             let ok = unsafe { libc::unshare(NS_FLAGS) } == 0 && map_ids(uid, gid).is_ok();
-            unsafe { libc::_exit(if ok { 0 } else { 1 }) }
+            if !ok {
+                unsafe { libc::_exit(1) }
+            }
+            // what the kernel enforces of the Landlock rules (an empty rule set: this child can read nothing after)
+            let code = match landlock_ruleset(&[]) {
+                Ok(landlock::RulesetStatus::FullyEnforced) => 10,
+                Ok(landlock::RulesetStatus::PartiallyEnforced) => 11,
+                Ok(landlock::RulesetStatus::NotEnforced) => 12,
+                Err(_) => 13,
+            };
+            unsafe { libc::_exit(code) }
         }
         let mut st = 0;
         unsafe { libc::waitpid(pid, &mut st, 0) };
-        if libc::WIFEXITED(st) && libc::WEXITSTATUS(st) == 0 {
-            Ok("user, mount, network, PID and IPC namespaces are available".into())
-        } else {
-            Err(USERNS_HELP.into())
+        let code = if libc::WIFEXITED(st) { libc::WEXITSTATUS(st) } else { 1 };
+        let landlock = match code {
+            10 => "Landlock fully enforced",
+            11 => "Landlock partly enforced (an older kernel: the file rules hold; signals and abstract sockets are limited from kernel 6.12)",
+            12 => "Landlock not available on this kernel (credential folders are still hidden; reading elsewhere is not limited)",
+            13 => "Landlock could not be set up (credential folders are still hidden; reading elsewhere is not limited)",
+            _ => return Err(USERNS_HELP.into()),
+        };
+        Ok(format!("user, mount, network, PID and IPC namespaces are available; {landlock}"))
+    }
+
+    /// The Landlock rules: reading and starting programs only beneath `readable`; no signals or abstract Unix
+    /// sockets outside the box. Best effort: an older kernel applies what it knows.
+    pub(super) fn landlock_ruleset(readable: &[PathBuf]) -> Result<landlock::RulesetStatus, landlock::RulesetError> {
+        use landlock::{path_beneath_rules, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr, RulesetCreatedAttr, Scope, ABI};
+        let abi = ABI::V6;
+        let read = AccessFs::from_read(abi);
+        Ok(Ruleset::default()
+            .set_compatibility(CompatLevel::BestEffort)
+            .handle_access(read)?
+            .scope(Scope::from_all(abi))?
+            .create()?
+            .add_rules(path_beneath_rules(readable, read))?
+            .restrict_self()?
+            .ruleset)
+    }
+
+    /// What Landlock lets the box read: every top-level folder but the home folders, then this home folder, the
+    /// project, the aineb-agent program's folder (the hooks run it) and the programs on PATH (for a PATH folder
+    /// outside those, its parent, so a prefix such as /home/linuxbrew/.linuxbrew keeps its libraries); only those
+    /// that exist.
+    pub(super) fn landlock_readable(home: &Path, project: &Path) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir("/")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| !matches!(e.file_name().to_str(), Some("home" | "root" | "lost+found" | "mnt" | "media")))
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        let mut extra: Vec<PathBuf> = vec![home.to_path_buf(), project.to_path_buf()];
+        for f in ca_env_paths() {
+            extra.push(if f.is_dir() { f } else { f.parent().map(Path::to_path_buf).unwrap_or(f) });
         }
+        if let Some(d) = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).and_then(|e| e.parent().map(Path::to_path_buf)) {
+            extra.push(d);
+        }
+        for d in std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default() {
+            if let Ok(d) = d.canonicalize() {
+                extra.push(d.parent().map(Path::to_path_buf).unwrap_or(d));
+            }
+        }
+        for p in extra {
+            if p.is_dir() && p.parent().is_some() && !v.iter().any(|q| p.starts_with(q)) {
+                v.push(p);
+            }
+        }
+        v
     }
 
     fn mount(src: Option<&CStr>, target: &CStr, fstype: Option<&CStr>, flags: libc::c_ulong, data: Option<&CStr>) -> io::Result<()> {
@@ -623,7 +751,10 @@ mod linux {
         ro: Vec<CString>,
         hide_files: Vec<CString>,
         tmpfs: Vec<CString>,
+        /// credential folders: an empty read-only folder over each
+        secret_dirs: Vec<CString>,
         blank_sockets: Vec<CString>,
+        landlock_readable: Vec<PathBuf>,
         svc_addr: Option<SocketAddr>,
         svc_sock: PathBuf,
         proxy_sock: PathBuf,
@@ -644,6 +775,10 @@ mod linux {
         let dir = crate::state::state_dir();
         let cfg = crate::state::Config::load(&dir);
         let rules = Arc::new(Rules { egress: crate::egress::load(&dir), extra: o.allow_hosts.clone() });
+        // before the token is hidden: the hooks inside use the box token
+        if let Err(e) = crate::state::ensure_box_token(&dir) {
+            eprintln!("aineb-run: warning: {e}; the hooks inside the box cannot reach the Costorah service (is it set up? `aineb-agent setup`)");
+        }
         let home = crate::state::home();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let (ro, hide) = protected_paths(&home, &cwd, &dir);
@@ -654,11 +789,16 @@ mod linux {
                 tmpfs.push(cstr(&p));
             }
         }
-        let blank_sockets = ["/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock", "/run/containerd/containerd.sock"]
+        let mut blank_sockets = ["/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock", "/run/containerd/containerd.sock"]
             .iter()
             .filter_map(|p| Path::new(p).canonicalize().ok())
             .map(|p| cstr(&p))
             .collect::<Vec<_>>();
+        if let Some(sock) = agent_socket(Path::new(&format!("/run/user/{uid}"))) {
+            blank_sockets.push(cstr(&sock));
+        }
+        let (secret_dirs, secret_files) = secret_paths(&home);
+        let landlock_readable = landlock_readable(&home, &cwd);
         let tmp = match private_tmp() {
             Ok(t) => t,
             Err(e) => {
@@ -678,24 +818,24 @@ mod linux {
         }
         // the command's environment
         std::env::set_var("COSTORAH_SANDBOX", "1");
-        for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy"] {
+        std::env::remove_var("SSH_AUTH_SOCK");
+        for k in PROXY_ENV {
             std::env::remove_var(k);
         }
         if o.network {
-            let p = format!("http://127.0.0.1:{PROXY_PORT}");
-            for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
-                std::env::set_var(k, &p);
+            for (k, v) in proxy_env(&format!("http://127.0.0.1:{PROXY_PORT}")) {
+                std::env::set_var(k, v);
             }
-            std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
-            std::env::set_var("no_proxy", "localhost,127.0.0.1,::1");
         }
         let plan = Plan {
             uid,
             gid,
             ro: ro.iter().map(|p| cstr(p)).collect(),
-            hide_files: hide.iter().map(|p| cstr(p)).collect(),
+            hide_files: hide.iter().chain(secret_files.iter()).map(|p| cstr(p)).collect(),
             tmpfs,
+            secret_dirs: secret_dirs.iter().map(|p| cstr(p)).collect(),
             blank_sockets,
+            landlock_readable,
             svc_addr,
             svc_sock,
             proxy_sock,
@@ -815,6 +955,12 @@ mod linux {
                 return 125;
             }
         }
+        for p in &plan.secret_dirs {
+            if let Err(e) = mount(Some(&c("tmpfs")), p, Some(&c("tmpfs")), libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC | libc::MS_RDONLY, Some(&c("mode=0500,size=4k"))) {
+                eprintln!("aineb-run: could not hide {}: {e}", p.to_string_lossy());
+                return 125;
+            }
+        }
         let null = c("/dev/null");
         for p in &plan.blank_sockets {
             if let Err(e) = mount(Some(&null), p, None, libc::MS_BIND, None) {
@@ -844,6 +990,10 @@ mod linux {
         if let Err(e) = drop_privileges() {
             eprintln!("aineb-run: dropping privileges: {e}");
             return 125;
+        }
+        // before any thread starts: Landlock holds for this process and everything it starts
+        if let Err(e) = landlock_ruleset(&plan.landlock_readable) {
+            eprintln!("aineb-run: warning: Landlock could not be set up ({e}); the credential folders are still hidden");
         }
         if let Err(e) = install_seccomp() {
             eprintln!("aineb-run: seccomp: {e}");
@@ -929,7 +1079,20 @@ mod tests {
         assert_eq!(o.cmd, vec!["claude", "--resume"]);
         assert!(parse_args(&["claude", "-p", "x"]).unwrap().network);
         assert!(!parse_args(&["--no-network", "sh"]).unwrap().network);
+        assert_eq!(parse_args(&["--allow-write", "/data", "make"]).unwrap().allow_write, vec!["/data"]);
         assert!(parse_args(&[]).is_err() && parse_args(&["--bogus", "sh"]).is_err());
+    }
+
+    #[test]
+    fn every_proxy_setting_points_at_the_box() {
+        let env = proxy_env("http://127.0.0.1:7470");
+        for k in ["HTTPS_PROXY", "https_proxy", "npm_config_https_proxy", "npm_config_proxy", "ALL_PROXY"] {
+            assert!(env.iter().any(|(n, v)| *n == k && v == "http://127.0.0.1:7470"), "{k}");
+        }
+        // anything set to the outside proxy is cleared first, in every spelling the box sets
+        for (k, _) in &env {
+            assert!(PROXY_ENV.contains(k), "{k} is set but not cleared first");
+        }
     }
 
     #[test]
@@ -976,6 +1139,7 @@ mod tests {
         std::fs::create_dir_all(&s).unwrap();
         std::fs::write(h.path().join(".claude/settings.json"), "{}").unwrap();
         std::fs::write(s.join("secrets.json"), "{}").unwrap();
+        std::fs::write(s.join("token"), "t").unwrap();
         std::fs::create_dir_all(w.path().join(".cursor")).unwrap();
         std::fs::write(w.path().join(".cursor/hooks.json"), "{}").unwrap();
         let (ro, hide) = protected_paths(h.path(), w.path(), &s);
@@ -984,7 +1148,7 @@ mod tests {
         assert!(ro.contains(&c(w.path().join(".cursor/hooks.json"))));
         assert!(ro.contains(&c(s.clone())));
         assert!(!ro.iter().any(|p| p.ends_with(".mcp.json")), "missing files are skipped");
-        assert_eq!(hide, vec![c(s.join("secrets.json"))]);
+        assert_eq!(hide, vec![c(s.join("secrets.json")), c(s.join("token"))]);
     }
 
     #[cfg(target_os = "linux")]

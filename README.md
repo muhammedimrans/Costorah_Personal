@@ -118,8 +118,8 @@ Limits worth knowing:
 - **Gemini CLI** lets a call through when a hook exits with an unexpected code or prints something that is not JSON;
   Costorah's hook always prints JSON. `/hooks disable` in Gemini CLI switches it off for you; doctor reports it.
 - **OpenCode**'s plugin API is cooperative too: OpenCode's `batch` tool has been reported to run tools without
-  calling plugins. Use `aineb-run opencode` on Linux when that matters.
-- For agents without any hook (Aider, Goose, ...), `aineb-run` on Linux is the way: network and files locked, no
+  calling plugins. Use `aineb-run opencode` (Linux and macOS) when that matters.
+- For agents without any hook (Aider, Goose, ...), `aineb-run` (Linux and macOS) is the way: network and files locked, no
   per-command questions.
 
 ## Allowed hosts (egress)
@@ -133,34 +133,61 @@ aineb-agent egress mode ask            # tainted (default), ask, deny or off
 Costorah reads the host from web fetches, shell commands (`curl`, `scp`, `ssh`, `nc`, git URLs) and MCP tool
 arguments such as `url`. A host that is not on the list is refused once the conversation has seen secrets, and needs
 your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses.
-This checks what agents ask to do; `aineb-run` on Linux also enforces the list on the programs they start.
+This checks what agents ask to do; `aineb-run` (Linux and macOS) also enforces the list on the programs they start.
 
-## Hard lock on Linux (`aineb-run`)
+## Hard lock (`aineb-run`, Linux and macOS)
 
 ```sh
 aineb-run claude                       # or: aineb-agent run -- claude
 aineb-run --allow-host api.example.com -- npm test
 aineb-run --no-network -- ./untrusted-script.sh
+aineb-run --allow-write ~/data -- claude   # macOS: one more writable folder
 aineb-agent run --check                # can this computer run it?
 ```
 
-The hooks only see what an agent reports. `aineb-run` starts the agent in a box made from Linux namespaces, so these
-hold whatever runs inside:
+The hooks only see what an agent reports. `aineb-run` starts the agent in a box made by the operating system, so
+what follows holds whatever runs inside. On Linux the box is made from namespaces:
 
 - **Network**: the box has its own empty network. The only way out is Costorah's proxy (`HTTP_PROXY`/`HTTPS_PROXY`),
   which runs outside the box and connects only to hosts on the allowed list, on ports 80 and 443, and never to this
   computer's own addresses or the cloud metadata address. Blocked connections show in the log. The Costorah service
-  stays reachable, so the hooks keep working.
+  stays reachable, so the hooks keep working, but only for checking tool calls: code in the box cannot answer its
+  own questions, add an allow rule or turn the kill switch off.
 - **Files**: the agents' hook settings and MCP lists (yours and the project's), the Costorah state folder and the
-  `aineb-agent` program are read-only inside; `secrets.json` and `device.key` are hidden. Everything else in your
-  home and project stays writable.
+  `aineb-agent` program are read-only inside; `secrets.json`, `device.key` and the service token are hidden.
+  Everything else in your home and project stays writable.
+- **Secrets**: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube` and `~/.docker` look empty inside and cannot be written,
+  `~/.netrc` is empty, and an ssh-agent socket is out of reach (SSH_AUTH_SOCK removed).
+- **Landlock** (kernel 5.13+, best effort): reading files and starting programs only in the system folders, your
+  home folder, the project, /tmp and the folders on your PATH; other people's home folders, /root, /mnt and /media
+  are unreadable. From kernel 6.12 it also stops signals and abstract Unix sockets reaching anything outside.
+  `aineb-agent run --check` and `aineb-agent doctor` say how much of it your kernel enforces.
 - **Escapes**: other processes are invisible, the D-Bus, keyring and X11 sockets are hidden, Docker and Podman
   sockets are blanked, and ptrace, mount, new namespaces, kernel keyrings, BPF and typing into your terminal are
   refused.
 
 Not covered yet: `~/.claude.json` stays writable (Claude Code writes its own state there; the config guard repairs
-MCP changes), settings files that do not exist yet, and data sent to a host on the list. Claude Code cannot save
+MCP changes), settings files that do not exist yet, and data sent to a host on the list. With the credential folders
+hidden, `ssh`, `kubectl`, `docker login` and git commit signing do not work inside the box. Claude Code cannot save
 settings changes (such as "don't ask again") while it runs in the box.
+
+On macOS the box is made with Seatbelt (`/usr/bin/sandbox-exec`), the sandbox Claude Code, Codex and Gemini CLI use
+for their own agent sandboxes. No signing, Apple entitlement or admin rights are needed:
+
+- **Network**: the box can connect only to Costorah's proxy (same rules as on Linux) and the Costorah service. It can
+  listen on localhost (a dev server, a login callback) but not connect to anything else on this computer. There is
+  no DNS inside; the proxy resolves names.
+- **Files**: nothing can read `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.netrc`, the Keychain files or
+  Costorah's secrets and token. Writing is allowed only in the project, the temporary folders, the caches, the
+  agents' own state folders (`~/.claude`, `~/.codex`, ...) and `--allow-write` folders. Inside those, hook settings,
+  MCP lists, the project's `.git/hooks` and `.git/config` and Costorah's files stay read-only, also before they
+  exist, and the folders holding them cannot be renamed away. Shell startup files and LaunchAgents are not writable.
+- **Escapes**: XPC services and Mach services outside a short list (certificates, network settings) are refused, so
+  the box cannot ask launchd or LaunchServices to start a program outside it.
+
+Not covered on macOS yet: `~/.claude.json` stays writable (as on Linux), tools that ignore `HTTPS_PROXY` cannot
+connect, and some Go programs (`gh`, `terraform`) may fail certificate checks in the box. Apple calls `sandbox-exec`
+deprecated; it works on current macOS and every agent vendor relies on it.
 
 Ubuntu 23.10 and later allow user namespaces only through an AppArmor profile. The .deb installs one; for a copy
 elsewhere, put the full path into `packaging/linux/apparmor/aineb-agent` and load it with `apparmor_parser -r`.
@@ -308,8 +335,9 @@ When Costorah has no objection, the agent's own permission prompts stay in charg
 
 Protection is **cooperative**: Costorah sees what goes through the agent's hooks. A program that deliberately goes
 around them (for example a script the agent wrote earlier and then runs under an innocent name) is not stopped by the
-text rules. A Linux "hard lock" (network namespace, Landlock, seccomp) is planned; hard confinement on macOS needs
-Apple entitlements and is not part of v1. HTTPS traffic is not inspected.
+text rules unless the agent runs in the hard lock (`aineb-run`, Linux and macOS), which only holds for agents started
+with it. System-wide confinement on macOS (Costorah Guard) needs Apple entitlements and is not part of v1. HTTPS
+traffic is not inspected.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture and [docs/PLAN.md](docs/PLAN.md) for the build plan.
 
