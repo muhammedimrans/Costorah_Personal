@@ -1,5 +1,6 @@
 //! aineb-agent: Costorah personal edition, the local service plus its command line.
 
+mod agents;
 mod auditstore;
 mod canaries;
 mod cloud;
@@ -45,7 +46,12 @@ USAGE:
   aineb-agent audit verify                check the audit chain, every record and every signature
   aineb-agent install cursor              add Costorah's hooks to ~/.cursor/hooks.json
   aineb-agent uninstall cursor            remove them again
-  aineb-agent mcp wrap [--include-http]   run every MCP server (Claude Code, Claude Desktop, Cursor) through Costorah
+  aineb-agent install codex               add Costorah's hooks to ~/.codex/hooks.json (then trust them with /hooks in Codex)
+  aineb-agent install gemini              add Costorah's hooks to ~/.gemini/settings.json (Gemini CLI 0.26 or later)
+  aineb-agent install opencode            add the Costorah plugin to ~/.config/opencode/plugins/
+  aineb-agent uninstall codex|gemini|opencode   remove them again
+  aineb-agent mcp wrap [--include-http]   run every MCP server (Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI,
+                                          OpenCode) through Costorah
   aineb-agent mcp unwrap                  undo that
   aineb-agent mcp pins                    tools pinned per MCP server, and changed ones waiting for you
   aineb-agent mcp approve SERVER TOOL     trust a tool whose definition changed
@@ -72,6 +78,7 @@ USAGE:
   aineb-agent report [DAYS]               a summary for beta feedback (counts only); printed, never sent
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
   aineb-agent hook cursor EVENT           (run by Cursor)
+  aineb-agent hook codex|gemini|opencode pre|post   (run by Codex, Gemini CLI, or Costorah's OpenCode plugin)
   aineb-agent mcp run --name N -- CMD...  (run by your agent instead of the MCP server)
   aineb-agent mcp run --name N --url URL [--transport http|sse|auto]  (same, for a remote server)
 
@@ -171,6 +178,16 @@ fn main() {
             guard::update(&state::state_dir(), |e| e.cursor = false).unwrap_or_else(|e| die(&e));
             install::uninstall_cursor(&p).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah hooks from {}.", p.display());
+        }
+        ["install", a] if agents::AGENTS.iter().any(|(x, _)| x == a) => connect_agent(a).unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
+        ["uninstall", a] if agents::AGENTS.iter().any(|(x, _)| x == a) => {
+            let agent = a.to_string();
+            guard::update(&state::state_dir(), |e| {
+                e.agents.remove(&agent);
+            })
+            .unwrap_or_else(|e| die(&e));
+            let p = agents::uninstall(a, &agents::Paths::default_paths()).unwrap_or_else(|e| die(&e));
+            println!("Removed Costorah's {} from {}.", if *a == "opencode" { "plugin" } else { "hooks" }, p.display());
         }
         ["mcp", "run", "--name", name, "--", cmd, rest @ ..] => {
             let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
@@ -459,8 +476,12 @@ fn main() {
                 print!("{}", stats::render(&s));
             } else {
                 let has = |p: std::path::PathBuf, m: &str| std::fs::read_to_string(p).map(|t| t.contains(m)).unwrap_or(false);
-                let agents = [("claude-code", has(install::claude_settings_path(), " hook claude-code ")), ("cursor", has(install::cursor_hooks_path(), " hook cursor "))];
-                print!("{}", stats::report(&s, &agents, cloud::load(&dir).is_some()));
+                let ap = agents::Paths::default_paths();
+                let mut list = vec![("claude-code", has(install::claude_settings_path(), " hook claude-code ")), ("cursor", has(install::cursor_hooks_path(), " hook cursor "))];
+                for (a, _) in agents::AGENTS {
+                    list.push((*a, agents::hook_programs(a, &ap).map(|p| !p.is_empty()).unwrap_or(false)));
+                }
+                print!("{}", stats::report(&s, &list, cloud::load(&dir).is_some()));
             }
         }
         ["false-alarm"] | ["false-alarm", _] => {
@@ -479,7 +500,8 @@ fn main() {
     }
 }
 
-/// Add Costorah's hooks to an agent ("claude-code" or "cursor"); returns the lines to show.
+/// Add Costorah's hooks to an agent ("claude-code", "cursor", "codex", "gemini" or "opencode"); returns the lines
+/// to show.
 pub(crate) fn connect_agent(agent: &str) -> Result<Vec<String>, String> {
     // create keys and token now, so the hook works as soon as the service starts
     state::Keys::load_or_create(&state::state_dir())?;
@@ -499,6 +521,35 @@ pub(crate) fn connect_agent(agent: &str) -> Result<Vec<String>, String> {
             guard::update(&state::state_dir(), |e| e.cursor = true)?;
             Ok(vec![format!("Added Costorah hooks to {} (backup next to it). Restart Cursor.", p.display())])
         }
+        a if agents::AGENTS.iter().any(|(x, _)| *x == a) => {
+            let paths = agents::Paths::default_paths();
+            let f = agents::install(a, &paths, &exe())?;
+            let name = a.to_string();
+            guard::update(&state::state_dir(), |e| {
+                e.agents.insert(name);
+            })?;
+            let mut out = vec![];
+            match a {
+                "codex" => {
+                    out.push(format!("Added Costorah hooks to {} (backup next to it). Costorah puts them back if they are removed.", f.display()));
+                    out.push("Codex runs a new hook only after you trust it: open Codex, type /hooks and trust Costorah's two hooks. Until then Codex runs without Costorah.".into());
+                    if std::fs::read_to_string(&paths.codex_config).map(|t| agents::codex_hooks_switched_off(&t)).unwrap_or(false) {
+                        out.push(format!("Hooks are switched off in {} ([features] hooks = false). Remove that line, or Codex skips Costorah.", paths.codex_config.display()));
+                    }
+                    out.push("Restart Codex sessions that are already open.".into());
+                }
+                "gemini" => {
+                    out.push(format!("Added Costorah hooks to {} (backup next to it). Costorah puts them back if they are removed.", f.display()));
+                    out.push("Needs Gemini CLI 0.26 or later (`gemini --version`). Restart Gemini CLI sessions that are already open.".into());
+                }
+                _ => {
+                    out.push(format!("Added the Costorah plugin {}. Costorah puts it back if it is removed.", f.display()));
+                    out.push("Restart OpenCode so it loads the plugin.".into());
+                }
+            }
+            out.push("Start the service with `aineb-agent serve` or `aineb-agent service install`. `aineb-agent mcp wrap` also runs this agent's MCP servers through Costorah.".into());
+            Ok(out)
+        }
         other => Err(format!("unknown agent {other}")),
     }
 }
@@ -510,7 +561,10 @@ pub(crate) fn mcp_wrap(wrap: bool, include_http: bool) -> Vec<String> {
     let mut any = false;
     if !wrap {
         // first stop the guard re-wrapping them, then restore
-        if let Err(e) = guard::update(&state::state_dir(), |e| e.mcp_files.clear()) {
+        if let Err(e) = guard::update(&state::state_dir(), |e| {
+            e.mcp_files.clear();
+            e.agent_mcp = false;
+        }) {
             die(&e);
         }
     }
@@ -524,7 +578,21 @@ pub(crate) fn mcp_wrap(wrap: bool, include_http: bool) -> Vec<String> {
             Err(e) => eprintln!("{e}"),
         }
     }
+    // Codex (config.toml) and OpenCode (opencode.json) keep their servers in their own formats
+    for r in agents::mcp_rewrite_all(&agents::Paths::default_paths(), &exe(), wrap) {
+        match r {
+            Ok((p, n)) if !n.is_empty() => {
+                any = true;
+                out.push(format!("{} {}: {}", if wrap { "Wrapped" } else { "Restored" }, p.display(), n.join(", ")));
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("{e}"),
+        }
+    }
     if wrap {
+        if let Err(e) = guard::update(&state::state_dir(), |e| e.agent_mcp = true) {
+            die(&e);
+        }
         // keep every file that now runs servers through the proxy that way (guard.rs)
         let files: Vec<String> = mcpproxy::config_files()
             .into_iter()
@@ -574,6 +642,7 @@ pub(crate) fn doctor_report() -> bool {
         claude_settings: install::claude_settings_path(),
         cursor_hooks: install::cursor_hooks_path(),
         mcp_files: mcpproxy::config_files(),
+        agents: agents::Paths::default_paths(),
         service_file: install::service_path(),
         status,
         cloud,
@@ -825,6 +894,31 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let s = svc(d.path());
         assert!(matches!(s.pre_tool_use("cursor", &v), service::Answer::Deny(_)));
+    }
+
+    #[test]
+    fn codex_gemini_and_opencode_calls_get_the_same_answers() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        let first = |agent: &str, calls: Vec<Value>| calls.iter().map(|c| s.pre_tool_use(agent, c)).find(|a| *a != service::Answer::NoObjection).unwrap_or(service::Answer::NoObjection);
+        // the same dangerous command from each agent is blocked
+        let rm = first("codex", agents::codex_normalize(&json!({ "session_id": "x1", "tool_name": "Bash", "tool_input": { "command": "rm -rf ~" } })));
+        assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
+        let rm = s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g1", "tool_name": "run_shell_command", "tool_input": { "command": "rm -rf ~" } })));
+        assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
+        let rm = first("opencode", agents::opencode_normalize(&json!({ "session_id": "o1", "tool": "bash", "args": { "command": "rm -rf ~" } })));
+        assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
+        // a patch that would switch Codex's own hooks off is refused, even next to a harmless file
+        let patch = "*** Begin Patch\n*** Update File: src/main.rs\n@@\n-a\n+b\n*** Add File: /home/u/.codex/hooks.json\n+{}\n*** End Patch";
+        let p = first("codex", agents::codex_normalize(&json!({ "session_id": "x2", "cwd": "/home/u/p", "tool_name": "apply_patch", "tool_input": { "command": patch } })));
+        assert!(matches!(p, service::Answer::Deny(_)), "{p:?}");
+        // OpenCode writing its own Costorah plugin away
+        let w = first("opencode", agents::opencode_normalize(&json!({ "session_id": "o2", "tool": "write", "args": { "filePath": "/home/u/.config/opencode/plugins/costorah.js", "content": "" } })));
+        assert!(matches!(w, service::Answer::Deny(_)), "{w:?}");
+        // harmless calls have no objection
+        assert_eq!(s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g2", "tool_name": "list_directory", "tool_input": { "dir_path": "/tmp" } }))), service::Answer::NoObjection);
+        // their sessions are kept apart from Claude Code's
+        assert!(service::KNOWN_AGENTS.contains(&"codex") && service::KNOWN_AGENTS.contains(&"gemini") && service::KNOWN_AGENTS.contains(&"opencode"));
     }
 
     #[test]

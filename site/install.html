@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install · Costorah Personal</title>
-  <meta name="description" content="Install Costorah Personal on macOS or Linux, connect Claude Code or Cursor, add your phone for approvals, or run your own cloud.">
+  <meta name="description" content="Install Costorah Personal on macOS or Linux, connect Claude Code, Cursor, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
   <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Install · Costorah Personal">
-  <meta property="og:description" content="Install Costorah Personal on macOS or Linux, connect Claude Code or Cursor, add your phone for approvals, or run your own cloud.">
+  <meta property="og:description" content="Install Costorah Personal on macOS or Linux, connect Claude Code, Cursor, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -77,7 +77,9 @@
 <pre class="code" tabindex="0"><code>curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh</code></pre>
           Or, if you have Node.js (Claude Code users do):
 <pre class="code" tabindex="0"><code>npx costorah</code></pre>
-          Setup finds Claude Code and Cursor, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
+          Setup finds Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
+        <li><strong>Using Codex CLI?</strong> Codex runs a new hook only after you trust it: open Codex, type <code>/hooks</code> and trust Costorah's two hooks. Gemini CLI needs version 0.26 or later; OpenCode loads Costorah's plugin when it starts. Codex, Gemini CLI and OpenCode can't ask you in their own window, so a call Costorah would ask about waits for your phone or the dashboard and is refused if nobody answers.
+<pre class="code" tabindex="0"><code>aineb-agent install codex      # or: gemini, opencode</code></pre></li>
         <li><strong>Your rules, from the terminal.</strong> <code>aineb-agent rules</code> lists them and where the file is; <code>aineb-agent check</code> shows how Costorah would answer a command without running it.
 <pre class="code" tabindex="0"><code>aineb-agent rules add ask Bash --starts-with 'git push'
 aineb-agent check 'git push --force origin main'</code></pre></li>

@@ -48,7 +48,7 @@
   <section class="wrap grid g-wide">
     <div class="card">
       <h2>The hook</h2>
-      <p class="muted">Claude Code asks a hook before every tool call: every shell command, file edit, web fetch and MCP tool. Cursor asks before shell commands, MCP tools and file reads. <code>aineb-agent install claude-code</code> (or <code>install cursor</code>) points that hook at the Costorah service running on your laptop.</p>
+      <p class="muted">Claude Code asks a hook before every tool call: every shell command, file edit, web fetch and MCP tool. Cursor asks before shell commands, MCP tools and file reads. Codex CLI and Gemini CLI ask before every tool call too, and OpenCode does through a small Costorah plugin. <code>aineb-agent install claude-code</code> (or <code>cursor</code>, <code>codex</code>, <code>gemini</code>, <code>opencode</code>) points that hook at the Costorah service running on your laptop. Codex, Gemini CLI and OpenCode can't ask you themselves, so when Costorah wants your OK they wait for your phone or the dashboard, and the call is refused if nobody answers.</p>
       <p class="muted">The service answers in one of three ways: no objection, ask, or block. When it has no objection it says nothing, and your agent's own permission settings stay in charge.</p>
       <p class="muted">When it asks or blocks, it tells the agent why in plain words, so the agent can explain it to you or pick a safer way.</p>
     </div>
@@ -70,7 +70,7 @@
   <section class="wrap block">
     <div class="card">
       <h2>Agents without hooks</h2>
-      <p class="muted">Anything that talks to MCP servers, such as Claude Desktop, can go through Costorah's MCP proxy instead. <code>aineb-agent mcp wrap</code> puts each MCP server in your Claude Code, Cursor and Claude Desktop settings behind the proxy, and <code>aineb-agent mcp unwrap</code> puts them back. The proxy checks each tool call the same way, and pins each server's tool descriptions the first time it sees them. Remote MCP servers that use an API key are wrapped too. If Costorah isn't running, the proxy refuses tool calls rather than letting them through.</p>
+      <p class="muted">Anything that talks to MCP servers, such as Claude Desktop, can go through Costorah's MCP proxy instead. <code>aineb-agent mcp wrap</code> puts each MCP server in your Claude Code, Cursor, Claude Desktop, Codex CLI, Gemini CLI and OpenCode settings behind the proxy, and <code>aineb-agent mcp unwrap</code> puts them back. The proxy checks each tool call the same way, and pins each server's tool descriptions the first time it sees them. Remote MCP servers that use an API key are wrapped too. If Costorah isn't running, the proxy refuses tool calls rather than letting them through.</p>
     </div>
   </section>
 
@@ -173,7 +173,7 @@
     </div>
     <div class="card lime">
       <h2>Try it on your laptop</h2>
-      <p>No account needed. Build it, connect Claude Code or Cursor, and keep working as usual.</p>
+      <p>No account needed. Build it, connect your agent, and keep working as usual.</p>
       <div class="btns"><a class="btn btn-dark" href="/install">Install it</a></div>
     </div>
   </section>

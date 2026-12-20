@@ -37,7 +37,7 @@ public struct GuardPolicy: Codable, Equatable {
         guardedExecutables: ["claude", "cursor-agent"],
         childGuardApps: ["/Cursor.app/", "/Claude.app/"],
         guardedNodeArgs: ["@anthropic-ai/claude-code", "claude-code/cli"],
-        protectedSuffixes: [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json"],
+        protectedSuffixes: [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json", ".codex/hooks.json", ".config/opencode/plugins/costorah.js"],
         protectedPrefixes: ["~/Library/Application Support/Costorah", "~/Library/Application Support/Claude/claude_desktop_config.json", "~/Library/LaunchAgents/com.costorah.agent.plist", "/usr/local/bin/aineb-agent", "/opt/homebrew/bin/aineb-agent", "/Library/Application Support/Costorah"],
         hiddenPrefixes: ["~/Library/Application Support/Costorah/secrets.json", "~/Library/Application Support/Costorah/device.key"],
         servicePort: 7460

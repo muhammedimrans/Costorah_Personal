@@ -602,10 +602,12 @@ pub fn unwrap_servers(servers: &mut serde_json::Map<String, Value>) -> Vec<Strin
     done
 }
 
-/// MCP config files this tool knows how to wrap: Claude Code (user), Claude Desktop, Cursor (user).
+/// MCP config files in the `mcpServers` JSON shape this tool knows how to wrap: Claude Code (user), Claude Desktop,
+/// Cursor (user), Gemini CLI (user, ~/.gemini/settings.json). Codex's config.toml and OpenCode's opencode.json have
+/// their own formats (agents.rs).
 pub fn config_files() -> Vec<std::path::PathBuf> {
     let h = state::home();
-    let mut v = vec![h.join(".claude.json"), h.join(".cursor/mcp.json")];
+    let mut v = vec![h.join(".claude.json"), h.join(".cursor/mcp.json"), h.join(".gemini/settings.json")];
     if cfg!(target_os = "macos") {
         v.push(h.join("Library/Application Support/Claude/claude_desktop_config.json"));
     } else {
