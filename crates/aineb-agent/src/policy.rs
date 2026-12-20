@@ -81,6 +81,11 @@ impl Protected {
         if slashed.contains(&self.state_dir.to_ascii_lowercase().replace('\\', "/")) {
             return true;
         }
+        // a Windows path written as the rules see it (~/AppData/Local/Costorah)
+        let normalized = windows_normalize(&self.state_dir).to_ascii_lowercase();
+        if normalized.starts_with('~') && slashed.contains(&normalized) {
+            return true;
+        }
         // Windows spellings: %LOCALAPPDATA%\Costorah, $env:LOCALAPPDATA\Costorah, ...\AppData\Local\Costorah
         for f in ["appdata/local/costorah", "%localappdata%/costorah", "$env:localappdata/costorah", "${env:localappdata}/costorah"] {
             if slashed.contains(f) {

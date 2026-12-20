@@ -250,6 +250,11 @@ mod tests {
     #[test]
     fn release_scripts_make_signatures_this_code_accepts() {
         use std::process::Command;
+        // the release scripts run on the Linux release runner (and macOS); Git Bash on Windows is not their target
+        if cfg!(windows) {
+            eprintln!("skipped: release scripts are not run on Windows");
+            return;
+        }
         let ok = Command::new("openssl").arg("version").output().map(|o| String::from_utf8_lossy(&o.stdout).starts_with("OpenSSL 3") || String::from_utf8_lossy(&o.stdout).starts_with("OpenSSL 1.1.1")).unwrap_or(false);
         if !ok {
             eprintln!("skipped: no OpenSSL with Ed25519 here");

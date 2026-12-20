@@ -677,6 +677,12 @@ mod tests {
 
     #[test]
     fn start_commands_per_os() {
+        if cfg!(windows) {
+            let w = start_commands(false, Path::new(r"C:\u\costorah-agent-task.xml"), "");
+            assert_eq!(w[0], ["schtasks", "/Create", "/TN", "Costorah\\Agent", "/XML", r"C:\u\costorah-agent-task.xml", "/F"]);
+            assert_eq!(w[1], ["schtasks", "/Run", "/TN", "Costorah\\Agent"]);
+            return;
+        }
         let mac = start_commands(true, Path::new("/u/Library/LaunchAgents/com.costorah.agent.plist"), "501");
         assert_eq!(mac[0], ["launchctl", "bootout", "gui/501", "/u/Library/LaunchAgents/com.costorah.agent.plist"]);
         assert_eq!(mac[1][1], "bootstrap");
