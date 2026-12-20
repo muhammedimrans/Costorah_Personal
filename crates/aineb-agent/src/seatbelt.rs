@@ -399,7 +399,8 @@ mod mac {
     }
 }
 
-#[cfg(test)]
+// The profile is macOS-only and its paths use /, so these tests run on Unix only.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
