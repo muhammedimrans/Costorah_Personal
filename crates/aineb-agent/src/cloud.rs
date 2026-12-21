@@ -14,7 +14,14 @@
 //!   cloud-policy.json   the last signed policy, as received
 //!   cloud-rules.json    its rules, in the `rules.json` format
 //!   cloud-limits.json   its spending limits, in the `limits.json` format
-//!   cloud-approvers.json the account's passkey public keys, whose signatures approve a call from the phone (Phase 4)
+//!   cloud-approvers.json the account's passkey public keys as the cloud last offered them (Phase 4)
+//!   approvers-trusted.json the passkeys this laptop itself trusts to approve. The cloud cannot add to it: a passkey
+//!                       the cloud offers counts only once it is in this file, which happens when (a) the laptop is
+//!                       connected (`aineb-agent login`: the passkeys on the account at that moment, while the person
+//!                       is at the laptop approving it), (b) the person confirms it on this laptop (`aineb-agent
+//!                       approvers confirm FINGERPRINT` or the dashboard), or (c) a passkey this laptop already trusts
+//!                       signed a vouch for it (`passkey::endorse_challenge`). So someone who takes over the cloud
+//!                       server, its database and its signing key still cannot add an approver of their own.
 //!
 //! Nothing about prompts, files, tool calls or the audit log is ever sent.
 
@@ -42,6 +49,10 @@ pub struct Enrollment {
     /// the last remote kill switch state applied (Phase 4)
     #[serde(default)]
     pub kill_seq: i64,
+    /// the passkeys on the account were pinned in approvers-trusted.json (at login, or once after updating from a
+    /// version without pinning)
+    #[serde(default)]
+    pub approvers_pinned: bool,
 }
 
 pub fn path(dir: &Path) -> std::path::PathBuf {
@@ -201,6 +212,7 @@ pub fn login(dir: &Path, o: &LoginOptions, say: &mut dyn FnMut(&str)) -> Result<
                 policy_version: 0,
                 enrolled_at: crate::service::now(),
                 kill_seq: 0,
+                approvers_pinned: false,
             };
             if e.device_id.is_empty() || e.account_id.is_empty() {
                 return Err("the cloud's answer was incomplete".into());
@@ -221,7 +233,7 @@ pub fn login(dir: &Path, o: &LoginOptions, say: &mut dyn FnMut(&str)) -> Result<
 /// Forget the enrolment and the synced rules. The laptop keeps all its local protection.
 pub fn logout(dir: &Path) -> Result<bool, String> {
     let had = path(dir).exists();
-    for f in ["cloud.json", "cloud-policy.json", "cloud-rules.json", "cloud-limits.json", "cloud-approvers.json"] {
+    for f in ["cloud.json", "cloud-policy.json", "cloud-rules.json", "cloud-limits.json", "cloud-approvers.json", TRUSTED_FILE] {
         match std::fs::remove_file(dir.join(f)) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -251,6 +263,9 @@ pub fn apply_policy(dir: &Path, e: &mut Enrollment, sp: &Signed) -> Result<Synce
     if p.version < e.policy_version {
         return Err(format!("refusing an older policy (version {} after {})", p.version, e.policy_version));
     }
+    // updated from a version without pinning: the passkeys this laptop already used become the trusted set, before
+    // anything new from the cloud is looked at
+    ensure_pinned_in(dir, e)?;
     if p.version == e.policy_version && dir.join("cloud-rules.json").exists() {
         return Ok(Synced::Unchanged(p.version));
     }
@@ -263,6 +278,14 @@ pub fn apply_policy(dir: &Path, e: &mut Enrollment, sp: &Signed) -> Result<Synce
     state::write_private(&dir.join("cloud-rules.json"), rules.to_string().as_bytes()).map_err(|e| e.to_string())?;
     state::write_private(&dir.join("cloud-approvers.json"), &serde_json::to_vec_pretty(&p.approvers).unwrap()).map_err(|e| e.to_string())?;
     state::write_private(&dir.join("cloud-policy.json"), &serde_json::to_vec_pretty(sp).unwrap()).map_err(|e| e.to_string())?;
+    if !e.approvers_pinned {
+        // a new connection: the person is at this laptop and has just approved it with their passkey on the web,
+        // so the account's passkeys now are the ones they use (trust on first use, once, at login)
+        pin(dir, &p.approvers, "when this laptop was connected")?;
+        e.approvers_pinned = true;
+    } else {
+        accept_endorsed(dir, &e.account_id)?;
+    }
     e.policy_version = p.version;
     save(dir, e)?;
     Ok(Synced::Applied(p.version))
@@ -291,9 +314,140 @@ pub fn heartbeat(dir: &Path, keys: &Keys) -> Result<Value, String> {
 
 // ---------- Phase 4: phone approvals and the remote kill switch ----------
 
-/// The passkeys whose signatures this laptop accepts (from the last signed policy).
-pub fn approvers(dir: &Path) -> Vec<ApproverKey> {
+pub const TRUSTED_FILE: &str = "approvers-trusted.json";
+
+/// A passkey this laptop trusts to approve, and how it came to be trusted.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Trusted {
+    pub key: ApproverKey,
+    pub since: u64,
+    pub how: String,
+}
+
+/// The passkeys the cloud offers in the last signed policy (trusted here or not).
+pub fn offered(dir: &Path) -> Vec<ApproverKey> {
     std::fs::read(dir.join("cloud-approvers.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// The passkeys this laptop itself has accepted.
+pub fn trusted(dir: &Path) -> Vec<Trusted> {
+    std::fs::read(dir.join(TRUSTED_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_trusted(dir: &Path, t: &[Trusted]) -> Result<(), String> {
+    state::write_private(&dir.join(TRUSTED_FILE), &serde_json::to_vec_pretty(t).unwrap()).map_err(|e| e.to_string())
+}
+
+fn is_trusted(t: &[Trusted], k: &ApproverKey) -> bool {
+    t.iter().any(|x| x.key.same_key(k))
+}
+
+/// Add keys to the trusted set (those not there yet). Endorsements are not kept: trust is the laptop's own record.
+fn pin(dir: &Path, keys: &[ApproverKey], how: &str) -> Result<Vec<ApproverKey>, String> {
+    let mut t = trusted(dir);
+    let mut added = vec![];
+    for k in keys {
+        if !is_trusted(&t, k) {
+            let key = ApproverKey { endorsement: None, ..k.clone() };
+            t.push(Trusted { key: key.clone(), since: crate::service::now(), how: how.into() });
+            added.push(key);
+        }
+    }
+    // written even when empty, so "nothing trusted yet" is recorded and not mistaken for an older install
+    save_trusted(dir, &t)?;
+    Ok(added)
+}
+
+fn ensure_pinned_in(dir: &Path, e: &mut Enrollment) -> Result<(), String> {
+    if e.approvers_pinned || !dir.join("cloud-approvers.json").exists() {
+        return Ok(());
+    }
+    pin(dir, &offered(dir), "already in use before this laptop pinned its passkeys")?;
+    e.approvers_pinned = true;
+    save(dir, e)
+}
+
+/// After updating from a version without pinning: trust the passkeys this laptop already accepted (the last signed
+/// policy on disk), so phone approvals keep working. Called when the service starts and before each policy.
+pub fn ensure_pinned(dir: &Path) -> Result<(), String> {
+    match load(dir) {
+        Some(mut e) => ensure_pinned_in(dir, &mut e),
+        None => Ok(()),
+    }
+}
+
+/// Trust offered passkeys that an already trusted (and still offered) passkey vouched for. Repeats, so a chain of
+/// vouches in one policy is followed. Returns the newly trusted keys.
+fn accept_endorsed(dir: &Path, account: &str) -> Result<Vec<ApproverKey>, String> {
+    let Some(e) = load(dir) else { return Ok(vec![]) };
+    let (rp_id, origin) = rp(&e);
+    let mut added = vec![];
+    loop {
+        let current = approvers(dir);
+        let t = trusted(dir);
+        let mut got = None;
+        for k in offered(dir).iter().filter(|k| !is_trusted(&t, k)) {
+            let Some(a) = &k.endorsement else { continue };
+            if let Ok(by) = passkey::verify(&current, &rp_id, &origin, &passkey::endorse_challenge(account, k), a) {
+                let name = current.iter().find(|c| c.cred_id == by).map(|c| c.name.clone()).unwrap_or_default();
+                got = Some((k.clone(), format!("vouched for by your passkey \"{name}\"")));
+                break;
+            }
+        }
+        match got {
+            Some((k, how)) => added.extend(pin(dir, &[k], &how)?),
+            None => return Ok(added),
+        }
+    }
+}
+
+/// The passkeys whose signatures this laptop accepts: offered by the cloud (so removing one on the web takes it away
+/// here too) and trusted by this laptop (so adding one on the web alone is not enough).
+pub fn approvers(dir: &Path) -> Vec<ApproverKey> {
+    let t = trusted(dir);
+    offered(dir).into_iter().filter(|k| is_trusted(&t, k)).map(|k| ApproverKey { endorsement: None, ..k }).collect()
+}
+
+/// Passkeys on the account that this laptop does not trust yet: the person confirms them here, after checking that
+/// the fingerprint is the one the web page shows for a passkey they added themselves.
+pub fn waiting_approvers(dir: &Path) -> Vec<ApproverKey> {
+    let t = trusted(dir);
+    offered(dir).into_iter().filter(|k| !is_trusted(&t, k)).collect()
+}
+
+/// Trust a waiting passkey, named by its fingerprint. Only for the person at this laptop: the command and the local
+/// API route are refused to agents.
+pub fn confirm_approver(dir: &Path, fingerprint: &str) -> Result<ApproverKey, String> {
+    let w = waiting_approvers(dir);
+    let mut hits = w.iter().filter(|k| passkey::same_fingerprint(&k.fingerprint(), fingerprint));
+    let k = hits.next().ok_or_else(|| {
+        if approvers(dir).iter().any(|k| passkey::same_fingerprint(&k.fingerprint(), fingerprint)) {
+            "this passkey is already trusted here".to_string()
+        } else {
+            format!("no passkey with fingerprint {fingerprint} is waiting (`aineb-agent approvers` lists them)")
+        }
+    })?;
+    if hits.next().is_some() {
+        return Err("two waiting passkeys share this fingerprint; not choosing between them".into());
+    }
+    pin(dir, std::slice::from_ref(k), "confirmed on this laptop")?;
+    Ok(ApproverKey { endorsement: None, ..k.clone() })
+}
+
+/// Stop trusting a passkey here (it can still sign in on the web; approvals from it are refused on this laptop).
+pub fn forget_approver(dir: &Path, fingerprint: &str) -> Result<ApproverKey, String> {
+    let mut t = trusted(dir);
+    let i = t.iter().position(|x| passkey::same_fingerprint(&x.key.fingerprint(), fingerprint)).ok_or_else(|| format!("no trusted passkey with fingerprint {fingerprint}"))?;
+    let gone = t.remove(i);
+    save_trusted(dir, &t)?;
+    Ok(gone.key)
+}
+
+/// Why an approval from the phone does not count here, in words for the person.
+fn untrusted_signer(dir: &Path, cred: &str) -> Option<String> {
+    waiting_approvers(dir).into_iter().find(|k| k.cred_id == cred).map(|k| {
+        format!("it was signed with the passkey \"{}\" ({}), which this laptop has not confirmed; check it was you who added it, then run `aineb-agent approvers confirm {}`", k.name, k.fingerprint(), k.fingerprint())
+    })
 }
 
 /// (relying party id, web origin) of the cloud, for checking passkey assertions.
@@ -330,7 +484,11 @@ pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash
     let Some(e) = load(dir) else { return Phone::Off("not connected".into()) };
     let keyset = approvers(dir);
     if keyset.is_empty() {
-        return Phone::Off("no passkey on the account can approve".into());
+        return Phone::Off(if waiting_approvers(dir).is_empty() {
+            "no passkey on the account can approve".into()
+        } else {
+            "a passkey on your account is waiting for you to confirm it on this laptop (`aineb-agent approvers`)".into()
+        });
     }
     let mut b = [0u8; 12];
     rand::rngs::OsRng.fill_bytes(&mut b);
@@ -355,9 +513,10 @@ pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash
             match v["status"].as_str() {
                 Some("approved") => {
                     let (rp_id, origin) = rp(&e);
-                    let checked = serde_json::from_value::<Assertion>(v["assertion"].clone())
-                        .map_err(|_| "no passkey signature".to_string())
-                        .and_then(|a| passkey::verify(&keyset, &rp_id, &origin, &passkey::approval_challenge(&e.device_id, &id, action_hash_hex, "approve"), &a));
+                    let checked = serde_json::from_value::<Assertion>(v["assertion"].clone()).map_err(|_| "no passkey signature".to_string()).and_then(|a| {
+                        passkey::verify(&keyset, &rp_id, &origin, &passkey::approval_challenge(&e.device_id, &id, action_hash_hex, "approve"), &a)
+                            .map_err(|why| untrusted_signer(dir, &a.cred_id).unwrap_or(why))
+                    });
                     return match checked {
                         Ok(cred) => Phone::Approved(cred),
                         Err(why) => Phone::Off(format!("the approval from the cloud did not check out ({why})")),
@@ -440,6 +599,7 @@ mod tests {
             policy_version: 0,
             enrolled_at: 0,
             kill_seq: 0,
+            approvers_pinned: false,
         }
     }
     fn policy(k: &SigningKey, version: i64, account: &str, rules: Value) -> Signed {
@@ -537,7 +697,13 @@ mod tests {
         st.add_approver_for_test("khan@example.com", &pk.key()).unwrap();
         assert!(events(d.path(), &keys, 0).unwrap().policy_changed);
         assert!(matches!(sync(d.path(), &keys).unwrap(), Synced::Applied(_)));
+        // added after this laptop was connected: offered by the cloud, but not trusted until confirmed here
+        assert!(approvers(d.path()).is_empty());
+        assert_eq!(waiting_approvers(d.path()).len(), 1);
+        let fp = pk.key().fingerprint();
+        assert_eq!(confirm_approver(d.path(), &fp).unwrap().cred_id, pk.cred_id);
         assert_eq!(approvers(d.path()).len(), 1);
+        assert!(confirm_approver(d.path(), &fp).unwrap_err().contains("already trusted"));
         let account = st.account_for_test("khan@example.com").unwrap();
         let e = load(d.path()).unwrap();
         let (rp_id, web) = rp(&e);
@@ -645,6 +811,7 @@ mod tests {
         save(d.path(), &e).unwrap();
         let pk = aineb_core::passkey::TestPasskey::new(9);
         std::fs::write(d.path().join("cloud-approvers.json"), serde_json::to_vec(&vec![pk.key()]).unwrap()).unwrap();
+        pin(d.path(), &[pk.key()], "test").unwrap();
         let sig = |on: bool, seq: i64| {
             let p = KillPayload { v: 1, account: "acc_1".into(), on, seq, issued_at: 0 };
             serde_json::to_value(Signed::new(&k, "kill", &serde_json::to_vec(&p).unwrap())).unwrap()
@@ -659,5 +826,108 @@ mod tests {
         let p = KillPayload { v: 1, account: "acc_1".into(), on: true, seq: 1, issued_at: 0 };
         let forged = serde_json::to_value(Signed::new(&evil, "kill", &serde_json::to_vec(&p).unwrap())).unwrap();
         assert!(check_kill(d.path(), &e, &json!({ "signed": forged })).is_err(), "not the pinned cloud key");
+    }
+
+    fn policy_with(k: &SigningKey, version: i64, approvers: Vec<ApproverKey>) -> Signed {
+        let p = PolicyPayload { v: 1, account: "acc_1".into(), device: "dev_1".into(), version, issued_at: 0, rules: vec![], limits: vec![], approvers };
+        Signed::new(k, "policy", &serde_json::to_vec(&p).unwrap())
+    }
+
+    /// The cloud (or someone who took it over, signing key and all) adds a passkey: it is offered, never trusted on
+    /// its own, and an approval or a kill "off" signed with it does not count. The person confirms it here, or a
+    /// passkey this laptop already trusts vouches for it.
+    #[test]
+    fn a_passkey_added_in_the_cloud_needs_the_laptop_or_a_trusted_vouch() {
+        use aineb_core::passkey::{endorse_challenge, TestPasskey};
+        let d = tempfile::tempdir().unwrap();
+        let k = SigningKey::from_bytes(&[3u8; 32]);
+        let mut e = enr(&k);
+        save(d.path(), &e).unwrap();
+        let (rp, origin) = ("cloud.example", "https://cloud.example");
+        let phone = TestPasskey::new(1);
+        // connecting the laptop pins the passkeys on the account at that moment
+        apply_policy(d.path(), &mut e, &policy_with(&k, 1, vec![phone.key()])).unwrap();
+        assert!(e.approvers_pinned);
+        assert_eq!(approvers(d.path()), vec![phone.key()]);
+        assert_eq!(trusted(d.path())[0].how, "when this laptop was connected");
+
+        // an intruder's passkey arrives in a validly signed policy
+        let evil = TestPasskey::new(2);
+        apply_policy(d.path(), &mut e, &policy_with(&k, 2, vec![phone.key(), evil.key()])).unwrap();
+        assert_eq!(approvers(d.path()), vec![phone.key()], "not trusted");
+        assert_eq!(waiting_approvers(d.path()), vec![evil.key()]);
+        let kill_off = evil.sign(rp, origin, &aineb_core::passkey::kill_off_challenge("acc_1", 1), 0x05);
+        assert!(passkey::verify(&approvers(d.path()), rp, origin, &aineb_core::passkey::kill_off_challenge("acc_1", 1), &kill_off).is_err());
+        assert!(untrusted_signer(d.path(), &evil.cred_id).unwrap().contains("has not confirmed"));
+
+        // it vouches for itself, or swaps its key under the trusted passkey's credential id: still not trusted
+        let mut selfie = evil.key();
+        selfie.endorsement = Some(evil.sign(rp, origin, &endorse_challenge("acc_1", &evil.key()), 0x05));
+        let mut swapped = evil.key();
+        swapped.cred_id = phone.cred_id.clone();
+        apply_policy(d.path(), &mut e, &policy_with(&k, 3, vec![phone.key(), selfie, swapped.clone()])).unwrap();
+        assert_eq!(approvers(d.path()), vec![phone.key()]);
+        assert_eq!(waiting_approvers(d.path()).len(), 2);
+        // a vouch the trusted passkey made for another account does not carry over either
+        let mut wrong_acc = evil.key();
+        wrong_acc.endorsement = Some(phone.sign(rp, origin, &endorse_challenge("acc_2", &evil.key()), 0x05));
+        apply_policy(d.path(), &mut e, &policy_with(&k, 4, vec![phone.key(), wrong_acc])).unwrap();
+        assert_eq!(approvers(d.path()), vec![phone.key()]);
+
+        // the person's own new passkey, vouched for by the trusted one, and a third vouched for by that new one
+        let laptop_key = TestPasskey::new(3);
+        let third = TestPasskey::new(4);
+        let mut lk = laptop_key.key();
+        lk.endorsement = Some(phone.sign(rp, origin, &endorse_challenge("acc_1", &laptop_key.key()), 0x05));
+        let mut tk = third.key();
+        tk.endorsement = Some(laptop_key.sign(rp, origin, &endorse_challenge("acc_1", &third.key()), 0x05));
+        apply_policy(d.path(), &mut e, &policy_with(&k, 5, vec![phone.key(), tk, lk, evil.key()])).unwrap();
+        assert_eq!(approvers(d.path()).len(), 3, "the chain of vouches is followed");
+        assert!(trusted(d.path()).iter().any(|t| t.how.contains("vouched for")));
+        assert_eq!(waiting_approvers(d.path()), vec![evil.key()]);
+
+        // removing a passkey on the web takes it away here too; confirming the intruder's needs the person
+        apply_policy(d.path(), &mut e, &policy_with(&k, 6, vec![phone.key(), evil.key()])).unwrap();
+        assert_eq!(approvers(d.path()), vec![phone.key()]);
+        assert!(confirm_approver(d.path(), "0000-0000-0000-0000").unwrap_err().contains("no passkey"));
+        confirm_approver(d.path(), &evil.key().fingerprint()).unwrap();
+        assert_eq!(approvers(d.path()).len(), 2);
+        forget_approver(d.path(), &evil.key().fingerprint()).unwrap();
+        assert_eq!(approvers(d.path()), vec![phone.key()]);
+        assert!(logout(d.path()).unwrap());
+        assert!(!d.path().join(TRUSTED_FILE).exists());
+    }
+
+    /// Updating from a version without pinning keeps the passkeys already in use, and nothing that arrives later.
+    #[test]
+    fn updating_pins_the_passkeys_already_in_use() {
+        use aineb_core::passkey::TestPasskey;
+        let d = tempfile::tempdir().unwrap();
+        let k = SigningKey::from_bytes(&[3u8; 32]);
+        let phone = TestPasskey::new(1);
+        let mut e = enr(&k);
+        e.policy_version = 4;
+        // what an older aineb-agent left on disk
+        let old = serde_json::to_value(&e).unwrap();
+        let mut old = old.as_object().unwrap().clone();
+        old.remove("approvers_pinned");
+        state::write_private(&path(d.path()), &serde_json::to_vec(&old).unwrap()).unwrap();
+        std::fs::write(d.path().join("cloud-approvers.json"), serde_json::to_vec(&vec![phone.key()]).unwrap()).unwrap();
+        std::fs::write(d.path().join("cloud-rules.json"), b"{\"rules\":[]}").unwrap();
+        let mut e = load(d.path()).unwrap();
+        assert!(!e.approvers_pinned);
+        // a newer policy with an extra passkey arrives before the service ran the update step
+        let evil = TestPasskey::new(2);
+        apply_policy(d.path(), &mut e, &policy_with(&k, 5, vec![phone.key(), evil.key()])).unwrap();
+        assert_eq!(approvers(d.path()), vec![phone.key()]);
+        assert_eq!(waiting_approvers(d.path()), vec![evil.key()]);
+        assert!(load(d.path()).unwrap().approvers_pinned);
+        // the same, through the service's start-up step, with an unchanged policy
+        let d2 = tempfile::tempdir().unwrap();
+        state::write_private(&path(d2.path()), &serde_json::to_vec(&old).unwrap()).unwrap();
+        std::fs::write(d2.path().join("cloud-approvers.json"), serde_json::to_vec(&vec![phone.key()]).unwrap()).unwrap();
+        ensure_pinned(d2.path()).unwrap();
+        assert_eq!(approvers(d2.path()), vec![phone.key()]);
+        assert_eq!(trusted(d2.path())[0].how, "already in use before this laptop pinned its passkeys");
     }
 }

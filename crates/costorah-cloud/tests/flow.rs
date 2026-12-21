@@ -678,3 +678,58 @@ async fn launch_can_sell_only_free_and_pro() {
     assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
     assert_eq!(t.post("/v1/billing/checkout", json!({ "plan": "pro" })).await.0, StatusCode::OK);
 }
+
+/// A passkey added on the web reaches laptops with a vouch signed by an older passkey of the account; it cannot vouch
+/// for itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_passkey_is_vouched_for_by_an_older_one() {
+    use aineb_core::passkey::{self, ApproverKey};
+    let mut t = T::new();
+    let mut a = soft();
+    t.signup("khan@example.com", &mut a).await;
+    let key = SigningKey::from_bytes(&[12u8; 32]);
+    let dev = t.enroll(&key, "work laptop").await;
+    let device = dev["device_id"].as_str().unwrap().to_string();
+
+    let mut b = soft();
+    let (s, v) = t.post("/v1/passkeys/start", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let ccr = serde_json::from_value(v["options"].clone()).unwrap();
+    let cred = b.do_registration(Url::parse(ORIGIN).unwrap(), ccr).unwrap();
+    let (s, v) = t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "second" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let new_id = v["cred_id"].as_str().unwrap().to_string();
+    let mail = t.mailer.last_to("khan@example.com").unwrap();
+    assert!(mail.contains("will not accept approvals from it until you confirm it"), "{mail}");
+
+    let (_, me) = t.get("/v1/me").await;
+    let list = me["passkeys"].as_array().unwrap();
+    let p = list.iter().find(|p| p["cred_id"] == new_id.as_str()).unwrap();
+    let old_id = list.iter().find(|p| p["cred_id"] != new_id.as_str()).unwrap()["cred_id"].as_str().unwrap().to_string();
+    assert_eq!(p["vouched"], false);
+    assert!(p["fingerprint"].as_str().unwrap().len() == 19);
+    let account = me["account"].as_str().unwrap().to_string();
+    let target = ApproverKey { cred_id: new_id.clone(), alg: p["alg"].as_str().unwrap().into(), key: p["key"].as_str().unwrap().into(), name: String::new(), endorsement: None };
+    assert_eq!(target.fingerprint(), p["fingerprint"].as_str().unwrap(), "the page shows what the laptop shows");
+
+    // the new passkey vouching for itself, or a vouch over another key, is refused
+    let selfie = assert_with(&mut b, &passkey::endorse_challenge(&account, &target), &[new_id.clone()]);
+    assert_eq!(t.post("/v1/passkeys/endorse", json!({ "cred_id": new_id, "assertion": selfie })).await.0, StatusCode::BAD_REQUEST);
+    let wrong = assert_with(&mut a, &passkey::endorse_challenge("acc_other", &target), &[old_id.clone()]);
+    assert_eq!(t.post("/v1/passkeys/endorse", json!({ "cred_id": new_id, "assertion": wrong })).await.0, StatusCode::FORBIDDEN);
+    let good = assert_with(&mut a, &passkey::endorse_challenge(&account, &target), &[old_id.clone()]);
+    let (s, v) = t.post("/v1/passkeys/endorse", json!({ "cred_id": new_id, "assertion": good })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (_, me) = t.get("/v1/me").await;
+    assert!(me["passkeys"].as_array().unwrap().iter().any(|p| p["cred_id"] == new_id.as_str() && p["vouched"] == true));
+
+    // the laptop gets the vouch inside the signed policy and checks it against the older passkey
+    let (s, v) = t.signed(&key, &device, "GET", "/v1/device/policy", None, &"e1".repeat(16)).await;
+    assert_eq!(s, StatusCode::OK);
+    let sp: Signed = serde_json::from_value(v).unwrap();
+    let pol: PolicyPayload = serde_json::from_slice(&sp.open(&t.st.server_pubkey(), "policy").unwrap()).unwrap();
+    let old = pol.approvers.iter().find(|k| k.cred_id == old_id).unwrap().clone();
+    let new = pol.approvers.iter().find(|k| k.cred_id == new_id).unwrap();
+    let vouch = new.endorsement.clone().expect("the vouch reaches the laptop");
+    assert!(passkey::verify(&[old], "localhost", ORIGIN, &passkey::endorse_challenge(&account, new), &vouch).is_ok());
+}

@@ -103,6 +103,8 @@ pub struct Service {
     waiting: Mutex<HashMap<String, Waiting>>,
     /// when the local dashboard last asked for waiting questions
     dashboard_seen: AtomicU64,
+    /// fingerprints of passkeys waiting for confirmation that were already written to the log
+    approvers_noted: Mutex<Vec<String>>,
 }
 
 /// Saved sessions older than this are dropped when the file is written.
@@ -183,7 +185,12 @@ impl Service {
             guard_lock: Mutex::new(()),
             waiting: Mutex::new(HashMap::new()),
             dashboard_seen: AtomicU64::new(0),
+            approvers_noted: Mutex::new(Vec::new()),
         };
+        // updated from a version without pinned passkeys: trust the ones already in use, so phone approvals go on
+        if let Err(e) = crate::cloud::ensure_pinned(&svc.dir) {
+            svc.audit_plain("cloud", "approvers", "error", &e);
+        }
         let restored = svc.load_sessions();
         let decoys = crate::canaries::register(&svc.dir, &svc.engine.canary);
         svc.audit_plain("service", "start", "ok", &format!("Costorah agent started (kill switch {}, {restored} tainted sessions restored, {decoys} canaries)", if killed { "ON" } else { "off" }));
@@ -508,7 +515,8 @@ impl Service {
                 let st = self.cloud_state.lock().unwrap();
                 json!({ "server": e.server, "email": e.email, "device_id": e.device_id, "policy_version": e.policy_version,
                     "web_rules": self.cloud_rules.current().0.len(), "last_sync": st.0, "last_error": st.1,
-                    "phone_approvals": self.cfg.phone_approvals && !crate::cloud::approvers(&self.dir).is_empty(), "kill_seq": e.kill_seq })
+                    "phone_approvals": self.cfg.phone_approvals && !crate::cloud::approvers(&self.dir).is_empty(), "kill_seq": e.kill_seq,
+                    "approvers": self.approvers_json() })
             }
         }
     }
@@ -526,7 +534,9 @@ impl Service {
                 return;
             }
         };
+        let before = crate::cloud::trusted(&self.dir);
         let res = crate::cloud::heartbeat(&self.dir, &keys).and_then(|_| crate::cloud::sync(&self.dir, &keys));
+        self.note_approvers(&before);
         let prev_err = self.cloud_state.lock().unwrap().1.clone();
         match res {
             Ok(crate::cloud::Synced::Applied(v)) => {
@@ -552,9 +562,60 @@ impl Service {
             return Err("this laptop is not connected to your account (aineb-agent login)".into());
         }
         if crate::cloud::approvers(&self.dir).is_empty() {
+            if !crate::cloud::waiting_approvers(&self.dir).is_empty() {
+                return Err("a passkey on your account is waiting for you to confirm it on this laptop (This laptop page, or aineb-agent approvers)".into());
+            }
             return Err("no passkey on your account can approve yet (add one on the web and turn on alerts on your phone)".into());
         }
         Ok(())
+    }
+
+    /// The passkeys this laptop trusts and those waiting for the person to confirm here, for the dashboard.
+    pub fn approvers_json(&self) -> Value {
+        let offered = crate::cloud::offered(&self.dir);
+        let trusted: Vec<Value> = crate::cloud::trusted(&self.dir)
+            .iter()
+            .map(|t| json!({ "name": t.key.name, "fingerprint": t.key.fingerprint(), "since": t.since, "how": t.how,
+                "on_account": offered.iter().any(|k| k.same_key(&t.key)) }))
+            .collect();
+        let waiting: Vec<Value> = crate::cloud::waiting_approvers(&self.dir).iter().map(|k| json!({ "name": k.name, "fingerprint": k.fingerprint() })).collect();
+        json!({ "trusted": trusted, "waiting": waiting })
+    }
+
+    /// Log passkeys that became trusted by a vouch, and passkeys newly waiting for the person (once each).
+    fn note_approvers(&self, before: &[crate::cloud::Trusted]) {
+        for t in crate::cloud::trusted(&self.dir) {
+            if !before.iter().any(|b| b.key.same_key(&t.key)) {
+                self.audit_plain("cloud", "approver.trusted", "ok", &format!("passkey \"{}\" ({}) can now approve here: {}", t.key.name, t.key.fingerprint(), t.how));
+            }
+        }
+        let mut noted = self.approvers_noted.lock().unwrap();
+        for k in crate::cloud::waiting_approvers(&self.dir) {
+            let fp = k.fingerprint();
+            if !noted.contains(&fp) {
+                self.audit_plain(
+                    "cloud",
+                    "approver.waiting",
+                    "ask",
+                    &format!("a new passkey \"{}\" ({fp}) is on your account; it cannot approve here until you confirm it on this laptop (if you did not add it, turn the kill switch on and check your account)", k.name),
+                );
+                noted.push(fp);
+            }
+        }
+    }
+
+    /// The person at this laptop confirms (`trust`) or stops trusting a passkey, by fingerprint.
+    pub fn set_approver(&self, v: &Value, trust: bool) -> Result<Value, String> {
+        let fp = v["fingerprint"].as_str().ok_or("give the passkey's fingerprint")?;
+        if trust {
+            let k = crate::cloud::confirm_approver(&self.dir, fp)?;
+            self.audit_plain("person", "approver.confirm", "ok", &format!("passkey \"{}\" ({}) confirmed on this laptop: it can approve here now", k.name, k.fingerprint()));
+            Ok(json!({ "trusted": k.fingerprint() }))
+        } else {
+            let k = crate::cloud::forget_approver(&self.dir, fp)?;
+            self.audit_plain("person", "approver.remove", "ok", &format!("passkey \"{}\" ({}) no longer approves on this laptop", k.name, k.fingerprint()));
+            Ok(json!({ "removed": k.fingerprint() }))
+        }
     }
 
     fn dashboard_open(&self) -> bool {
@@ -779,6 +840,14 @@ impl Service {
                 Err(e) => e,
             },
             ("GET", "/v1/pending") => (200, self.waiting_list()),
+            ("GET", "/v1/approvers") => (200, self.approvers_json()),
+            ("POST", "/v1/approvers/confirm") | ("POST", "/v1/approvers/remove") => match body() {
+                Ok(v) => match self.set_approver(&v, path.ends_with("/confirm")) {
+                    Ok(r) => (200, r),
+                    Err(e) => (400, json!({ "error": e })),
+                },
+                Err(e) => e,
+            },
             ("POST", "/v1/pending/answer") => match body() {
                 Ok(v) => match self.answer_waiting(&v) {
                     Ok(()) => (200, json!({ "ok": true })),

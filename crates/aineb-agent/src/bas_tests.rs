@@ -74,6 +74,8 @@ fn a3_approval_summary_carries_secrets_to_the_cloud() {
     c.st.add_approver_for_test("khan@example.com", &pk.key()).unwrap();
     let keys = state::Keys::load_or_create(c.dir.path()).unwrap();
     cloud::sync(c.dir.path(), &keys).unwrap();
+    // added after the laptop was connected: the person confirms it on the laptop
+    cloud::confirm_approver(c.dir.path(), &pk.key().fingerprint()).unwrap();
     let svc = service::Service::open(c.dir.path().to_path_buf(), state::Config { phone_wait_secs: 5, ..Default::default() }).unwrap();
     let st = c.st.clone();
     let grab = std::thread::spawn(move || {

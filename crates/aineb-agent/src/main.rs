@@ -75,6 +75,10 @@ USAGE:
                                           connect this laptop to your Costorah account (approve it on the web)
   aineb-agent logout                      disconnect it again (local protection stays on)
   aineb-agent cloud status|sync           the connection, and fetch rules set on the web now
+  aineb-agent approvers [confirm|remove FINGERPRINT]
+                                          passkeys that may approve from your phone: a passkey added on the web
+                                          counts here only after you confirm it on this laptop (or another trusted
+                                          passkey vouched for it)
   aineb-agent update [--check]            install the newest signed release (or only say whether there is one)
   aineb-agent version                     this version
   aineb-agent doctor                      check the install and say how to fix what is wrong
@@ -454,6 +458,10 @@ fn main() {
                     0 => println!("No passkey on the account can approve from a phone yet (add one on the web)."),
                     n => println!("{n} passkey(s) can approve from your phone."),
                 }
+                let w = cloud::waiting_approvers(&state::state_dir()).len();
+                if w > 0 {
+                    println!("{w} passkey(s) on your account wait for you to confirm them here: `aineb-agent approvers`.");
+                }
                 let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
                 match cloud::heartbeat(&state::state_dir(), &k) {
                     Ok(v) if v["paused"] == true => println!("The cloud reports this device as paused."),
@@ -462,6 +470,30 @@ fn main() {
                 }
             }
         },
+        ["approvers"] | ["approvers", "list"] => print_approvers(),
+        ["approvers", what @ ("confirm" | "remove"), fp] => {
+            let trust = *what == "confirm";
+            let dir = state::state_dir();
+            if trust {
+                if let Some(k) = cloud::waiting_approvers(&dir).into_iter().find(|k| aineb_core::passkey::same_fingerprint(&k.fingerprint(), fp)) {
+                    println!("Passkey \"{}\", fingerprint {}.", k.name, k.fingerprint());
+                    println!("Confirm only if the Account page of your Costorah web app shows this same fingerprint for a passkey you added yourself.");
+                }
+            }
+            let body = serde_json::json!({ "fingerprint": fp }).to_string();
+            let path = if trust { "/v1/approvers/confirm" } else { "/v1/approvers/remove" };
+            let done = match call("POST", path, body.as_bytes()) {
+                Ok(_) => Ok(()),
+                // the service is down: change the file directly (the service reads it on every approval)
+                Err(e) if e.starts_with("HTTP ") => Err(e),
+                Err(_) => if trust { cloud::confirm_approver(&dir, fp).map(|_| ()) } else { cloud::forget_approver(&dir, fp).map(|_| ()) },
+            };
+            match done {
+                Ok(()) if trust => println!("Confirmed: approvals signed with this passkey now count on this laptop."),
+                Ok(()) => println!("Removed: approvals signed with this passkey are refused on this laptop. (Remove it on the web too if you no longer use it.)"),
+                Err(e) => die(&e),
+            }
+        }
         ["cloud", "sync"] => {
             let dir = state::state_dir();
             let k = state::Keys::load_or_create(&dir).unwrap_or_else(|e| die(&e));
@@ -636,7 +668,46 @@ pub(crate) fn login(server: &str, name: &str, server_key: Option<&str>, open_bro
         Ok(_) => println!("No web rules yet."),
         Err(e) => eprintln!("(policy sync: {e}; the service retries every minute)"),
     }
+    let t = cloud::trusted(&dir);
+    if !t.is_empty() {
+        println!("This laptop now trusts these passkeys to approve from your phone (compare with the Account page):");
+        for x in &t {
+            println!("  {}  {}", x.key.fingerprint(), x.key.name);
+        }
+        println!("A passkey added later counts here only once you confirm it (`aineb-agent approvers`) or one of these vouches for it.");
+    }
     Ok(())
+}
+
+fn print_approvers() {
+    let dir = state::state_dir();
+    if cloud::load(&dir).is_none() {
+        println!("Not connected to a Costorah account, so no phone approvals. Run `aineb-agent login --server https://...`.");
+        return;
+    }
+    let _ = cloud::ensure_pinned(&dir);
+    let offered = cloud::offered(&dir);
+    let trusted = cloud::trusted(&dir);
+    println!("Passkeys that can approve on this laptop:");
+    if trusted.is_empty() {
+        println!("  none yet");
+    }
+    for t in &trusted {
+        let gone = if offered.iter().any(|k| k.same_key(&t.key)) { "" } else { " (no longer on your account, so it cannot approve)" };
+        println!("  {}  {}  trusted {} ({}){gone}", t.key.fingerprint(), t.key.name, when(t.since), t.how);
+    }
+    let w = cloud::waiting_approvers(&dir);
+    if !w.is_empty() {
+        println!();
+        println!("Waiting for you to confirm on this laptop:");
+        for k in &w {
+            println!("  {}  {}", k.fingerprint(), k.name);
+        }
+        println!();
+        println!("Check each fingerprint against the Account page of the web app. If it is a passkey you added, run");
+        println!("  aineb-agent approvers confirm FINGERPRINT");
+        println!("If you did not add it, someone else may have: turn the kill switch on and check your account.");
+    }
 }
 
 /// Print the doctor's checks; false when one of them failed.
