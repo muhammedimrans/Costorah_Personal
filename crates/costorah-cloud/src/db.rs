@@ -12,6 +12,7 @@
 //!   kill_state     the remote kill switch, signed
 //!   push_subs      Web Push addresses of the person's phones
 //!   invites        beta invite codes, hashed, with uses left and an expiry (Phase 6)
+//!   recovery_codes account recovery codes, hashed (SHA-256 with the account id), and when each was used
 //!   stripe_events  ids of Stripe webhook events already handled, 30 days (accounts also hold the plan and the
 //!                  Stripe customer and subscription ids; card details never reach this server)
 //!
@@ -139,6 +140,7 @@ pub fn open(path: &str) -> Result<Connection, String> {
     c.execute_batch("PRAGMA journal_mode = WAL;").ok();
     c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
     c.execute_batch(crate::beta::SCHEMA).map_err(|e| format!("schema: {e}"))?;
+    c.execute_batch(crate::recovery::SCHEMA).map_err(|e| format!("schema: {e}"))?;
     // the server and `costorah-cloud invite ...` may use the file at the same time
     let _ = c.busy_timeout(std::time::Duration::from_secs(5));
     // Phase 4 column on a Phase 3 database (fails harmlessly when it is already there)

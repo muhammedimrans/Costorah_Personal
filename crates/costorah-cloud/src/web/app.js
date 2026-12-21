@@ -173,6 +173,7 @@ async function refresh() {
   for (const c of $$("[data-login-cmd]")) c.textContent = loginCommand();
   renderDevices(me.devices);
   renderPasskeys(me.passkeys);
+  loadCodesLeft();
   await checkPush();
   renderSetup();
   try {
@@ -369,10 +370,72 @@ async function signUpCode(ev) {
   try {
     const s = await api("POST", "/v1/signup/verify", { email: $("email").value, code: $("code").value, invite: inviteCode() });
     const cred = await navigator.credentials.create(creationOptions(s.options));
-    await api("POST", "/v1/signup/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
+    const r = await api("POST", "/v1/signup/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
     say("Account created.");
     location.hash = "#/overview";
     await refresh();
+    showCodes(r.recovery_codes);
+  } catch (e) { say(e.message, true); }
+}
+
+// ---------- recovery codes, and recovering an account without a passkey ----------
+
+function showCodes(codes) {
+  if (!codes || !codes.length) return;
+  $("codes-list").textContent = codes.join("\n");
+  $("codes-show").hidden = false;
+  $("codes-show").scrollIntoView({ block: "start" });
+}
+
+async function loadCodesLeft() {
+  try {
+    const r = await api("GET", "/v1/recovery");
+    $("codes-left").textContent = r.left
+      ? r.left + " of " + r.total + " codes left."
+      : "No recovery codes left. Make new ones now, so you can get back in if you lose your passkeys.";
+  } catch (_) { $("codes-left").textContent = ""; }
+}
+
+async function newCodes() {
+  say("");
+  if (!confirm("Make new recovery codes? The old ones stop working.")) return;
+  try {
+    const r = await api("POST", "/v1/recovery/codes", {});
+    location.hash = "#/overview";
+    showCodes(r.codes);
+    loadCodesLeft();
+  } catch (e) { say(e.message, true); }
+}
+
+function recoverMode(on) {
+  $("signin-form").hidden = on;
+  $("code-form").hidden = true;
+  $("recover-form").hidden = !on;
+  if (on) { $("rec-email").value = $("email").value; $("rec-email").focus(); }
+}
+
+async function recoverSend() {
+  say("");
+  if (!$("rec-email").reportValidity()) return;
+  try {
+    await api("POST", "/v1/recover/start", { email: $("rec-email").value });
+    say("If this address has an account with recovery codes left, a code is on its way.");
+    $("rec-code").focus();
+  } catch (e) { say(e.message, true); }
+}
+
+async function recoverFinish(ev) {
+  ev.preventDefault();
+  say("");
+  try {
+    const s = await api("POST", "/v1/recover/verify", { email: $("rec-email").value, code: $("rec-code").value, recovery_code: $("rec-recovery").value });
+    const cred = await navigator.credentials.create(creationOptions(s.options));
+    const r = await api("POST", "/v1/recover/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
+    recoverMode(false);
+    $("rec-code").value = ""; $("rec-recovery").value = "";
+    location.hash = "#/account";
+    await refresh();
+    say("You are back in with a new passkey. " + r.codes_left + " recovery codes are left. Confirm the new passkey on each laptop with: aineb-agent approvers");
   } catch (e) { say(e.message, true); }
 }
 
@@ -837,6 +900,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("signin-form").addEventListener("submit", signIn);
   $("signup").addEventListener("click", signUpEmail);
   $("code-form").addEventListener("submit", signUpCode);
+  $("recover-open").addEventListener("click", () => recoverMode(true));
+  $("recover-close").addEventListener("click", () => recoverMode(false));
+  $("rec-send").addEventListener("click", recoverSend);
+  $("recover-form").addEventListener("submit", recoverFinish);
+  $("codes-done").addEventListener("click", () => { $("codes-show").hidden = true; $("codes-list").textContent = ""; });
+  $("codes-new").addEventListener("click", newCodes);
   $("device-form").addEventListener("submit", lookupDevice);
   $("dev-approve").addEventListener("click", () => answerDevice(true));
   $("dev-deny").addEventListener("click", () => answerDevice(false));

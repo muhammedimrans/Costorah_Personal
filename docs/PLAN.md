@@ -80,7 +80,8 @@ corporate product).
 - [x] `aineb-agent login`: device code flow (RFC 8628) bound to the laptop's Ed25519 key; the approval page shows the key fingerprint
 - [x] Signed policy sync: the cloud signs the rules, the laptop pins the cloud key at login, refuses older versions and other accounts; web rules add to local rules and can never lift a built-in block
 - [x] Usage metering (devices, active devices, policy version); heartbeat from each laptop
-- [ ] Account recovery when every passkey is lost (not built)
+- [x] Account recovery when every passkey is lost: recovery codes (shown once at sign-up, hashed in the cloud) plus an
+  e-mail code make a new passkey; laptops still need to confirm that passkey before it can approve
 - [ ] Gate "sign-up to protected laptop in 5 minutes": needs a deployed cloud and a timed run by a person
 
 ### Phase 4 progress
