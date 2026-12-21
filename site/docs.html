@@ -76,7 +76,8 @@
           <dt><code>doctor</code></dt><dd>Check the install and say how to fix what's wrong.</dd>
           <dt><code>kill [--off]</code></dt><dd>Refuse every tool call, or turn that off again.</dd>
           <dt><code>log [N]</code></dt><dd>The last N things your agents did (20 by default).</dd>
-          <dt><code>audit verify</code></dt><dd>Check every record and signature in the log.</dd>
+          <dt><code>log --export FILE [--format jsonl|csv]</code></dt><dd>Save the whole log to a file: CSV for a spreadsheet, or the signed record as JSON Lines (the default unless the name ends in <code>.csv</code>). The dashboard's Activity page has the same as two Download buttons.</dd>
+          <dt><code>audit verify [FILE]</code></dt><dd>Check every record and signature in the log, or in a signed record saved with <code>log --export</code> (on the laptop that wrote it).</dd>
           <dt><code>dashboard</code></dt><dd>Open the local dashboard in your browser.</dd>
           <dt><code>mcp wrap | unwrap</code></dt><dd>Run your MCP servers through Costorah, or undo it. Remote servers that sign in through your agent are left alone unless you add <code>--include-http</code>.</dd>
           <dt><code>mcp pins</code></dt><dd>Pinned MCP tools, and changed ones waiting for you.</dd>

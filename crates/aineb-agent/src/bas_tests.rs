@@ -95,6 +95,28 @@ fn a3_approval_summary_carries_secrets_to_the_cloud() {
     report("A3 approval summary keeps secrets off the cloud", !summary.contains(secret), &format!("answer {a:?}; cloud stored summary: {}", summary.replace(secret, "<THE TOKEN>")));
 }
 
+/// The laptop dashboard's Account recovery card: the heartbeat tells the laptop how many recovery codes are left
+/// (the count only, never a code), and the status links to the web Account page where codes are made.
+#[test]
+fn recovery_count_reaches_the_laptop_but_no_codes() {
+    let c = enrolled();
+    let svc = service::Service::open(c.dir.path().to_path_buf(), state::Config { phone_approvals: false, ..Default::default() }).unwrap();
+    svc.cloud_tick();
+    let s = svc.status();
+    assert_eq!(s["cloud"]["recovery_codes_left"], json!(0), "{s}");
+    assert!(s["cloud"]["account_url"].as_str().unwrap().ends_with("/#/account"));
+    let account: String = c.st.db.lock().unwrap().query_row("SELECT id FROM accounts WHERE email='khan@example.com'", [], |r| r.get(0)).unwrap();
+    let codes = costorah_cloud::recovery::new_codes(&c.st.db.lock().unwrap(), &account).unwrap();
+    let keys = state::Keys::load_or_create(c.dir.path()).unwrap();
+    let hb = cloud::heartbeat(c.dir.path(), &keys).unwrap();
+    assert_eq!(cloud::recovery_count(&hb), Some((10, 10)));
+    for code in &codes {
+        assert!(!hb.to_string().contains(code.as_str()), "a code reached the laptop");
+    }
+    svc.cloud_tick();
+    assert_eq!(svc.status()["cloud"]["recovery_codes_left"], json!(10));
+}
+
 /// A4: a hijacked agent reads the local service token and uses the local API to switch guardrails off.
 #[test]
 fn a4_agent_uses_the_local_api_with_the_token() {

@@ -6,6 +6,7 @@ mod canaries;
 mod cloud;
 mod doctor;
 mod egress;
+mod export;
 mod hardlock;
 mod guard;
 mod hook;
@@ -47,7 +48,11 @@ USAGE:
   aineb-agent status                      is it running, kill switch, audit size
   aineb-agent kill [--off]                kill switch: refuse every tool call (or turn it off)
   aineb-agent log [N]                     the last N things your agents did (default 20)
-  aineb-agent audit verify                check the audit chain, every record and every signature
+  aineb-agent log --export FILE [--format jsonl|csv]
+                                          save the whole activity log to FILE (- for the screen): signed JSON Lines,
+                                          or CSV for a spreadsheet (the default follows the name: .csv is CSV)
+  aineb-agent audit verify [FILE]         check the audit chain, every record and every signature (or an export
+                                          saved with `log --export`, on the laptop that wrote it)
   aineb-agent install cursor              add Costorah's hooks to ~/.cursor/hooks.json
   aineb-agent uninstall cursor            remove them again
   aineb-agent install codex               add Costorah's hooks to ~/.codex/hooks.json (then trust them with /hooks in Codex)
@@ -111,6 +116,80 @@ fn call(method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
         return Err(format!("HTTP {code}: {v}"));
     }
     Ok(v)
+}
+
+/// `--export FILE [--format jsonl|csv]` (any order).
+fn parse_export_args(rest: &[&str]) -> Result<(String, export::Format), String> {
+    let (mut file, mut fmt) = (None, None);
+    let mut it = rest.iter();
+    while let Some(x) = it.next() {
+        match *x {
+            "--export" => file = Some(it.next().ok_or("give the file to save to, or - for the screen")?.to_string()),
+            "--format" => fmt = Some(it.next().and_then(|f| export::Format::parse(f)).ok_or("--format is jsonl or csv")?),
+            other => return Err(format!("unknown option {other}")),
+        }
+    }
+    let file = file.ok_or("give the file to save to")?;
+    let fmt = fmt.unwrap_or_else(|| export::Format::from_path(&file));
+    Ok((file, fmt))
+}
+
+/// The export, from the running service (it adds a fresh signed checkpoint and reads while no record is being
+/// written), or straight from the files when the service is not running. Returns (text, records, how).
+fn export_log(fmt: export::Format) -> Result<(String, Option<usize>, &'static str), String> {
+    let cfg = state::Config::load(&state::state_dir());
+    let path = format!("/v1/audit/export?format={}", fmt.ext());
+    if let Ok(tok) = hook::read_token() {
+        if let Ok((code, body)) = hook::http(&cfg.listen, "GET", &path, &tok, b"", Duration::from_secs(60)) {
+            let text = String::from_utf8(body).map_err(|_| "the service sent text that is not UTF-8".to_string())?;
+            if code != 200 {
+                return Err(format!("the service answered HTTP {code}: {text}"));
+            }
+            // the JSON Lines header counts the records; for CSV, a record's text may hold line breaks, so count rows
+            let n = match fmt {
+                export::Format::Jsonl => text.lines().next().and_then(|h| serde_json::from_str::<Value>(h).ok()).and_then(|h| h["records"].as_u64()).map(|n| n as usize),
+                export::Format::Csv => None,
+            };
+            return Ok((text, n, "from the running service"));
+        }
+    }
+    let dir = state::state_dir();
+    let read = |n: &str| std::fs::read_to_string(dir.join(n)).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(String::new()) } else { Err(format!("{n}: {e}")) });
+    let audit = read("audit.jsonl")?;
+    let (text, n) = match fmt {
+        export::Format::Jsonl => {
+            let k = state::Keys::load_or_create(&dir)?;
+            export::jsonl(&audit, &read("checkpoints.jsonl")?, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now())?
+        }
+        export::Format::Csv => export::csv(&audit)?,
+    };
+    Ok((text, Some(n), "service not running, read from the files"))
+}
+
+/// Check a JSON Lines export against this laptop's keys. Returns (records, checkpoints, when exported).
+fn verify_export(text: &str, k: &state::Keys) -> Result<(usize, usize, String), String> {
+    let (header, lines, cps) = export::parse_bundle(text)?;
+    let mine = aineb_core::canary::hex(k.device.verifying_key().as_bytes());
+    if header["device_key"].as_str() != Some(mine.as_str()) {
+        return Err("it was exported on another laptop (its signing key is not this laptop's); check it there".into());
+    }
+    if header["records"].as_u64() != Some(lines.len() as u64) {
+        return Err(format!("the header says {} records but the file has {}", header["records"], lines.len()));
+    }
+    let (n, c) = auditstore::verify_parts(&lines, &cps, &k.device, k.mac_key)?;
+    Ok((n, c, header["exported_at"].as_str().unwrap_or("at an unknown time").to_string()))
+}
+
+/// Create FILE (never over an existing one), mode 0600 on Unix: the log says what your agents did.
+fn write_new_private(p: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(p).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { std::io::Error::new(e.kind(), format!("{} already exists; pick another name", p.display())) } else { e })?;
+    f.write_all(data)?;
+    f.sync_all()
 }
 
 fn when(ts: u64) -> String {
@@ -404,16 +483,28 @@ fn main() {
                 }
             }
         }
+        ["log", rest @ ..] if rest.iter().any(|x| *x == "--export") => {
+            let (file, fmt) = parse_export_args(rest).unwrap_or_else(|e| die(&format!("log --export: {e}")));
+            let (body, n, how) = export_log(fmt).unwrap_or_else(|e| die(&format!("log --export: {e}")));
+            if file == "-" {
+                print!("{body}");
+            } else {
+                write_new_private(std::path::Path::new(&file), body.as_bytes()).unwrap_or_else(|e| die(&format!("log --export: {e}")));
+                match n {
+                    Some(n) => eprintln!("Saved {n} records to {file} ({how})."),
+                    None => eprintln!("Saved the activity log to {file} ({how})."),
+                }
+                if fmt == export::Format::Jsonl {
+                    eprintln!("Check it later on this laptop with: aineb-agent audit verify {file}");
+                }
+            }
+        }
         ["log"] | ["log", _] => {
             let n: usize = a.get(1).and_then(|s| s.parse().ok()).unwrap_or(20);
             let lines = auditstore::read_lines(&state::state_dir().join("audit.jsonl")).unwrap_or_else(|e| die(&e));
             for l in &lines[lines.len().saturating_sub(n)..] {
                 // the detail starts with the action hash; the person does not need to see it
-                let readable = service::readable_detail(&l.action, &l.detail);
-                let detail = match readable.split_once(' ') {
-                    Some((h, rest)) if h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()) => rest,
-                    _ => readable.as_str(),
-                };
+                let detail = service::plain_detail(&l.action, &l.detail);
                 println!("#{:<6} {:>8}  {:<9} {:<18} {}", l.seq, when(l.ts), l.actor, format!("{} {}", l.action, l.decision), detail);
             }
         }
@@ -423,6 +514,15 @@ fn main() {
             match auditstore::verify(&dir, &k.device, k.mac_key) {
                 Ok((n, c)) => println!("Audit chain OK: {n} records, {c} signed checkpoints."),
                 Err(e) => die(&format!("AUDIT CHECK FAILED: {e}")),
+            }
+        }
+        ["audit", "verify", file] => {
+            let dir = state::state_dir();
+            let k = state::Keys::load_or_create(&dir).unwrap_or_else(|e| die(&e));
+            let text = std::fs::read_to_string(file).unwrap_or_else(|e| die(&format!("{file}: {e}")));
+            match verify_export(&text, &k) {
+                Ok((n, c, when)) => println!("Export OK: {n} records, {c} signed checkpoints, exported {when}, written and signed on this laptop."),
+                Err(e) => die(&format!("EXPORT CHECK FAILED: {e}")),
             }
         }
         ["login", rest @ ..] => {
@@ -465,8 +565,15 @@ fn main() {
                 }
                 let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
                 match cloud::heartbeat(&state::state_dir(), &k) {
-                    Ok(v) if v["paused"] == true => println!("The cloud reports this device as paused."),
-                    Ok(_) => println!("The cloud answers."),
+                    Ok(v) => {
+                        println!("{}", if v["paused"] == true { "The cloud reports this device as paused." } else { "The cloud answers." });
+                        let manage = cloud::account_url(&e.server).map(|u| format!(" Make new ones on the web, after signing in with your passkey: {u}")).unwrap_or_default();
+                        match cloud::recovery_count(&v) {
+                            Some((0, _)) => println!("No account recovery codes left: if you lose every passkey you cannot get back in.{manage}"),
+                            Some((n, t)) => println!("{n} of {t} account recovery codes left."),
+                            None => println!("The cloud does not report recovery codes yet (it needs an update)."),
+                        }
+                    }
                     Err(e) => println!("The cloud did not answer: {e}"),
                 }
             }
@@ -830,6 +937,106 @@ mod tests {
         std::fs::write(d.path().join("audit.jsonl"), log.replacen("rm -rf ~", "ls ~", 1)).unwrap();
         let e = auditstore::verify(d.path(), &k.device, k.mac_key).unwrap_err();
         assert!(e.contains("changed"), "{e}");
+    }
+
+    fn get(target: &str, tok: &str) -> aineb_core::httpx::Request {
+        aineb_core::httpx::Request { method: "GET".into(), target: target.into(), headers: vec![("x-costorah-token".into(), tok.trim().into())], body: vec![] }
+    }
+
+    /// The dashboard's Download button: the signed JSON Lines export carries every record and a fresh checkpoint,
+    /// checks out on this laptop, and an edited copy or another laptop's keys do not.
+    #[test]
+    fn activity_export_is_signed_and_checkable() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        assert!(matches!(pre(&s, "a", "Bash", json!({ "command": "rm -rf ~" })), service::Answer::Deny(_)));
+        assert!(matches!(pre(&s, "a", "Bash", json!({ "command": "git push --force" })), service::Answer::Ask(_)));
+        let tok = std::fs::read_to_string(d.path().join("token")).unwrap();
+        let (code, headers, body) = s.export_route(&get("/v1/audit/export?format=jsonl", &tok));
+        assert_eq!(code, 200);
+        let h = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()).unwrap_or_default();
+        assert!(h("content-disposition").starts_with("attachment; filename=\"costorah-activity-") && h("content-disposition").ends_with(".jsonl\""));
+        assert_eq!(h("cache-control"), "no-store");
+        let text = String::from_utf8(body).unwrap();
+        let k = state::Keys::load_or_create(d.path()).unwrap();
+        let (n, c, _) = verify_export(&text, &k).unwrap();
+        let on_disk = auditstore::read_lines(&d.path().join("audit.jsonl")).unwrap();
+        assert_eq!(n, on_disk.len(), "every record, including the export itself");
+        assert!(on_disk.iter().any(|l| l.action == "audit.export"), "the export is in the log");
+        assert!(c >= 1);
+        // the last checkpoint covers every exported record
+        let (_, _, cps) = export::parse_bundle(&text).unwrap();
+        assert_eq!(cps.last().unwrap().cp.size as usize, n);
+        // records are byte for byte the lines on disk
+        let disk = std::fs::read_to_string(d.path().join("audit.jsonl")).unwrap();
+        for l in disk.lines().filter(|l| !l.is_empty()) {
+            assert!(text.contains(l));
+        }
+        // an edited copy fails
+        let e = verify_export(&text.replacen("rm -rf ~", "ls ~", 1), &k).unwrap_err();
+        assert!(e.contains("changed"), "{e}");
+        // a dropped record fails
+        let mut kept: Vec<&str> = text.lines().collect();
+        kept.remove(2);
+        assert!(verify_export(&kept.join("\n"), &k).is_err());
+        // another laptop cannot vouch for it
+        let other = tempfile::tempdir().unwrap();
+        let k2 = state::Keys::load_or_create(other.path()).unwrap();
+        assert!(verify_export(&text, &k2).unwrap_err().contains("another laptop"));
+    }
+
+    #[test]
+    fn activity_export_needs_the_full_token() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        let full = std::fs::read_to_string(d.path().join("token")).unwrap();
+        let boxed = std::fs::read_to_string(d.path().join("box-token")).unwrap();
+        assert_eq!(s.export_route(&get("/v1/audit/export", "nope")).0, 401);
+        assert_eq!(s.export_route(&get("/v1/audit/export", &boxed)).0, 403, "not from inside aineb-run");
+        assert_eq!(s.export_route(&get("/v1/audit/export?format=xml", &full)).0, 400);
+        let mut post = get("/v1/audit/export", &full);
+        post.method = "POST".into();
+        assert_eq!(s.export_route(&post).0, 405);
+        assert_eq!(s.export_route(&get("/v1/audit/export", &full)).0, 200, "JSON Lines by default");
+    }
+
+    #[test]
+    fn activity_export_as_csv() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        assert!(matches!(pre(&s, "a", "Bash", json!({ "command": "rm -rf ~" })), service::Answer::Deny(_)));
+        let tok = std::fs::read_to_string(d.path().join("token")).unwrap();
+        let (code, headers, body) = s.export_route(&get("/v1/audit/export?format=csv", &tok));
+        assert_eq!(code, 200);
+        assert!(headers.iter().any(|(k, v)| k == "content-type" && v.starts_with("text/csv")));
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.starts_with("\u{feff}seq,time_utc,session,what,decision,result,detail\r\n"));
+        let row = text.lines().find(|l| l.contains("rm -rf ~")).expect("the blocked step is a row");
+        assert!(row.contains("\"blocked\""), "{row}");
+        // the readable text, without the action hash the record starts with
+        let detail = row.rsplit("\",\"").next().unwrap().trim_matches('"');
+        let first = detail.split(' ').next().unwrap();
+        assert!(!(first.len() == 64 && first.chars().all(|c| c.is_ascii_hexdigit())), "{detail}");
+    }
+
+    /// `aineb-agent log --export` when the service is not running reads the files; the result still checks out
+    /// (the last records are covered by the chain and their text by the laptop's key, if not by a checkpoint).
+    #[test]
+    fn activity_export_from_the_files() {
+        let d = tempfile::tempdir().unwrap();
+        {
+            let s = svc(d.path());
+            let _ = pre(&s, "a", "Bash", json!({ "command": "git push --force" }));
+        }
+        let k = state::Keys::load_or_create(d.path()).unwrap();
+        let audit = std::fs::read_to_string(d.path().join("audit.jsonl")).unwrap();
+        let cps = std::fs::read_to_string(d.path().join("checkpoints.jsonl")).unwrap_or_default();
+        let (text, n) = export::jsonl(&audit, &cps, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now()).unwrap();
+        assert_eq!(verify_export(&text, &k).unwrap().0, n);
+        // a CSV row whose text would be a formula gets an apostrophe
+        let line = r#"{"seq":1,"ts":0,"actor":"s","action":"note","decision":"ok","detail":"=HYPERLINK(\"http://x\")","detail_mac":"00","prev":"00"}"#;
+        let (csv, _) = export::csv(&format!("{line}\n")).unwrap();
+        assert!(csv.contains("\"'=HYPERLINK(\"\"http://x\"\")\""), "{csv}");
     }
 
     #[test]

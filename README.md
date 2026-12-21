@@ -45,6 +45,8 @@ aineb-agent log 20          # what did my agents do?
 aineb-agent kill            # stop every agent tool call now
 aineb-agent kill --off
 aineb-agent audit verify    # check the record has not been altered
+aineb-agent log --export activity.csv   # save the whole log (a .jsonl name saves the signed record)
+aineb-agent audit verify activity.jsonl # check a saved signed record, on the laptop that wrote it
 aineb-agent uninstall claude-code
 aineb-agent doctor          # is the install right? says how to fix what is not
 aineb-agent stats           # how often it asked or blocked this week

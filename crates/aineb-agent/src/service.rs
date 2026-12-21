@@ -11,6 +11,7 @@
 //!   GET  /v1/status                      kill switch, sessions, audit size
 //!   POST /v1/kill   {"on": true|false}   the kill switch
 //!   GET  /v1/audit?n=50                  the last n audit records, plain language
+//!   GET  /v1/audit/export?format=jsonl|csv   the whole log as a file to save (full token only)
 
 use crate::auditstore::{self, Store};
 use crate::policy::{self, Protected, Verdict};
@@ -87,6 +88,8 @@ pub struct Service {
     protected: Protected,
     killed: AtomicBool,
     token: String,
+    /// this laptop's audit signing key (public half, hex), named in exports
+    device_key: String,
     /// the token code inside `aineb-run` gets (`state::box_token`): tool-call checks and log events only
     box_token: String,
     rules: RuleFile,
@@ -95,6 +98,9 @@ pub struct Service {
     pub spend: Spend,
     /// last cloud sync: (when, error)
     pub cloud_state: Mutex<(u64, Option<String>)>,
+    /// account recovery codes left, from the last heartbeat: (left, total); None until known, or when the server is
+    /// older than the count
+    recovery: Mutex<Option<(i64, i64)>>,
     /// when each stored session last changed (for dropping old ones from sessions.json)
     touched: Mutex<HashMap<[u8; 32], u64>>,
     /// one config-guard check at a time (the watcher thread and a post-tool-use repair)
@@ -176,11 +182,13 @@ impl Service {
             protected,
             killed: AtomicBool::new(killed),
             box_token: crate::state::box_token(&keys.token),
+            device_key: aineb_core::canary::hex(keys.device.verifying_key().as_bytes()),
             token: keys.token,
             rules,
             cloud_rules,
             spend,
             cloud_state: Mutex::new((0, None)),
+            recovery: Mutex::new(None),
             touched: Mutex::new(HashMap::new()),
             guard_lock: Mutex::new(()),
             waiting: Mutex::new(HashMap::new()),
@@ -513,10 +521,13 @@ impl Service {
             None => Value::Null,
             Some(e) => {
                 let st = self.cloud_state.lock().unwrap();
+                let rec = *self.recovery.lock().unwrap();
                 json!({ "server": e.server, "email": e.email, "device_id": e.device_id, "policy_version": e.policy_version,
                     "web_rules": self.cloud_rules.current().0.len(), "last_sync": st.0, "last_error": st.1,
                     "phone_approvals": self.cfg.phone_approvals && !crate::cloud::approvers(&self.dir).is_empty(), "kill_seq": e.kill_seq,
-                    "approvers": self.approvers_json() })
+                    "approvers": self.approvers_json(),
+                    "recovery_codes_left": rec.map(|r| r.0), "recovery_codes_total": rec.map(|r| r.1),
+                    "account_url": crate::cloud::account_url(&e.server) })
             }
         }
     }
@@ -535,7 +546,10 @@ impl Service {
             }
         };
         let before = crate::cloud::trusted(&self.dir);
-        let res = crate::cloud::heartbeat(&self.dir, &keys).and_then(|_| crate::cloud::sync(&self.dir, &keys));
+        let res = crate::cloud::heartbeat(&self.dir, &keys).and_then(|hb| {
+            *self.recovery.lock().unwrap() = crate::cloud::recovery_count(&hb);
+            crate::cloud::sync(&self.dir, &keys)
+        });
         self.note_approvers(&before);
         let prev_err = self.cloud_state.lock().unwrap().1.clone();
         match res {
@@ -796,6 +810,61 @@ impl Service {
         }
     }
 
+    /// The whole activity log as a file: records it in the log, signs a fresh checkpoint (so the export ends with a
+    /// signature over every record), then reads both files while no record is being written.
+    pub fn export(&self, f: crate::export::Format) -> Result<(String, usize), String> {
+        self.audit_plain("person", "audit.export", "ok", &format!("Activity log exported as {}", f.ext().to_uppercase()));
+        let (audit, cps) = {
+            let mut st = self.store.lock().unwrap();
+            let log = self.engine.audit.lock().unwrap();
+            st.checkpoint(&log).map_err(|e| format!("checkpoint: {e}"))?;
+            let read = |n: &str| std::fs::read_to_string(self.dir.join(n)).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(String::new()) } else { Err(format!("{n}: {e}")) });
+            (read("audit.jsonl")?, read("checkpoints.jsonl")?)
+        };
+        match f {
+            crate::export::Format::Jsonl => crate::export::jsonl(&audit, &cps, &self.device_key, now()),
+            crate::export::Format::Csv => crate::export::csv(&audit),
+        }
+    }
+
+    /// `GET /v1/audit/export?format=jsonl|csv`: (status, headers, body). Only the full token: the box token inside
+    /// `aineb-run` cannot read the log.
+    pub(crate) fn export_route(&self, req: &Request) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        let json_err = |code: u16, e: &str| (code, vec![("content-type".to_string(), "application/json".to_string())], serde_json::to_vec(&json!({ "error": e })).unwrap());
+        let tok = req.header("x-costorah-token").unwrap_or("");
+        if !ct_eq(tok.as_bytes(), self.token.as_bytes()) {
+            return if ct_eq(tok.as_bytes(), self.box_token.as_bytes()) {
+                json_err(403, "not allowed from inside aineb-run (the hard lock); run this outside the box")
+            } else {
+                json_err(401, "missing or wrong x-costorah-token")
+            };
+        }
+        if req.method != "GET" {
+            return json_err(405, "use GET");
+        }
+        let fmt = req.target.split("format=").nth(1).map(|s| s.split('&').next().unwrap_or(""));
+        let f = match fmt {
+            None => crate::export::Format::Jsonl,
+            Some(s) => match crate::export::Format::parse(s) {
+                Some(f) => f,
+                None => return json_err(400, "format must be jsonl or csv"),
+            },
+        };
+        match self.export(f) {
+            Ok((body, _)) => (
+                200,
+                vec![
+                    ("content-type".into(), f.content_type().into()),
+                    ("content-disposition".into(), format!("attachment; filename=\"{}\"", crate::export::filename(f, now()))),
+                    ("cache-control".into(), "no-store".into()),
+                    ("x-content-type-options".into(), "nosniff".into()),
+                ],
+                body.into_bytes(),
+            ),
+            Err(e) => json_err(500, &e),
+        }
+    }
+
     pub fn recent(&self, n: usize) -> Value {
         let lines = auditstore::read_lines(&self.dir.join("audit.jsonl")).unwrap_or_default();
         let start = lines.len().saturating_sub(n);
@@ -968,6 +1037,11 @@ impl Service {
             let _ = write_response(&mut w, 200, &headers, DASHBOARD.as_bytes(), false);
             return;
         }
+        if req.target.split('?').next() == Some("/v1/audit/export") {
+            let (code, headers, body) = self.export_route(&req);
+            let _ = write_response(&mut w, code, &headers, &body, false);
+            return;
+        }
         let (code, v) = self.route(&req);
         let body = serde_json::to_vec(&v).unwrap();
         let _ = write_response(&mut w, code, &[("content-type".into(), "application/json".into())], &body, false);
@@ -996,6 +1070,15 @@ pub fn readable_detail(action: &str, detail: &str) -> String {
         _ => detail.to_string(),
     };
     format!("The agent read {words}, so this conversation is watched more closely: risky steps and sending data out now need your OK")
+}
+
+/// A record's detail as a person reads it: in words, without the action hash it starts with.
+pub fn plain_detail(action: &str, detail: &str) -> String {
+    let readable = readable_detail(action, detail);
+    match readable.split_once(' ') {
+        Some((h, rest)) if h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()) => rest.to_string(),
+        _ => readable,
+    }
 }
 
 /// Pill colour for a decision: `deny` (red), `ask` (amber) or `allow` (green). Anything that was not plainly let
