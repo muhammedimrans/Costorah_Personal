@@ -55,6 +55,18 @@ pub struct Engine {
     upstream: Box<dyn Fn(&Action) -> Vec<u8> + Send + Sync>,
 }
 
+/// What a tool answer showed, in words for the audit log ("untrusted content", "sensitive data" or both). Records
+/// written before this held two raw bytes instead (untrusted, sensitive as 0 or 1), which showed as an empty row.
+pub fn taint_words(untrusted: bool, sensitive: bool) -> String {
+    match (untrusted, sensitive) {
+        (true, true) => "untrusted content and sensitive data",
+        (true, false) => "untrusted content",
+        (false, true) => "sensitive data",
+        (false, false) => "nothing new",
+    }
+    .into()
+}
+
 impl Engine {
     pub fn new(
         approvers: HashMap<String, VerifyingKey>,
@@ -136,9 +148,8 @@ impl Engine {
         let mut ss = self.sessions.lock().unwrap();
         let s = ss.entry(sess).or_insert_with(Session::new);
         s.observe_response(untrusted, sensitive);
-        let d = [untrusted as u8, sensitive as u8];
         drop(ss);
-        self.log(now, &sess, "taint.observe", "recorded", &d);
+        self.log(now, &sess, "taint.observe", "recorded", taint_words(untrusted, sensitive).as_bytes());
     }
 
     fn check_approval(&self, ap: &Approval, sess: &[u8; 32], ah: &[u8; 32], epoch: u64, now: u64) -> Result<([u8; 16], u64), ApprovalErr> {
