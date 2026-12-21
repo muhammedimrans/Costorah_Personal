@@ -979,10 +979,23 @@ impl Service {
 pub fn activity_row(l: &auditstore::Line) -> Value {
     let (tool, target) = rule_subject(&l.detail);
     json!({
-        "seq": l.seq, "ts": l.ts, "session": l.actor, "what": l.action, "decision": l.decision, "detail": l.detail,
+        "seq": l.seq, "ts": l.ts, "session": l.actor, "what": l.action, "decision": l.decision, "detail": readable_detail(&l.action, &l.detail),
         "kind": decision_kind(&l.decision), "tool": tool, "target": target,
         "rule_actions": rule_actions(&l.action, &l.decision, &tool, &target),
     })
+}
+
+/// A record's detail in words. A taint record ("taint.observe") says what the agent read and what that changes;
+/// older ones held two raw bytes (untrusted, sensitive), which the dashboard drew as an empty row.
+pub fn readable_detail(action: &str, detail: &str) -> String {
+    if action != "taint.observe" {
+        return detail.to_string();
+    }
+    let words = match detail.as_bytes() {
+        [u @ (0 | 1), s @ (0 | 1)] => aineb_core::engine::taint_words(*u == 1, *s == 1),
+        _ => detail.to_string(),
+    };
+    format!("The agent read {words}, so this conversation is watched more closely: risky steps and sending data out now need your OK")
 }
 
 /// Pill colour for a decision: `deny` (red), `ask` (amber) or `allow` (green). Anything that was not plainly let

@@ -409,9 +409,10 @@ fn main() {
             let lines = auditstore::read_lines(&state::state_dir().join("audit.jsonl")).unwrap_or_else(|e| die(&e));
             for l in &lines[lines.len().saturating_sub(n)..] {
                 // the detail starts with the action hash; the person does not need to see it
-                let detail = match l.detail.split_once(' ') {
+                let readable = service::readable_detail(&l.action, &l.detail);
+                let detail = match readable.split_once(' ') {
                     Some((h, rest)) if h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()) => rest,
-                    _ => l.detail.as_str(),
+                    _ => readable.as_str(),
                 };
                 println!("#{:<6} {:>8}  {:<9} {:<18} {}", l.seq, when(l.ts), l.actor, format!("{} {}", l.action, l.decision), detail);
             }
@@ -841,6 +842,10 @@ mod tests {
         }
         let s = svc(d.path());
         assert!(matches!(pre(&s, "t", "mcp__gmail__send_email", json!({ "to": "a@b.c" })), service::Answer::Ask(_)), "taint was lost on restart");
+        // the record of the taint reads as words on the dashboard (it was an empty row)
+        let rows = s.recent(50).to_string();
+        assert!(rows.contains("The agent read untrusted content"), "{rows}");
+        assert!(!rows.contains("\\u0001"), "{rows}");
         assert_eq!(pre(&s, "other", "mcp__gmail__send_email", json!({ "to": "a@b.c" })), service::Answer::NoObjection);
         // a tampered sessions.json cannot clear taint already held in memory, and an unreadable one is ignored
         std::fs::write(d.path().join("sessions.json"), "not json").unwrap();
@@ -890,6 +895,13 @@ mod tests {
         assert_eq!(decision_kind("allow"), "allow");
         assert_eq!(decision_kind("allow:phone"), "allow");
         assert_eq!(decision_kind("approved"), "allow");
+
+        // taint records read as words, old ones (two raw bytes) too
+        use service::readable_detail;
+        assert!(readable_detail("taint.observe", "\u{1}\u{0}").contains("read untrusted content,"));
+        assert!(readable_detail("taint.observe", "\u{0}\u{1}").contains("read sensitive data,"));
+        assert!(readable_detail("taint.observe", "untrusted content and sensitive data").starts_with("The agent read untrusted content and sensitive data,"));
+        assert_eq!(readable_detail("action", "\u{1}\u{0}"), "\u{1}\u{0}");
 
         let (t, g) = rule_subject("Bash rm -rf ~ | wipes your home folder");
         assert_eq!((t.as_str(), g.as_str()), ("Bash", "rm -rf ~"));
