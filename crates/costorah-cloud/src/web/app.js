@@ -255,8 +255,9 @@ function renderPasskeys(list) {
       el("span", { class: "name", text: p.name }),
       el("span", { class: "sub", text: sub }),
       p.fingerprint ? el("span", { class: "sub mono", text: "fingerprint " + p.fingerprint }) : null);
-    // a laptop trusts a passkey added after it was connected only once it is confirmed there or vouched for here
-    const vouch = p.can_approve && !p.vouched && approvers.length > 1
+    // a laptop trusts a passkey added after it was connected only once it is confirmed there or vouched for here;
+    // the first passkey that can approve is the one laptops trusted when they were connected, so it needs no vouch
+    const vouch = p.can_approve && !p.vouched && approvers.length > 1 && p.cred_id !== approvers[0].cred_id
       ? el("button", { type: "button", class: "btn btn-quiet", text: "Vouch with another passkey", onclick: () => vouchFor(p) })
       : null;
     pk.append(el("li", {}, txt, vouch ? el("div", { class: "acts" }, vouch) : null));
