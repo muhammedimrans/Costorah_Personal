@@ -312,6 +312,18 @@ pub fn heartbeat(dir: &Path, keys: &Keys) -> Result<Value, String> {
     Ok(v)
 }
 
+/// Account recovery codes left, from a heartbeat answer: (left, total). None from a server older than the count.
+pub fn recovery_count(hb: &Value) -> Option<(i64, i64)> {
+    let left = hb.get("recovery_codes_left")?.as_i64()?;
+    Some((left.max(0), hb.get("recovery_codes_total").and_then(|t| t.as_i64()).unwrap_or(10)))
+}
+
+/// The web app's Account page on the server this laptop is connected to, where recovery codes are made (after a
+/// passkey sign-in). None for an address that is not https (or http on this computer).
+pub fn account_url(server: &str) -> Option<String> {
+    check_server(server).ok().map(|s| format!("{s}/#/account"))
+}
+
 // ---------- Phase 4: phone approvals and the remote kill switch ----------
 
 pub const TRUSTED_FILE: &str = "approvers-trusted.json";
@@ -588,6 +600,18 @@ pub fn events(dir: &Path, keys: &Keys, wait: u64) -> Result<Events, String> {
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
+
+    #[test]
+    fn recovery_count_and_account_page() {
+        assert_eq!(recovery_count(&json!({ "paused": false, "recovery_codes_left": 7, "recovery_codes_total": 10 })), Some((7, 10)));
+        assert_eq!(recovery_count(&json!({ "paused": false, "recovery_codes_left": 0 })), Some((0, 10)));
+        assert_eq!(recovery_count(&json!({ "paused": false })), None, "an older server: unknown, not zero");
+        assert_eq!(recovery_count(&json!({ "recovery_codes_left": "lots" })), None);
+        assert_eq!(account_url("https://app.costorah.com/"), Some("https://app.costorah.com/#/account".into()));
+        assert_eq!(account_url("http://localhost:8080"), Some("http://localhost:8080/#/account".into()));
+        assert_eq!(account_url("http://evil.example"), None);
+        assert_eq!(account_url("javascript:alert(1)"), None);
+    }
 
     fn enr(server_key: &SigningKey) -> Enrollment {
         Enrollment {

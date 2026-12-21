@@ -74,6 +74,8 @@
   .switch > span { position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 999px; background: #fff; }
   .switch.off { background: var(--deny); } .switch.off > span { right: auto; left: 4px; }
   .toast { position: fixed; z-index: 50; left: 50%; bottom: 1.25rem; transform: translateX(-50%); max-width: min(32rem, calc(100vw - 2rem)); padding: 0.75rem 1.1rem; border-radius: 1rem; background: #121414; color: #fafcfc; font-size: 14px; }
+  .dl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.25rem; }
+  .dl-hint { margin: 0 0 1rem; }
   .toast:empty { display: none; } .toast.err { background: var(--deny); }
 
   .logo { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
@@ -185,6 +187,7 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol>
 </svg>
 <p id="toast" class="toast" role="status" aria-live="polite"></p>
 
@@ -317,6 +320,12 @@
         <h1>Activity</h1>
         <p>The last 100 steps your agents asked for. The buttons under a step turn it into a lasting rule.</p>
       </div>
+      <div class="dl-row">
+        <span class="quiet">Download the whole log:</span>
+        <button type="button" class="btn btn-plain" data-download="csv" title="One row per step, for a spreadsheet"><svg class="ic"><use href="#i-download"/></svg><span>Spreadsheet (.csv)</span></button>
+        <button type="button" class="btn btn-plain" data-download="jsonl" title="Every signed record; check it with aineb-agent audit verify FILE"><svg class="ic"><use href="#i-download"/></svg><span>Signed record (.jsonl)</span></button>
+      </div>
+      <p class="hint dl-hint">The file stays on this computer. The signed record can be checked later on this laptop with <code>aineb-agent audit verify FILE</code>.</p>
       <div class="chips" role="group" aria-label="Show">
         <button type="button" class="chip" data-filter="all" aria-pressed="true">All</button>
         <button type="button" class="chip" data-filter="ask" aria-pressed="false">Asked you</button>
@@ -387,9 +396,17 @@
           <ul class="acts-list rule-list" data-approvers></ul>
           <p class="hint">Compare each fingerprint with the Account page of the web app. <code>aineb-agent approvers</code> shows the same list.</p>
         </section>
+        <section class="panel card" data-recovery-card>
+          <div class="card-head"><div><h2>Account recovery</h2><p class="quiet">Recovery codes get you back into your account if you lose every passkey</p></div></div>
+          <p data-recovery-words>Connect this laptop to your account (<code>aineb-agent login</code>) to see your recovery codes here.</p>
+          <p class="callout" data-recovery-alert hidden></p>
+          <div class="dl-row"><a class="btn btn-go" data-recovery-link href="#" target="_blank" rel="noopener noreferrer" hidden><span>Manage recovery codes</span></a></div>
+          <p class="hint">Codes are made only on the web, after you sign in with your passkey. This laptop never sees them; it only shows how many are left.</p>
+        </section>
         <section class="panel card">
           <div class="card-head"><div><h2>From the terminal</h2><p class="quiet">Handy over SSH</p></div></div>
           <div class="cmd"><code>aineb-agent log 20</code></div><p class="hint">The last 20 steps and decisions.</p>
+          <div class="cmd"><code>aineb-agent log --export activity.csv</code></div><p class="hint">Save the whole log; a <code>.jsonl</code> name saves the signed record, checked with <code>aineb-agent audit verify FILE</code>.</p>
           <div class="cmd"><code>aineb-agent rules</code></div><p class="hint">Your rules; <code>rules add</code> and <code>rules remove N</code> change them.</p>
           <div class="cmd"><code>aineb-agent check 'git push --force'</code></div><p class="hint">How Costorah would answer, without running anything.</p>
           <div class="cmd"><code>aineb-agent kill</code></div><p class="hint">Stop every agent; <code>kill --off</code> lets them run again.</p>
@@ -445,6 +462,50 @@
   }
   window.addEventListener('hashchange', show);
   show();
+
+  // ---- account recovery: how many codes are left (from the account server), and a link to make new ones on the web
+  function recoveryCard(c) {
+    var words = one('[data-recovery-words]'), alert = one('[data-recovery-alert]'), link = one('[data-recovery-link]');
+    alert.hidden = true;
+    var url = c && c.account_url;
+    link.hidden = !(url && /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:\/])/.test(url));
+    if (!link.hidden) link.href = url;
+    if (!c) { words.textContent = ''; words.appendChild(document.createTextNode('Connect this laptop to your account (')); words.appendChild(el('code', 'aineb-agent login')); words.appendChild(document.createTextNode(') to see your recovery codes here.')); return; }
+    var left = c.recovery_codes_left, total = c.recovery_codes_total || 10;
+    if (left == null) {
+      words.textContent = c.last_sync ? 'Your account server does not report recovery codes to this laptop yet (it needs an update). Check them on the web.' : 'Checking with your account…';
+    } else if (left === 0) {
+      words.textContent = 'No recovery codes left.';
+      alert.textContent = 'If you lose every passkey, you cannot get back into your account. Make a new set on the web.';
+      alert.hidden = false;
+    } else {
+      words.textContent = left + ' of ' + total + ' recovery codes left.';
+      if (left <= 3) { alert.textContent = 'Only ' + left + ' left. Making a new set on the web replaces them.'; alert.hidden = false; }
+    }
+  }
+
+  // ---- download the whole activity log (the file is made by the local service and saved by this browser)
+  each('[data-download]', function (b) {
+    b.onclick = function () {
+      var f = b.getAttribute('data-download');
+      b.disabled = true;
+      fetch('/v1/audit/export?format=' + f, { headers: { 'x-costorah-token': token || '' } })
+        .then(function (r) {
+          if (!r.ok) return r.json().then(function (j) { throw new Error(j.error || r.status); }, function () { throw new Error('HTTP ' + r.status); });
+          var name = ((r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/) || [])[1] || ('costorah-activity.' + f);
+          return r.blob().then(function (blob) {
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url; a.download = name; a.hidden = true;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+            toast('Saved ' + name + ' to your downloads.');
+          });
+        })
+        .catch(function (e) { toast('Could not download the log: ' + e.message, true); })
+        .then(function () { b.disabled = false; });
+    };
+  });
 
   // ---- the welcome panel stays until hidden (remembered in this browser)
   var introHidden = false;
@@ -582,6 +643,7 @@
         ['State folder', s.state_dir],
       ];
       approverList(s.cloud ? s.cloud.approvers : null);
+      recoveryCard(s.cloud);
       var dl = one('[data-facts]'); dl.textContent = '';
       facts.forEach(function (f) { dl.appendChild(el('dt', f[0])); dl.appendChild(el('dd', String(f[1]))); });
     }).catch(function (e) { $('err').hidden = false; $('err').textContent = 'Costorah is not reachable: ' + e.message + '. Is the service running? Try aineb-agent doctor.'; });

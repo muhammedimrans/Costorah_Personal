@@ -61,11 +61,21 @@ impl Line {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct CpLine {
-    size: u64,
-    head: String,
-    sig: String,
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CpLine {
+    pub size: u64,
+    pub head: String,
+    pub sig: String,
+}
+
+impl CpLine {
+    pub fn signed(&self) -> Option<SignedCheckpoint> {
+        if self.sig.len() % 2 != 0 {
+            return None;
+        }
+        let sig = (0..self.sig.len() / 2).map(|i| u8::from_str_radix(self.sig.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?;
+        Some(SignedCheckpoint { cp: Checkpoint { size: self.size, head: unhex32(&self.head)? }, sig })
+    }
 }
 
 pub struct Store {
@@ -149,15 +159,6 @@ impl Store {
 /// Full check of the files in `dir`. Returns (records, checkpoints) on success.
 pub fn verify(dir: &Path, sk: &SigningKey, mac_key: [u8; 32]) -> Result<(usize, usize), String> {
     let lines = read_lines(&dir.join("audit.jsonl"))?;
-    let mac = Log::new(sk.clone(), mac_key);
-    let mut recs = Vec::with_capacity(lines.len());
-    for l in &lines {
-        let r = l.record().ok_or_else(|| format!("record {}: malformed", l.seq))?;
-        if mac.detail_mac(l.detail.as_bytes()) != r.detail_mac {
-            return Err(format!("record {}: the text was changed after it was written", l.seq));
-        }
-        recs.push(r);
-    }
     let mut cps = vec![];
     if let Ok(f) = fs::File::open(dir.join("checkpoints.jsonl")) {
         for l in BufReader::new(f).lines() {
@@ -166,10 +167,24 @@ pub fn verify(dir: &Path, sk: &SigningKey, mac_key: [u8; 32]) -> Result<(usize, 
                 continue;
             }
             let c: CpLine = serde_json::from_str(&l).map_err(|e| e.to_string())?;
-            let sig = (0..c.sig.len() / 2).map(|i| u8::from_str_radix(&c.sig[2 * i..2 * i + 2], 16)).collect::<Result<Vec<u8>, _>>().map_err(|e| e.to_string())?;
-            cps.push(SignedCheckpoint { cp: Checkpoint { size: c.size, head: unhex32(&c.head).ok_or("bad checkpoint head")? }, sig });
+            cps.push(c.signed().ok_or("bad checkpoint")?);
         }
     }
-    verify_log(&sk.verifying_key(), &recs, &cps).map_err(|e| format!("{e:?}"))?;
+    verify_parts(&lines, &cps, sk, mac_key)
+}
+
+/// Check records and checkpoints (from the files, or from an export): every detail against its HMAC, the chain,
+/// and every checkpoint signature.
+pub fn verify_parts(lines: &[Line], cps: &[SignedCheckpoint], sk: &SigningKey, mac_key: [u8; 32]) -> Result<(usize, usize), String> {
+    let mac = Log::new(sk.clone(), mac_key);
+    let mut recs = Vec::with_capacity(lines.len());
+    for l in lines {
+        let r = l.record().ok_or_else(|| format!("record {}: malformed", l.seq))?;
+        if mac.detail_mac(l.detail.as_bytes()) != r.detail_mac {
+            return Err(format!("record {}: the text was changed after it was written", l.seq));
+        }
+        recs.push(r);
+    }
+    verify_log(&sk.verifying_key(), &recs, cps).map_err(|e| format!("{e:?}"))?;
     Ok((recs.len(), cps.len()))
 }
