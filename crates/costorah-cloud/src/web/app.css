@@ -295,3 +295,6 @@ input[type="checkbox"] { width: auto; accent-color: var(--coal); box-shadow: non
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* recovery codes: one per line, easy to copy */
+.codes { white-space: pre; font-size: 1em; line-height: 1.7; }

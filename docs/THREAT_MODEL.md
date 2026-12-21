@@ -85,7 +85,8 @@ compromised phone or passkey provider.
 | A stolen or left-open session adds the thief's passkey (which could then approve asks and turn the kill switch off) | adding a passkey needs a sign-in from the last 10 minutes, the account gets an e-mail when one is added (`tests/bas.rs` C1), and laptops do not accept the new passkey until it is confirmed on the laptop or vouched for by a passkey they already trust |
 | Floods: sign-up e-mails, device codes, sign-in steps | caps per address and in total (`Limits`, set with `COSTORAH_MAX_*`); per-client limits belong in the reverse proxy (`tests/bas.rs` C4) |
 | TLS stripping | `Strict-Transport-Security` on https origins |
-| Lost every passkey | **open**: no account recovery yet |
+| Lost every passkey | ten recovery codes shown once at sign-up (80 random bits each, stored as SHA-256 with the account id, single use, new set on the Account page after a fresh sign-in). Recovering needs a recovery code and a one-time code sent to the account's e-mail; a wrong recovery code uses up a try of the e-mail code (5 tries per e-mail, 5 e-mails a day). Recovery signs out every other session and e-mails the owner (`account_recovery_needs_a_recovery_code_and_the_mailbox`) |
+| Stolen recovery code plus mailbox | gets into the web account (rules, devices, a new passkey), but laptops do not accept the new passkey until it is confirmed on the laptop, so it cannot approve agent steps or turn the kill switch off there. The owner gets an e-mail |
 | Sign-in reveals which e-mails have accounts | **open** (accepted for now) |
 | Invite codes guessed or reused | 60 random bits, stored as SHA-256, limited uses and expiry, checked before any e-mail is sent and used up only after the e-mail is proven (`private_beta_needs_an_invite`) |
 | Beta feedback leaks commands | `aineb-agent report` holds counts, tool names and program names only, and Costorah never sends it (`patterns_keep_no_arguments`) |

@@ -17,6 +17,7 @@
 //! | POST | /v1/signup/finish `{ceremony, credential}` | anyone | create the account, sign in |
 //! | POST | /v1/login/start `{email}` | anyone | start a passkey sign-in |
 //! | POST | /v1/login/finish `{ceremony, credential}` | anyone | sign in |
+//! | GET/POST | /v1/recovery, /v1/recover/* | see `recovery.rs` | recovery codes, and getting back in without a passkey |
 //! | POST | /v1/logout | web session | |
 //! | GET  | /v1/me | web session | account, passkeys, devices |
 //! | POST | /v1/passkeys/start, /v1/passkeys/finish | web session | add another passkey |
@@ -39,6 +40,7 @@ pub mod db;
 pub mod mail;
 pub mod phone;
 pub mod push;
+pub mod recovery;
 mod web;
 
 use aineb_core::cloudproto::{self, b64, unb64, PolicyPayload, Signed};
@@ -604,8 +606,10 @@ async fn signup_finish(State(st): St, Json(r): Json<RegFinish>) -> R<Response> {
         return Err(bad("this address already has an account; sign in instead"));
     }
     store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()))?;
+    // shown once, on the page that follows: the way back in if every passkey is lost
+    let codes = recovery::new_codes(&c, &account)?;
     let cookie = start_session(&st, &c, &account)?;
-    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": email }))).into_response())
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": email, "recovery_codes": codes }))).into_response())
 }
 
 // ---------- sign-in ----------
@@ -1149,6 +1153,11 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/v1/signup/finish", post(signup_finish))
         .route("/v1/login/start", post(login_start))
         .route("/v1/login/finish", post(login_finish))
+        .route("/v1/recovery", get(recovery::status))
+        .route("/v1/recovery/codes", post(recovery::regenerate))
+        .route("/v1/recover/start", post(recovery::start))
+        .route("/v1/recover/verify", post(recovery::verify))
+        .route("/v1/recover/finish", post(recovery::finish))
         .route("/v1/logout", post(logout))
         .route("/v1/me", get(me))
         .route("/v1/passkeys/start", post(passkey_add_start))

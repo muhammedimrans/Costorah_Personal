@@ -69,7 +69,7 @@ impl T {
     }
 
     /// Full sign-up: e-mail code, then a software passkey.
-    pub async fn signup(&mut self, email: &str, auth: &mut WebauthnAuthenticator<SoftPasskey>) {
+    pub async fn signup(&mut self, email: &str, auth: &mut WebauthnAuthenticator<SoftPasskey>) -> Value {
         let (s, _) = self.post("/v1/signup/email", json!({ "email": email })).await;
         assert_eq!(s, StatusCode::OK);
         let mail = self.mailer.last_to(&email.trim().to_lowercase()).unwrap();
@@ -81,6 +81,7 @@ impl T {
         let (s, v) = self.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "test key" })).await;
         assert_eq!(s, StatusCode::OK, "{v}");
         assert!(self.cookie.is_some());
+        v
     }
 
     pub async fn login(&mut self, email: &str, auth: &mut WebauthnAuthenticator<SoftPasskey>) -> (StatusCode, Value) {
@@ -732,4 +733,100 @@ async fn a_new_passkey_is_vouched_for_by_an_older_one() {
     let new = pol.approvers.iter().find(|k| k.cred_id == new_id).unwrap();
     let vouch = new.endorsement.clone().expect("the vouch reaches the laptop");
     assert!(passkey::verify(&[old], "localhost", ORIGIN, &passkey::endorse_challenge(&account, new), &vouch).is_ok());
+}
+
+fn mail_code(t: &T, to: &str) -> String {
+    let mail = t.mailer.last_to(to).unwrap();
+    mail.split_whitespace().find(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_digit())).unwrap().into()
+}
+
+/// Allow another e-mail code at once (the server waits a minute between codes to one address).
+fn let_resend(t: &T) {
+    t.st.db.lock().unwrap().execute("UPDATE email_codes SET created_at=created_at-120", []).unwrap();
+}
+
+/// Lost every passkey: a recovery code from sign-up plus a code sent to the e-mail address make a new passkey, sign
+/// out every other browser and use the recovery code up. Either code alone is not enough.
+#[tokio::test]
+async fn account_recovery_needs_a_recovery_code_and_the_mailbox() {
+    let mut t = T::new();
+    let mut a = soft();
+    let v = t.signup("khan@example.com", &mut a).await;
+    let codes: Vec<String> = serde_json::from_value(v["recovery_codes"].clone()).unwrap();
+    assert_eq!(codes.len(), 10);
+    assert_eq!(t.get("/v1/recovery").await.1["left"], 10);
+    // only hashes are stored
+    let stored: Vec<Vec<u8>> = {
+        let c = t.st.db.lock().unwrap();
+        let mut q = c.prepare("SELECT code_hash FROM recovery_codes").unwrap();
+        q.query_map([], |r| r.get(0)).unwrap().flatten().collect()
+    };
+    assert_eq!(stored.len(), 10);
+    assert!(stored.iter().all(|h| !String::from_utf8_lossy(h).contains(&codes[0][..4])));
+    let old_session = t.cookie.take();
+
+    // an address with no account gets the same answer and no mail
+    assert_eq!(t.post("/v1/recover/start", json!({ "email": "nobody@example.com" })).await.0, StatusCode::OK);
+    assert!(t.mailer.last_to("nobody@example.com").is_none());
+    assert_eq!(t.post("/v1/recover/verify", json!({ "email": "nobody@example.com", "code": "000000", "recovery_code": codes[0] })).await.0, StatusCode::BAD_REQUEST);
+
+    // the right e-mail code with a wrong recovery code, or the right recovery code with a wrong e-mail code, fails
+    assert_eq!(t.post("/v1/recover/start", json!({ "email": "khan@example.com" })).await.0, StatusCode::OK);
+    let code = mail_code(&t, "khan@example.com");
+    assert_eq!(t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": "AAAA-BBBB-CCCC-DDDD" })).await.0, StatusCode::BAD_REQUEST);
+    let wrong_mail = if code == "000000" { "111111" } else { "000000" };
+    assert_eq!(t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": wrong_mail, "recovery_code": codes[0] })).await.0, StatusCode::BAD_REQUEST);
+    // both right (typed in lower case without dashes): a new passkey from a new authenticator
+    let (s, v) = t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": codes[0].replace('-', "").to_lowercase() })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let mut b = soft();
+    let ccr = serde_json::from_value(v["options"].clone()).unwrap();
+    let cred = b.do_registration(Url::parse(ORIGIN).unwrap(), ccr).unwrap();
+    let (s, v) = t.post("/v1/recover/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "new phone" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["codes_left"], 9);
+    assert!(t.cookie.is_some(), "signed in");
+    let (_, me) = t.get("/v1/me").await;
+    assert_eq!(me["passkeys"].as_array().unwrap().len(), 2);
+    let mail = t.mailer.last_to("khan@example.com").unwrap();
+    assert!(mail.contains("was just recovered") && mail.contains("aineb-agent approvers"), "{mail}");
+    // the new passkey signs in
+    let new_session = t.cookie.take();
+    assert_eq!(t.login("khan@example.com", &mut b).await.0, StatusCode::OK);
+    // every session from before the recovery was signed out
+    t.cookie = old_session;
+    assert_eq!(t.get("/v1/me").await.0, StatusCode::UNAUTHORIZED);
+    t.cookie = None;
+
+    // the used recovery code does not work twice
+    let_resend(&t);
+    assert_eq!(t.post("/v1/recover/start", json!({ "email": "khan@example.com" })).await.0, StatusCode::OK);
+    let code = mail_code(&t, "khan@example.com");
+    assert_eq!(t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": codes[0] })).await.0, StatusCode::BAD_REQUEST);
+    // five wrong tries end this e-mail code, even with a right recovery code after
+    for _ in 0..4 {
+        assert_eq!(t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": "AAAA-BBBB-CCCC-DDDD" })).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (s, v) = t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": codes[1] })).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(v["error"].as_str().unwrap().contains("too many"), "{v}");
+
+    // new codes: the old ones stop working; it needs a fresh sign-in
+    t.cookie = new_session;
+    let (s, v) = t.post("/v1/recovery/codes", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let fresh: Vec<String> = serde_json::from_value(v["codes"].clone()).unwrap();
+    assert_eq!(fresh.len(), 10);
+    assert!(t.mailer.last_to("khan@example.com").unwrap().contains("New recovery codes"));
+    assert_eq!(t.get("/v1/recovery").await.1["left"], 10);
+    t.st.db.lock().unwrap().execute("UPDATE sessions SET created_at=created_at-3600", []).unwrap();
+    let (s, v) = t.post("/v1/recovery/codes", json!({})).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("recovery codes"), "{v}");
+    t.cookie = None;
+    let_resend(&t);
+    assert_eq!(t.post("/v1/recover/start", json!({ "email": "khan@example.com" })).await.0, StatusCode::OK);
+    let code = mail_code(&t, "khan@example.com");
+    assert_eq!(t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": codes[2] })).await.0, StatusCode::BAD_REQUEST, "an old code");
+    assert_eq!(t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": fresh[0] })).await.0, StatusCode::OK);
 }

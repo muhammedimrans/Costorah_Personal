@@ -53,13 +53,24 @@
         <label id="invite-row" class="field" hidden><span>Invite code (for a new account)</span><input id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="CST-XXXX-XXXX-XXXX"></label>
         <button type="submit" class="btn btn-go btn-lg btn-block"><svg class="ic"><use href="#i-key"/></svg>Sign in with passkey</button>
         <button type="button" id="signup" class="btn btn-plain btn-lg btn-block">Create an account</button>
+        <p class="center"><button type="button" id="recover-open" class="btn btn-quiet">Lost your passkey?</button></p>
+      </form>
+      <form id="recover-form" class="stack" hidden>
+        <p>Recover your account with one of the recovery codes you saved when you signed up, and a code we send to your e-mail. Then you make a new passkey.</p>
+        <label class="field"><span>E-mail</span><input id="rec-email" type="email" autocomplete="username" required></label>
+        <button type="button" id="rec-send" class="btn btn-plain btn-lg btn-block">Send me an e-mail code</button>
+        <label class="field"><span>Code from the e-mail</span><input id="rec-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+        <label class="field"><span>Recovery code</span><input id="rec-recovery" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></label>
+        <button type="submit" class="btn btn-go btn-lg btn-block">Make a new passkey</button>
+        <p class="hint">Your laptops will not accept approvals from the new passkey until you confirm it on each laptop with <code>aineb-agent approvers</code>.</p>
+        <p class="center"><button type="button" id="recover-close" class="btn btn-quiet">Back to sign in</button></p>
       </form>
       <form id="code-form" class="stack" hidden>
         <p>We sent a 6-digit code to <strong id="code-email"></strong>.</p>
         <label class="field"><span>Code</span><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
         <button type="submit" class="btn btn-go btn-lg btn-block">Create my passkey</button>
       </form>
-      <p class="note"><svg class="ic ok"><use href="#i-shield"/></svg><span>Your prompts, files and logs stay on your laptop. Your account holds only your e-mail, your passkeys and the names and keys of your laptops.</span></p>
+      <p class="note"><svg class="ic ok"><use href="#i-shield"/></svg><span>Your prompts, files and logs stay on your laptop. Your account holds only your e-mail, your passkeys, scrambled copies of your recovery codes and the names and keys of your laptops.</span></p>
     </section>
     <section class="panel-glow auth-hero" aria-hidden="true">
       <div class="hero-stack">
@@ -153,6 +164,16 @@
         <p class="quiet">What your AI agents are up to, and what needs you.</p>
       </header>
 
+      <section id="codes-show" class="panel card" hidden>
+        <div class="card-head"><div><h2>Save your recovery codes</h2><p class="quiet">Shown only now. Each code gets you back in once if you lose every passkey, together with a code we e-mail you.</p></div></div>
+        <code id="codes-list" class="code-box codes"></code>
+        <div class="row">
+          <button type="button" class="btn btn-plain" data-copy="codes-list">Copy</button>
+          <button type="button" id="codes-done" class="btn btn-go">I have saved them</button>
+        </div>
+        <p class="hint">Keep them in a password manager or on paper, away from this device. Anyone with a code and your e-mail can get into this web account (but cannot approve on your laptops).</p>
+      </section>
+
       <section id="setup" class="panel card setup" hidden>
         <div class="card-head">
           <div><h2>Get set up</h2><p class="quiet">Three steps. Nothing else on this page needs setting: the built-in rules protect a laptop as soon as it is connected.</p></div>
@@ -184,7 +205,7 @@
             <span class="step-dot"><svg class="ic"><use href="#i-check"/></svg><span>3</span></span>
             <div class="step-body">
               <h3>Add a second passkey</h3>
-              <p class="quiet">There is no password reset, so a passkey on a second device is your way back in if you lose this one.</p>
+              <p class="quiet">A passkey on a second device is the easiest way back in if you lose this one. Your recovery codes are the last resort.</p>
               <div class="row"><button type="button" class="btn btn-plain" data-add-passkey><svg class="ic"><use href="#i-key"/></svg>Add a passkey</button></div>
             </div>
           </li>
@@ -337,6 +358,14 @@
             <button type="button" class="btn btn-plain" data-add-passkey><svg class="ic"><use href="#i-plus"/></svg>Add</button>
           </div>
           <ul id="passkeys" class="mini-list"></ul>
+        </section>
+        <section class="panel card">
+          <div class="card-head">
+            <div><h2>Recovery codes</h2><p class="quiet">Your way back in if you lose every passkey</p></div>
+            <button type="button" id="codes-new" class="btn btn-plain">Make new codes</button>
+          </div>
+          <p id="codes-left" class="quiet"></p>
+          <p class="hint">Making new codes stops the old ones. It needs a sign-in in the last 10 minutes.</p>
         </section>
         <section class="panel card">
           <div class="card-head"><div><h2>This device</h2><p class="quiet">Alerts when a laptop asks for your OK</p></div></div>
