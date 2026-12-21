@@ -460,7 +460,12 @@
     'ask:no-answer': 'Asked in the agent', 'deny:killswitch': 'Stopped'
   };
   // records that are not agent steps, in words (the record keeps the short code, shown on hover)
-  var otherWords = { 'taint.observe:recorded': ['Watching closely', 'chip chip-orange'] };
+  var otherWords = {
+    'taint.observe:recorded': ['Watching closely', 'chip chip-orange'],
+    // approver passkeys (PR 36): a new one waiting for the person, and changes to which ones approve here
+    'approver.waiting:ask': ['New passkey waiting', 'chip chip-orange'], 'approver.trusted:ok': ['Passkey trusted', 'chip chip-lime'],
+    'approver.confirm:ok': ['Passkey confirmed', 'chip chip-lime'], 'approver.remove:ok': ['Passkey removed', 'chip']
+  };
   // the record's own words, except rule changes, which are stored as JSON
   function describe(r) {
     var d = r.detail.replace(/^[0-9a-f]{64} /, '');
