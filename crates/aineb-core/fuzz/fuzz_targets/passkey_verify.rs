@@ -12,7 +12,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let pk = aineb_core::passkey::TestPasskey::new(7);
     let mut keys = vec![pk.key()];
-    keys.push(aineb_core::passkey::ApproverKey { cred_id: a.cred_id.clone(), alg: "EdDSA".into(), key: aineb_core::cloudproto::b64(&[9u8; 32]), name: String::new() });
+    keys.push(aineb_core::passkey::ApproverKey { cred_id: a.cred_id.clone(), alg: "EdDSA".into(), key: aineb_core::cloudproto::b64(&[9u8; 32]), name: String::new(), endorsement: None });
     let ch = aineb_core::passkey::approval_challenge("dev", "req", &"ab".repeat(32), "approve");
     assert!(aineb_core::passkey::verify(&keys, "localhost", "http://localhost:8787", &ch, &a).is_err(), "a forged assertion was accepted");
 });

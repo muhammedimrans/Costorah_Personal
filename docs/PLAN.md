@@ -91,6 +91,8 @@ corporate product).
   the `/approve` page. Approving needs a passkey with user verification; the passkey signs this device, this request and
   this action hash, and the laptop checks that signature itself, so a cloud that lies cannot approve anything
 - [x] The account's passkey public keys reach the laptop inside the signed policy (`cloud-approvers.json`)
+- [x] The laptop trusts only the passkeys it pinned at login, ones the person confirms on the laptop, and ones a trusted
+  passkey vouched for (`approvers-trusted.json`, `aineb-agent approvers`); a breached cloud cannot add an approver
 - [x] No answer in time: the request is withdrawn and the agent's own prompt asks, as before. `phone_approvals: false`
   turns this off
 - [x] Web Push without a payload (VAPID, key derived from the cloud key): the lock screen says only that something waits;

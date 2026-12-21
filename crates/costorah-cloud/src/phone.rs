@@ -37,27 +37,58 @@ fn approver_from_passkey(pk: &Passkey, name: &str) -> Option<ApproverKey> {
             let mut v = vec![4u8];
             v.extend_from_slice(e.x.as_ref());
             v.extend_from_slice(e.y.as_ref());
-            Some(ApproverKey { cred_id, alg: "ES256".into(), key: b64(&v), name: name.into() })
+            Some(ApproverKey { cred_id, alg: "ES256".into(), key: b64(&v), name: name.into(), endorsement: None })
         }
-        (COSEAlgorithm::EDDSA, COSEKeyType::EC_OKP(o)) => Some(ApproverKey { cred_id, alg: "EdDSA".into(), key: b64(o.x.as_ref()), name: name.into() }),
+        (COSEAlgorithm::EDDSA, COSEKeyType::EC_OKP(o)) => Some(ApproverKey { cred_id, alg: "EdDSA".into(), key: b64(o.x.as_ref()), name: name.into(), endorsement: None }),
         _ => None,
     }
 }
 
 /// The passkeys of an account that can sign approvals.
 pub fn approver_keys(c: &Connection, account: &str) -> R<Vec<ApproverKey>> {
-    let mut q = c.prepare("SELECT passkey_json, name, approver_json FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
-    let rows = q.query_map([account], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).map_err(internal)?;
+    let mut q = c.prepare("SELECT passkey_json, name, approver_json, endorsement_json FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let rows = q
+        .query_map([account], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?)))
+        .map_err(internal)?;
     let mut out = vec![];
     for r in rows {
-        let (pj, name, aj) = r.map_err(internal)?;
-        if let Some(k) = aj.and_then(|a| serde_json::from_str::<ApproverKey>(&a).ok()) {
-            out.push(k);
-        } else if let Some(k) = serde_json::from_str::<Passkey>(&pj).ok().and_then(|pk| approver_from_passkey(&pk, &name)) {
+        let (pj, name, aj, ej) = r.map_err(internal)?;
+        let key = aj.and_then(|a| serde_json::from_str::<ApproverKey>(&a).ok()).or_else(|| serde_json::from_str::<Passkey>(&pj).ok().and_then(|pk| approver_from_passkey(&pk, &name)));
+        if let Some(mut k) = key {
+            k.endorsement = ej.and_then(|e| serde_json::from_str::<Assertion>(&e).ok());
             out.push(k);
         }
     }
     Ok(out)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct EndorseReq {
+    /// the passkey being vouched for (base64url credential id)
+    cred_id: String,
+    /// an assertion by another passkey of the account over `passkey::endorse_challenge`
+    assertion: Assertion,
+}
+
+/// Store a vouch for a newer passkey, signed by another passkey of the account. The cloud checks it so a mistake
+/// shows at once, but the laptops are what count: each one accepts the vouch only from a passkey it already trusts.
+pub(crate) async fn endorse(State(st): St, headers: HeaderMap, Json(r): Json<EndorseReq>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let c = st.db.lock().unwrap();
+    let keys = approver_keys(&c, &account)?;
+    let target = keys.iter().find(|k| k.cred_id == r.cred_id).ok_or_else(|| bad("no such passkey on this account, or it cannot approve"))?;
+    if r.assertion.cred_id == target.cred_id {
+        return Err(bad("a passkey cannot vouch for itself; use one of your other passkeys"));
+    }
+    let others: Vec<ApproverKey> = keys.iter().filter(|k| k.cred_id != target.cred_id).cloned().collect();
+    passkey::verify(&others, &rp_id(&st), &st.origin_str(), &passkey::endorse_challenge(&account, target), &r.assertion)
+        .map_err(|e| ApiError(StatusCode::FORBIDDEN, format!("passkey check failed: {e}")))?;
+    let raw = unb64(&target.cred_id).ok_or_else(|| bad("bad credential id"))?;
+    c.execute("UPDATE passkeys SET endorsement_json=?1 WHERE cred_id=?2 AND account_id=?3", params![serde_json::to_string(&r.assertion).map_err(internal)?, raw, account]).map_err(internal)?;
+    c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
+    drop(c);
+    st.bump();
+    Ok(Json(json!({ "ok": true })))
 }
 
 fn rp_id(st: &AppState) -> String {
