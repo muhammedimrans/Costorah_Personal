@@ -1,7 +1,8 @@
 //! The cloud's SQLite store. What it holds is the whole of what Costorah keeps about a person in the cloud:
 //!
 //!   accounts       e-mail, a random user handle for passkeys, the rules set on the web (signed when sent)
-//!   passkeys       passkey public keys and their counters (no private key ever reaches the cloud)
+//!   passkeys       passkey public keys and their counters (no private key ever reaches the cloud), and a vouch for
+//!                  a newer passkey signed by an older one, which laptops check before they trust the newer one
 //!   devices        each laptop's Ed25519 public key, its name and platform, last seen
 //!   email_codes    pending sign-up codes, hashed, 15 minutes
 //!   sessions       web sign-in sessions, hashed tokens
@@ -143,6 +144,8 @@ pub fn open(path: &str) -> Result<Connection, String> {
     let _ = c.busy_timeout(std::time::Duration::from_secs(5));
     // Phase 4 column on a Phase 3 database (fails harmlessly when it is already there)
     let _ = c.execute_batch("ALTER TABLE passkeys ADD COLUMN approver_json TEXT;");
+    // a vouch for this passkey signed by another passkey of the account, which laptops check before trusting it
+    let _ = c.execute_batch("ALTER TABLE passkeys ADD COLUMN endorsement_json TEXT;");
     // Phase 5 columns
     for col in ["plan TEXT NOT NULL DEFAULT 'free'", "plan_status TEXT", "plan_until INTEGER", "stripe_customer TEXT", "stripe_sub TEXT"] {
         let _ = c.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {col};"));

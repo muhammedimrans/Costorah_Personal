@@ -246,11 +246,38 @@ function renderDevices(list) {
 function renderPasskeys(list) {
   const pk = $("passkeys");
   pk.replaceChildren();
+  const approvers = list.filter((p) => p.can_approve);
   for (const p of list) {
-    pk.append(el("li", {}, el("span", { class: "txt" },
+    let sub = "added " + new Date(p.created_at * 1000).toLocaleDateString();
+    if (!p.can_approve) sub += " · signs in only, cannot approve";
+    else if (p.vouched) sub += " · vouched for by another passkey";
+    const txt = el("span", { class: "txt" },
       el("span", { class: "name", text: p.name }),
-      el("span", { class: "sub", text: "added " + new Date(p.created_at * 1000).toLocaleDateString() }))));
+      el("span", { class: "sub", text: sub }),
+      p.fingerprint ? el("span", { class: "sub mono", text: "fingerprint " + p.fingerprint }) : null);
+    // a laptop trusts a passkey added after it was connected only once it is confirmed there or vouched for here;
+    // the first passkey that can approve is the one laptops trusted when they were connected, so it needs no vouch
+    const vouch = p.can_approve && !p.vouched && approvers.length > 1 && p.cred_id !== approvers[0].cred_id
+      ? el("button", { type: "button", class: "btn btn-quiet", text: "Vouch with another passkey", onclick: () => vouchFor(p) })
+      : null;
+    pk.append(el("li", {}, txt, vouch ? el("div", { class: "acts" }, vouch) : null));
   }
+}
+
+// Another passkey of the account signs a vouch for `p`. Laptops accept it only from a passkey they already trust;
+// otherwise the person confirms `p` on the laptop with `aineb-agent approvers confirm FINGERPRINT`.
+async function vouchFor(p) {
+  say("");
+  try {
+    const others = me.passkeys.filter((o) => o.can_approve && o.cred_id !== p.cred_id).map((o) => o.cred_id);
+    if (!others.length) throw new Error("You have no other passkey that can vouch for this one. Confirm it on your laptop instead: aineb-agent approvers");
+    const ch = await sha256(["costorah-add-approver-v1", me.account, p.cred_id, p.alg, p.key]);
+    say("Use one of your other passkeys (not the new one) to vouch for \"" + p.name + "\".");
+    const assertion = await passkeySign(ch, me.rp_id, others);
+    await api("POST", "/v1/passkeys/endorse", { cred_id: p.cred_id, assertion });
+    say("Vouched. Your laptops that trust the passkey you used will accept the new one within a minute.");
+    refresh();
+  } catch (e) { say(e.message, true); }
 }
 
 // ---------- setup checklist ----------
@@ -400,9 +427,17 @@ async function addPasskey() {
   try {
     const s = await api("POST", "/v1/passkeys/start", {});
     const cred = await navigator.credentials.create(creationOptions(s.options));
-    await api("POST", "/v1/passkeys/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
-    say("Passkey added.");
-    refresh();
+    const r = await api("POST", "/v1/passkeys/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
+    await refresh();
+    const added = me && me.passkeys.find((p) => p.cred_id === r.cred_id);
+    if (added && added.can_approve && me.passkeys.some((p) => p.can_approve && p.cred_id !== added.cred_id)
+        && confirm("Passkey added. Your laptops will not accept approvals from it until you vouch for it with one of your other passkeys (or confirm it on the laptop). Vouch for it now?")) {
+      await vouchFor(added);
+    } else if (added && added.can_approve) {
+      say("Passkey added. To let it approve on a laptop, confirm it there: aineb-agent approvers confirm " + added.fingerprint);
+    } else {
+      say("Passkey added.");
+    }
   } catch (e) { say(e.message, true); }
 }
 

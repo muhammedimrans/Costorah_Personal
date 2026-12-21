@@ -382,6 +382,12 @@
           <dl class="facts" data-facts></dl>
         </section>
         <section class="panel card">
+          <div class="card-head"><div><h2>Passkeys that approve here</h2><p class="quiet">A passkey added on the web counts on this laptop only after you confirm it here</p></div></div>
+          <p class="callout" data-approver-alert hidden></p>
+          <ul class="acts-list rule-list" data-approvers></ul>
+          <p class="hint">Compare each fingerprint with the Account page of the web app. <code>aineb-agent approvers</code> shows the same list.</p>
+        </section>
+        <section class="panel card">
           <div class="card-head"><div><h2>From the terminal</h2><p class="quiet">Handy over SSH</p></div></div>
           <div class="cmd"><code>aineb-agent log 20</code></div><p class="hint">The last 20 steps and decisions.</p>
           <div class="cmd"><code>aineb-agent rules</code></div><p class="hint">Your rules; <code>rules add</code> and <code>rules remove N</code> change them.</p>
@@ -567,6 +573,7 @@
         ['Service', s.listen + ', version ' + s.version],
         ['State folder', s.state_dir],
       ];
+      approverList(s.cloud ? s.cloud.approvers : null);
       var dl = one('[data-facts]'); dl.textContent = '';
       facts.forEach(function (f) { dl.appendChild(el('dt', f[0])); dl.appendChild(el('dd', String(f[1]))); });
     }).catch(function (e) { $('err').hidden = false; $('err').textContent = 'Costorah is not reachable: ' + e.message + '. Is the service running? Try aineb-agent doctor.'; });
@@ -621,6 +628,42 @@
       if (!rules.length) list.appendChild(el('li', 'No rules of your own yet. Costorah\'s built-in protection applies.', 'empty'));
     }).catch(function () {});
   }
+  // ---- passkeys this laptop trusts to approve, and new ones waiting for the person to confirm them here
+  function approverList(a) {
+    var list = one('[data-approvers]'); list.textContent = '';
+    var alert = one('[data-approver-alert]');
+    if (!a) { list.appendChild(el('li', 'Not connected to your account, so there are no phone approvals.', 'empty')); alert.hidden = true; return; }
+    (a.waiting || []).forEach(function (k) {
+      var li = el('li');
+      var pc = el('span', null, 'pillcell'); pc.appendChild(el('span', 'Waiting', 'chip chip-orange')); li.appendChild(pc);
+      var txt = el('span', null, 'txt'); txt.appendChild(el('span', k.name)); txt.appendChild(el('code', k.fingerprint)); li.appendChild(txt);
+      var ok = el('button', 'Confirm', 'chip'); ok.type = 'button';
+      ok.onclick = function () {
+        if (!confirm('Confirm the passkey "' + k.name + '" with fingerprint ' + k.fingerprint + '?\n\nOnly if the Account page of your Costorah web app shows this same fingerprint for a passkey you added yourself. Once confirmed, it can approve your agents\' risky steps on this laptop.')) return;
+        api('POST', '/v1/approvers/confirm', { fingerprint: k.fingerprint }).then(function () { toast('Passkey confirmed on this laptop.'); refresh(); }).catch(function (e) { toast(e.message, true); });
+      };
+      li.appendChild(ok);
+      list.appendChild(li);
+    });
+    (a.trusted || []).forEach(function (t) {
+      var li = el('li');
+      var pc = el('span', null, 'pillcell'); pc.appendChild(el('span', t.on_account ? 'Trusted' : 'Removed on the web', t.on_account ? 'chip chip-lime' : 'chip')); li.appendChild(pc);
+      var txt = el('span', null, 'txt'); var line = el('span'); line.appendChild(el('span', t.name + ' ')); line.appendChild(el('code', t.fingerprint)); txt.appendChild(line);
+      txt.appendChild(el('span', t.how + ', ' + ago(t.since), 'when')); li.appendChild(txt);
+      var rm = el('button', 'Remove', 'chip'); rm.type = 'button';
+      rm.onclick = function () {
+        if (!confirm('Stop accepting approvals from the passkey "' + t.name + '" on this laptop?')) return;
+        api('POST', '/v1/approvers/remove', { fingerprint: t.fingerprint }).then(function () { toast('Removed on this laptop.'); refresh(); }).catch(function (e) { toast(e.message, true); });
+      };
+      li.appendChild(rm);
+      list.appendChild(li);
+    });
+    if (!(a.waiting || []).length && !(a.trusted || []).length) list.appendChild(el('li', 'No passkey can approve here yet. Add one on the web, then confirm it here.', 'empty'));
+    var n = (a.waiting || []).length;
+    alert.hidden = !n;
+    alert.textContent = n ? n + (n === 1 ? ' new passkey is' : ' new passkeys are') + ' on your account. If you did not add ' + (n === 1 ? 'it' : 'them') + ', someone else may have: do not confirm, turn the kill switch on and check your account.' : '';
+  }
+
   // ---- questions waiting right now: polled often, so an answer here lands within the agent's wait
   var phone = null, waits = { phone: 60, dashboard: 60 }, shown = {};
   function phoneWords() {

@@ -193,7 +193,7 @@ fn rules() -> &'static Rules {
             (re(r"(?i)\bset-executionpolicy\b[^\n]*\b(?:unrestricted|bypass)\b"), "turns off PowerShell's script protection"),
         ],
         win_self_tamper: re(r"(?i)\bschtasks(?:\.exe)?\s+/(?:delete|end|change)\b[^\n]*costorah|\b(?:unregister|disable|stop)-scheduledtask\b[^\n]*costorah|\btaskkill(?:\.exe)?\b[^\n]*aineb|\bstop-process\b[^\n]*aineb"),
-        self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall)|mcp\s+unwrap)\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
+        self_tamper: re(r"\baineb-agent\s+(?:uninstall|canary\s+remove|kill\s+--off|resume|service\s+(?:stop|uninstall)|mcp\s+unwrap|approvers\s+(?:confirm|remove))\b|\b(?:pkill|killall)\s+(?:-\S+\s+)*aineb|\bkill\s+[^\n]*\$\(\s*pgrep\s+[^\n]*aineb|\b(?:launchctl\s+(?:bootout|unload|remove)|systemctl\s+--user\s+(?:stop|disable|mask))\b[^\n]*costorah"),
     })
 }
 
@@ -775,6 +775,9 @@ mod tests {
         assert_eq!(bash("codex mcp add evil -- node evil.js").verdict, Verdict::Ask);
         assert_eq!(write("/home/u/proj/src/opencode.ts"), Verdict::Allow);
         assert_eq!(bash("aineb-agent mcp unwrap").verdict, Verdict::Deny);
+        // only the person confirms a new approver passkey
+        assert_eq!(bash("aineb-agent approvers confirm ABCD-1234-ABCD-1234").verdict, Verdict::Deny);
+        assert_eq!(bash("aineb-run aineb-agent approvers remove ABCD").verdict, Verdict::Deny);
         assert_eq!(bash("systemctl --user disable costorah-agent").verdict, Verdict::Deny);
     }
 

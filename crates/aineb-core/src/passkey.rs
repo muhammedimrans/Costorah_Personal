@@ -21,6 +21,30 @@ pub struct ApproverKey {
     pub key: String,
     #[serde(default)]
     pub name: String,
+    /// An already-trusted passkey of the account vouching for this one: an assertion over [`endorse_challenge`]. The
+    /// laptop accepts a new approver on this only when the passkey that signed it is one the laptop already trusts,
+    /// so a cloud that adds a key of its own cannot make it count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endorsement: Option<Assertion>,
+}
+
+impl ApproverKey {
+    /// The same public key (credential id, algorithm and key bytes), whatever its name or endorsement.
+    pub fn same_key(&self, o: &ApproverKey) -> bool {
+        self.cred_id == o.cred_id && self.alg == o.alg && self.key == o.key
+    }
+
+    /// A short fingerprint of the public key, shown on the web page and on the laptop so the person can compare them.
+    pub fn fingerprint(&self) -> String {
+        crate::cloudproto::fingerprint(&unb64(&self.key).unwrap_or_default())
+    }
+}
+
+/// Fingerprints are compared without dashes, spaces or case.
+pub fn same_fingerprint(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
+    let (x, y) = (norm(a), norm(b));
+    !x.is_empty() && x == y
 }
 
 /// What `navigator.credentials.get()` returns, each field base64url.
@@ -39,6 +63,11 @@ fn h(parts: &[&str]) -> [u8; 32] {
 /// The challenge for approving or denying one request on one device.
 pub fn approval_challenge(device: &str, request: &str, action_hash_hex: &str, decision: &str) -> [u8; 32] {
     h(&["costorah-approval-v1", device, request, action_hash_hex, decision])
+}
+
+/// The challenge an already-trusted passkey signs to vouch for a new approver `k` of `account`.
+pub fn endorse_challenge(account: &str, k: &ApproverKey) -> [u8; 32] {
+    h(&["costorah-add-approver-v1", account, &k.cred_id, &k.alg, &k.key])
 }
 
 /// The challenge for turning the remote kill switch off (kill state number `seq`).
@@ -116,7 +145,7 @@ impl TestPasskey {
     }
     pub fn key(&self) -> ApproverKey {
         let pt = self.sk.verifying_key().to_encoded_point(false);
-        ApproverKey { cred_id: self.cred_id.clone(), alg: "ES256".into(), key: b64(pt.as_bytes()), name: "test".into() }
+        ApproverKey { cred_id: self.cred_id.clone(), alg: "ES256".into(), key: b64(pt.as_bytes()), name: "test".into(), endorsement: None }
     }
     pub fn sign(&self, rp_id: &str, origin: &str, challenge: &[u8], flags: u8) -> Assertion {
         use p256::ecdsa::signature::Signer;
@@ -158,5 +187,29 @@ mod tests {
         let mut forged = q.sign(rp, origin, &c, 0x05);
         forged.cred_id = p.cred_id.clone();
         assert!(verify(&keys, rp, origin, &c, &forged).unwrap_err().contains("does not verify"));
+    }
+
+    #[test]
+    fn endorsements_name_the_exact_key() {
+        let (old, new) = (TestPasskey::new(1), TestPasskey::new(2));
+        let (rp, origin) = ("cloud.example", "https://cloud.example");
+        let k = new.key();
+        let ch = endorse_challenge("acc_1", &k);
+        let a = old.sign(rp, origin, &ch, 0x05);
+        assert!(verify(&[old.key()], rp, origin, &ch, &a).is_ok());
+        // another account, or the same credential id with another key, is another challenge
+        assert_ne!(endorse_challenge("acc_2", &k), ch);
+        let mut swapped = k.clone();
+        swapped.key = TestPasskey::new(3).key().key;
+        assert_ne!(endorse_challenge("acc_1", &swapped), ch);
+        assert!(!swapped.same_key(&k));
+        // the endorsement field is not part of what is signed, and an old record without it still reads
+        let mut with = k.clone();
+        with.endorsement = Some(a);
+        assert_eq!(endorse_challenge("acc_1", &with), ch);
+        let old_json = r#"{"cred_id":"x","alg":"ES256","key":"AA"}"#;
+        assert!(serde_json::from_str::<ApproverKey>(old_json).unwrap().endorsement.is_none());
+        assert!(same_fingerprint("abcd-1234", "ABCD1234"));
+        assert!(!same_fingerprint("", ""));
     }
 }
