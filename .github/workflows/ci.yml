@@ -94,12 +94,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -y musl-tools bc
-          rustup target add x86_64-unknown-linux-musl
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           cargo build -p aineb-agent --target x86_64-unknown-linux-musl
+          # the static arm64 build, as released (libc names some system calls only for glibc there)
+          cargo check -p aineb-agent --target aarch64-unknown-linux-musl
           (cd packaging/npm && npm test && npm pack --dry-run)
           scripts/test-install.sh target/x86_64-unknown-linux-musl/debug/aineb-agent
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: clang
   site:
     # the static website in site/ (Cloudflare Pages): local links, anchors, alt text, no scripts
     runs-on: ubuntu-latest

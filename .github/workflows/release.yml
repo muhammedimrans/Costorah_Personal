@@ -25,7 +25,45 @@ on:
 permissions:
   contents: read
 jobs:
+  # checks the release key settings before twenty minutes of builds: the key must be a repository variable (not a
+  # secret) named RELEASE_PUBKEY, set together with the secret RELEASE_SIGNING_KEY, or neither for an unsigned draft
+  preflight:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - name: Release key settings
+        env:
+          RELEASE_PUBKEY: ${{ vars.RELEASE_PUBKEY }}
+          HAS_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY != '' }}
+          HAS_PUBKEY_SECRET: ${{ secrets.RELEASE_PUBKEY != '' }}
+        run: |
+          set -euo pipefail
+          where="Settings > Secrets and variables > Actions"
+          if [ -z "$RELEASE_PUBKEY" ]; then
+            if [ "$HAS_PUBKEY_SECRET" = true ]; then
+              echo "::error::RELEASE_PUBKEY is saved as a secret; it must be a variable. In $where, open the Variables tab, add RELEASE_PUBKEY there (the public key, one line of 44 characters) and delete the RELEASE_PUBKEY secret."
+              exit 1
+            fi
+            if [ "$HAS_SIGNING_KEY" = true ]; then
+              echo "::error::the secret RELEASE_SIGNING_KEY is set but the variable RELEASE_PUBKEY is not. In $where, open the Variables tab and add RELEASE_PUBKEY (the public key that release-keygen.sh printed, one line of 44 characters)."
+              exit 1
+            fi
+            echo "::warning::no release key: this draft will be unsigned (docs/RELEASING.md)."
+            exit 0
+          fi
+          n=$(printf '%s' "$RELEASE_PUBKEY" | base64 -d 2>/dev/null | wc -c | tr -d ' ') || n=0
+          if [ "$n" != 32 ]; then
+            echo "::error::the variable RELEASE_PUBKEY is not an Ed25519 public key (expected one line of base64 that decodes to 32 bytes, got $n bytes). Copy the last line that scripts/release-keygen.sh printed."
+            exit 1
+          fi
+          if [ "$HAS_SIGNING_KEY" != true ]; then
+            echo "::error::the variable RELEASE_PUBKEY is set but the secret RELEASE_SIGNING_KEY is not, so the installers would refuse this release. In $where, add the whole release-key.pem file (with its BEGIN and END lines) as the secret RELEASE_SIGNING_KEY."
+            exit 1
+          fi
+          echo "Release key settings look right."
   build:
+    needs: preflight
     permissions:
       contents: read
     strategy:
@@ -115,8 +153,16 @@ jobs:
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           scripts/make-manifest.sh "$TAG" "$base" dist > dist/manifest.json
           if [ -n "$RELEASE_SIGNING_KEY" ]; then
-            umask 077
-            printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release-key.pem"
+            # owner-only key file; in a subshell, so the rest of the step keeps the normal umask (dpkg-deb refuses a
+            # package folder that only its owner can read)
+            (umask 077 && printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release-key.pem")
+            # the private key must belong to the public key built into the binaries and the installers
+            got=$(openssl pkey -in "$RUNNER_TEMP/release-key.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 | tr -d '\n') || got=""
+            if [ "$got" != "$RELEASE_PUBKEY" ]; then
+              rm -f "$RUNNER_TEMP/release-key.pem"
+              echo "::error::the secret RELEASE_SIGNING_KEY is not the private key for the variable RELEASE_PUBKEY (or is not a whole PEM file with its BEGIN and END lines)."
+              exit 1
+            fi
             scripts/release-sign.sh dist/manifest.json "$RUNNER_TEMP/release-key.pem"
             rm -f "$RUNNER_TEMP/release-key.pem"
             echo "SIGNED=yes" >> "$GITHUB_ENV"
