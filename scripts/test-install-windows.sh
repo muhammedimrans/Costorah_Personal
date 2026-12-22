@@ -11,7 +11,8 @@
 set -euo pipefail
 bin="$(cd "$(dirname "${1:?usage: test-install-windows.sh BINARY}")" && pwd)/$(basename "$1")"
 here=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d)
+# C:/... form: both Git Bash tools and Windows programs (the runner's openssl may be either) read it
+work=$(cygpath -m "$(mktemp -d)")
 srv=""
 trap '[ -n "$srv" ] && kill "$srv" 2>/dev/null; rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
