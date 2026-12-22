@@ -80,7 +80,7 @@ out=$(run_env "$h" COSTORAH_VERIFIER=bc COSTORAH_NO_SETUP=1 sh "$work/install.sh
 grep -q "Release signature checked." <<< "$out" || { echo "$out"; fail "bc: signature not checked"; }
 [ -x "$h/bin/aineb-agent" ] || fail "binary not installed (bc)"
 # no SHELL here, so the PATH line goes to ~/.profile
-grep -qF "export PATH=\"$h/bin:\$PATH\"" "$h/.profile" || fail "the bin folder was not added to ~/.profile"
+grep -qF "export PATH=\"$h/bin:\$PATH\"" "$h/.profile" 2>/dev/null || { echo "$out"; fail "the bin folder was not added to ~/.profile"; }
 run_env "$h" COSTORAH_VERIFIER=bc COSTORAH_NO_SETUP=1 sh "$work/install.sh" >/dev/null 2>&1 < /dev/null || fail "second bc install failed"
 [ "$(grep -cF "$h/bin" "$h/.profile")" = 1 ] || fail "the PATH line was added twice"
 

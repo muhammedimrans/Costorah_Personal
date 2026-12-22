@@ -69,7 +69,8 @@ test('command line', () => {
   assert.deepStrictEqual(c.plan(['--help']), [false, null]);
 });
 
-test('the binary replaces an old one in place', () => {
+// Unix file modes and the aineb-run symlink; the Windows variant is the next test
+test('the binary replaces an old one in place', { skip: process.platform === 'win32' }, () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'costorah-npm-'));
   c.placeBinary(d, Buffer.from('old'));
   const dest = c.placeBinary(d, Buffer.from('new'));
