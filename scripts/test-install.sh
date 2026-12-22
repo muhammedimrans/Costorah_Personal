@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # End-to-end test of the two installers against a fake release served over HTTPS on this machine:
-# scripts/install.sh (signed and unsigned) and the npm launcher (packaging/npm). Each must download the binary,
+# scripts/install.sh (signed, checked with OpenSSL and with bc, and unsigned) and the npm launcher (packaging/npm). Each must download the binary,
 # check it, put it in a fresh bin folder and run `aineb-agent setup`; each must refuse a tampered binary.
 #
 #   scripts/test-install.sh path/to/aineb-agent
 #
-# Needs openssl (1.1.1+), python3, curl and node.
+# Needs openssl (1.1.1+), bc, python3, curl and node.
 set -euo pipefail
 bin="$(cd "$(dirname "${1:?usage: test-install.sh BINARY}")" && pwd)/$(basename "$1")"
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -62,29 +62,40 @@ echo "== install.sh, signed"
 h="$work/h1"; mkdir -p "$h"
 sed "s|@RELEASE_PUBKEY@|$pub|" "$here/scripts/install.sh" > "$work/install.sh"
 out=$(run_env "$h" sh "$work/install.sh" "${SETUP[@]}" 2>&1 < /dev/null) || true
-echo "$out" | grep -q "Release signature checked." || { echo "$out"; fail "signature not checked"; }
-echo "$out" | grep -q "Welcome to Costorah Personal" || { echo "$out"; fail "setup did not run"; }
-echo "$out" | grep -q "the service is not reachable" || { echo "$out"; fail "setup did not reach its doctor check"; }
+grep -q "Release signature checked." <<< "$out" || { echo "$out"; fail "signature not checked"; }
+grep -q "Welcome to Costorah Personal" <<< "$out" || { echo "$out"; fail "setup did not run"; }
+grep -q "the service is not reachable" <<< "$out" || { echo "$out"; fail "setup did not reach its doctor check"; }
 [ -x "$h/bin/aineb-agent" ] || fail "binary not installed"
 "$h/bin/aineb-agent" version >/dev/null
 
 echo "== install.sh, unsigned script (no key yet)"
 h="$work/h2"; mkdir -p "$h"
 out=$(run_env "$h" COSTORAH_NO_SETUP=1 sh "$here/scripts/install.sh" 2>&1 < /dev/null) || { echo "$out"; fail "unsigned install failed"; }
-echo "$out" | grep -q "not signed yet" || { echo "$out"; fail "no unsigned notice"; }
+grep -q "not signed yet" <<< "$out" || { echo "$out"; fail "no unsigned notice"; }
 [ -x "$h/bin/aineb-agent" ] || fail "binary not installed (unsigned)"
+
+echo "== install.sh, signed, checked with bc (as on a Mac without Homebrew's OpenSSL); PATH added once"
+h="$work/h2b"; mkdir -p "$h"
+# zsh, as on a Mac (macOS's sh fills in SHELL by itself when it is not set)
+out=$(run_env "$h" SHELL=/bin/zsh COSTORAH_VERIFIER=bc COSTORAH_NO_SETUP=1 sh "$work/install.sh" 2>&1 < /dev/null) || { echo "$out"; fail "bc install failed"; }
+grep -q "Release signature checked." <<< "$out" || { echo "$out"; fail "bc: signature not checked"; }
+[ -x "$h/bin/aineb-agent" ] || fail "binary not installed (bc)"
+grep -qF "export PATH=\"$h/bin:\$PATH\"" "$h/.zshrc" 2>/dev/null || { echo "$out"; fail "the bin folder was not added to ~/.zshrc"; }
+run_env "$h" SHELL=/bin/zsh COSTORAH_VERIFIER=bc COSTORAH_NO_SETUP=1 sh "$work/install.sh" >/dev/null 2>&1 < /dev/null || fail "second bc install failed"
+[ "$(grep -cF "$h/bin" "$h/.zshrc")" = 1 ] || fail "the PATH line was added twice"
 
 echo "== npm launcher"
 h="$work/h3"; mkdir -p "$h"
 out=$(run_env "$h" COSTORAH_RELEASE_PUBKEY="$pub" node "$here/packaging/npm/bin/costorah.js" setup "${SETUP[@]}" 2>&1 < /dev/null) || true
-echo "$out" | grep -q "Release signature checked." || { echo "$out"; fail "npm: signature not checked"; }
-echo "$out" | grep -q "Welcome to Costorah Personal" || { echo "$out"; fail "npm: setup did not run"; }
+grep -q "Release signature checked." <<< "$out" || { echo "$out"; fail "npm: signature not checked"; }
+grep -q "Welcome to Costorah Personal" <<< "$out" || { echo "$out"; fail "npm: setup did not run"; }
 [ -x "$h/bin/aineb-agent" ] || fail "npm: binary not installed"
 
 echo "== a tampered binary is refused by both"
 printf 'x' >> "$work/rel/aineb-agent-$target"
 h="$work/h4"; mkdir -p "$h"
 if run_env "$h" sh "$work/install.sh" "${SETUP[@]}" >/dev/null 2>&1 < /dev/null; then fail "install.sh took a tampered binary"; fi
+if run_env "$h" COSTORAH_VERIFIER=bc sh "$work/install.sh" "${SETUP[@]}" >/dev/null 2>&1 < /dev/null; then fail "install.sh (bc) took a tampered binary"; fi
 if run_env "$h" COSTORAH_RELEASE_PUBKEY="$pub" node "$here/packaging/npm/bin/costorah.js" --install-only >/dev/null 2>&1; then fail "npm took a tampered binary"; fi
 [ ! -e "$h/bin/aineb-agent" ] || fail "a tampered binary was installed"
 
@@ -94,6 +105,8 @@ cp "$bin" "$work/rel/aineb-agent-$target"
 "$here/scripts/release-keygen.sh" "$work/other.pem" >/dev/null
 "$here/scripts/release-sign.sh" "$work/rel/manifest.json" "$work/other.pem" >/dev/null
 if run_env "$h" sh "$work/install.sh" "${SETUP[@]}" >/dev/null 2>&1 < /dev/null; then fail "install.sh took a manifest signed by another key"; fi
+out=$(run_env "$h" COSTORAH_VERIFIER=bc sh "$work/install.sh" "${SETUP[@]}" 2>&1 < /dev/null) && fail "install.sh (bc) took a manifest signed by another key"
+grep -q "signature does not match" <<< "$out" || { echo "$out"; fail "install.sh (bc): no signature error"; }
 if run_env "$h" COSTORAH_RELEASE_PUBKEY="$pub" node "$here/packaging/npm/bin/costorah.js" --install-only >/dev/null 2>&1; then fail "npm took a manifest signed by another key"; fi
 
 echo "install tests passed"

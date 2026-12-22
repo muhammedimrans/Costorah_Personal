@@ -7,8 +7,9 @@ Code, Cursor, MCP servers), and starts its guided setup.
 npx costorah
 ```
 
-That downloads the prebuilt `aineb-agent` for your Mac or Linux computer from the project's GitHub release (nothing is
-compiled), checks the release signature and the file's SHA-256, puts it in `~/.local/bin`, and runs
+That downloads the prebuilt `aineb-agent` for your Mac, Linux or Windows computer from the project's GitHub release
+(nothing is compiled), checks the release signature and the file's SHA-256, puts it in `~/.local/bin`
+(`%LOCALAPPDATA%\Programs\Costorah` on Windows), and runs
 `aineb-agent setup`, which explains each step and asks before it changes anything.
 
 - `npx costorah setup --yes` takes every default without asking.
@@ -16,7 +17,8 @@ compiled), checks the release signature and the file's SHA-256, puts it in `~/.l
 - `npx costorah doctor` (or any other `aineb-agent` command) runs that command, installing first if needed.
 
 The package has no install scripts: nothing runs until you run `costorah`. The agent lives in `~/.local/bin`
-(`COSTORAH_BIN_DIR` to change), not inside npm's folders, so your agents' hooks keep working after npm cleans its
+or `%LOCALAPPDATA%\Programs\Costorah` (`COSTORAH_BIN_DIR` to change), not inside npm's folders, so your agents' hooks keep working after npm cleans its
 cache. To remove it: `aineb-agent uninstall claude-code`, `aineb-agent uninstall cursor`, `aineb-agent mcp unwrap`,
 stop the service (`systemctl --user disable --now costorah-agent` on Linux,
-`launchctl bootout gui/$(id -u)/com.costorah.agent` on macOS), then delete `~/.local/bin/aineb-agent`.
+`launchctl bootout gui/$(id -u)/com.costorah.agent` on macOS, `schtasks /Delete /TN Costorah\Agent /F` on Windows),
+then delete `~/.local/bin/aineb-agent` (on Windows, the `Costorah` folder in `%LOCALAPPDATA%\Programs`).

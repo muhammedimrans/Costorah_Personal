@@ -16,6 +16,7 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/404.html` | Served by Pages for any unknown address |
 | `site/styles.css` | Styles for every page, light and dark (follows the visitor's system setting) |
 | `site/_headers` | Security and cache headers that Cloudflare Pages adds to every response (CSP allows only the site's own files) |
+| `site/_redirects` | Short install addresses: `/install.sh` and `/install.ps1` redirect (302) to the latest GitHub release's installers |
 | `site/logo.svg` | Logo and favicon |
 | `site/fonts/` | Plus Jakarta Sans, self-hosted (SIL Open Font License, `OFL.txt`) |
 

@@ -6,7 +6,7 @@
    offline and backed up.
 2. In the repository settings, add the printed public key as the Actions **variable** `RELEASE_PUBKEY`, and the whole
    PEM file as the Actions **secret** `RELEASE_SIGNING_KEY`. Set both or neither: with the variable but not the
-   secret, install.sh and the npm package expect a signature the release does not have, and refuse to install.
+   secret, install.sh, install.ps1 and the npm package expect a signature the release does not have, and refuse to install.
    Until both are set, releases are unsigned: the installers check only the SHA-256 and say so, and built-in updates
    refuse them.
 3. Choose a licence (open question). The Homebrew formula's `license` line is a placeholder until then, and the npm
@@ -18,18 +18,21 @@
 
 1. Set the version in the root `Cargo.toml` (`[workspace.package] version`) and merge that.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The Release workflow tests on Linux (x86_64 and arm64) and macOS, builds `aineb-agent` for linux-x86_64 and
-   linux-aarch64 (static musl builds, so they run on any distribution), macos-aarch64 and macos-x86_64 (built on the
-   Apple-silicon runner), and makes a **draft** release with the binaries, `manifest.json` (and `.sig` when signed),
-   the `.deb` files (amd64, arm64), `install.sh` (with the public key filled in), `costorah-VERSION.tgz` (the npm
-   package), `costorah.rb` and `SHA256SUMS`.
+3. The Release workflow tests on Linux (x86_64 and arm64), macOS and Windows, builds `aineb-agent` for linux-x86_64
+   and linux-aarch64 (static musl builds, so they run on any distribution), macos-aarch64 and macos-x86_64 (built on
+   the Apple-silicon runner) and windows-x86_64 (`aineb-agent-windows-x86_64.exe`), and makes a **draft** release with
+   the binaries, `manifest.json` (and `.sig` when signed), the `.deb` files (amd64, arm64), `install.sh` and
+   `install.ps1` (with the public key filled in), `costorah-VERSION.tgz` (the npm package), `costorah.rb` and
+   `SHA256SUMS`.
 4. Check the draft (the notes say if the manifest is not signed), then publish it. Built-in updates and
    `curl .../releases/latest/download/install.sh | sh` use the latest **published** release, so neither works
-   while it is a draft.
+   while it is a draft. The same goes for the short addresses `https://personal.costorah.com/install.sh` and
+   `/install.ps1`, which redirect there (`site/_redirects`; they go live when the site deploys from `main`).
 5. npm: download `costorah-VERSION.tgz` from the release and run `npm publish costorah-VERSION.tgz` (npm asks for
    your second factor). Each npm version downloads the binaries of the GitHub release with the same version, so
    publish to npm only after the GitHub release is published.
-6. Homebrew: copy `costorah.rb` into your tap repository (`homebrew-costorah`).
+6. Homebrew: copy `costorah.rb` into your tap repository, as `Formula/costorah.rb` in a public repository named
+   `homebrew-costorah`. People then run `brew install muhammedimrans/costorah/costorah`, then `aineb-agent setup`.
 
 ## The first release
 
@@ -57,4 +60,8 @@ its manifest is signed with a fresh expiry; otherwise built-in updates and new i
   binaries downloaded in a browser from the release page are stopped by Gatekeeper until this is done. `install.sh` and
   `npx costorah` download with curl and Node, which do not mark files as downloaded, so they are not stopped (the
   workflow gives each macOS binary an ad-hoc signature, which Apple silicon needs to run it at all).
+- Windows code signing needs a code-signing certificate (paid). Until then the .exe is unsigned: `install.ps1` and
+  `npx costorah` download it with PowerShell and Node, which do not mark it as downloaded from the internet, so
+  SmartScreen should not stop it there (not yet tried on a real PC); downloaded in a browser, SmartScreen and Defender
+  may warn.
 - An apt repository for the `.deb` (for now people download it from the release page).

@@ -1,15 +1,17 @@
 # Builds a release when a tag like v0.2.0 is pushed, and leaves it as a DRAFT for the maintainer to check and publish.
 #
 # Prebuilt binaries, so nobody compiles anything to install: Linux x86_64 and arm64 (static, musl: no glibc version
-# needed, so any distribution), macOS arm64 and x86_64. Plus the .deb files, install.sh (curl | sh), the npm package
-# tarball (npx costorah) and the Homebrew formula.
+# needed, so any distribution), macOS arm64 and x86_64, Windows x86_64 (Windows on ARM runs it through its built-in
+# emulation). Plus the .deb files, install.sh (curl | sh), install.ps1 (irm | iex, Windows), the npm package tarball
+# (npx costorah) and the Homebrew formula.
 #
 # Needs (set by the maintainer; see docs/RELEASING.md):
-#   variable RELEASE_PUBKEY        the release public key, built into the binaries, install.sh and the npm package so
+#   variable RELEASE_PUBKEY        the release public key, built into the binaries, install.sh, install.ps1 and the npm package so
 #                                  they can check downloads and updates
 #   secret   RELEASE_SIGNING_KEY   the release private key (PEM); without it the manifest is not signed and the
 #                                  draft says so
-# macOS signing and notarization are not done here (they need the maintainer's Apple Developer ID).
+# macOS signing and notarization are not done here (they need the maintainer's Apple Developer ID), and neither is
+# Windows code signing (it needs a code-signing certificate), so SmartScreen may warn about the .exe.
 name: Release
 on:
   push:
@@ -47,7 +49,15 @@ jobs:
             rust: x86_64-apple-darwin
             target: macos-x86_64
             test: false
+          - os: windows-latest
+            rust: x86_64-pc-windows-msvc
+            target: windows-x86_64
+            ext: .exe
+            test: true
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -58,8 +68,9 @@ jobs:
       - name: musl C compiler (for the static Linux build)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
+      # the cloud server needs OpenSSL, which the Windows runner lacks (it is tested on Linux and macOS)
       - if: matrix.test
-        run: cargo test --all
+        run: cargo test --workspace ${{ runner.os == 'Windows' && '--exclude costorah-cloud' || '' }}
         env:
           COSTORAH_KEYSTORE: file
       - run: cargo build --release -p aineb-agent --target ${{ matrix.rust }}
@@ -69,12 +80,14 @@ jobs:
           CC_aarch64_unknown_linux_musl: musl-gcc
       - run: |
           mkdir -p dist
-          cp "target/${{ matrix.rust }}/release/aineb-agent" "dist/aineb-agent-${{ matrix.target }}"
-          strip "dist/aineb-agent-${{ matrix.target }}" || true
+          out="dist/aineb-agent-${{ matrix.target }}${{ matrix.ext }}"
+          cp "target/${{ matrix.rust }}/release/aineb-agent${{ matrix.ext }}" "$out"
+          # an MSVC .exe keeps its symbols in a separate .pdb, so there is nothing to strip on Windows
+          if [ "$RUNNER_OS" != Windows ]; then strip "$out" || true; fi
           # stripping drops the linker's ad-hoc signature, and Apple silicon refuses to run an unsigned binary
-          if [ "$RUNNER_OS" = macOS ]; then codesign --force --sign - "dist/aineb-agent-${{ matrix.target }}"; fi
+          if [ "$RUNNER_OS" = macOS ]; then codesign --force --sign - "$out"; fi
           # the built binary must run here (the cross-built Intel one runs under Rosetta when it is installed)
-          "dist/aineb-agent-${{ matrix.target }}" version || [ "${{ matrix.test }}" = false ]
+          "$out" version || [ "${{ matrix.test }}" = false ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bin-${{ matrix.target }}
@@ -113,22 +126,26 @@ jobs:
           packaging/deb/build-deb.sh "$TAG" dist/aineb-agent-linux-x86_64 dist amd64
           packaging/deb/build-deb.sh "$TAG" dist/aineb-agent-linux-aarch64 dist arm64
           sed "s|@RELEASE_PUBKEY@|${RELEASE_PUBKEY}|" scripts/install.sh > dist/install.sh
+          sed "s|@RELEASE_PUBKEY@|${RELEASE_PUBKEY}|" scripts/install.ps1 > dist/install.ps1
           sha() { sha256sum "dist/aineb-agent-$1" | cut -d' ' -f1; }
           sed -e "s|@VERSION@|${TAG#v}|" -e "s|@BASE_URL@|$base|" -e "s|@LICENSE@|:cannot_represent|" \
               -e "s|@SHA_MACOS_AARCH64@|$(sha macos-aarch64)|" -e "s|@SHA_MACOS_X86_64@|$(sha macos-x86_64)|" \
-              -e "s|@SHA_LINUX_X86_64@|$(sha linux-x86_64)|" packaging/homebrew/costorah.rb > dist/costorah.rb
+              -e "s|@SHA_LINUX_X86_64@|$(sha linux-x86_64)|" -e "s|@SHA_LINUX_AARCH64@|$(sha linux-aarch64)|" \
+              packaging/homebrew/costorah.rb > dist/costorah.rb
           # npm package (npx costorah; Node and npm come with the runner): fetches this release's binaries; the maintainer
           # publishes it (docs/RELEASING.md)
           cp -R packaging/npm "$RUNNER_TEMP/npm"
           (cd "$RUNNER_TEMP/npm" && npm version --no-git-tag-version "${TAG#v}" >/dev/null \
             && sed -i "s|@RELEASE_PUBKEY@|${RELEASE_PUBKEY}|" bin/costorah.js && npm pack --pack-destination "$GITHUB_WORKSPACE/dist")
-          (cd dist && sha256sum aineb-agent-* *.deb install.sh costorah-*.tgz > SHA256SUMS)
+          (cd dist && sha256sum aineb-agent-* *.deb install.sh install.ps1 costorah-*.tgz > SHA256SUMS)
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           note="Draft built by the Release workflow. Check it, then publish."
-          [ "$SIGNED" = yes ] || note="$note WARNING: the manifest is NOT signed (no RELEASE_SIGNING_KEY secret), so built-in updates will refuse it, and install.sh and npx costorah install it without a signature check (SHA-256 only)."
-          note="$note macOS binaries are not notarized yet: downloaded in a browser, Gatekeeper stops them (install.sh and npx costorah are not affected; docs/RELEASING.md)."
+          [ "$SIGNED" = yes ] || note="$note WARNING: the manifest is NOT signed (no RELEASE_SIGNING_KEY secret), so built-in updates will refuse it, and install.sh, install.ps1 and npx costorah install it without a signature check (SHA-256 only)."
+          note="$note macOS binaries are not notarized yet: downloaded in a browser, Gatekeeper stops them (install.sh, Homebrew and npx costorah are not affected; docs/RELEASING.md)."
+          note="$note The Windows .exe is not code-signed yet, so SmartScreen or Defender may warn when it is downloaded in a browser (docs/RELEASING.md)."
+          note="$note Install: Linux and macOS: curl -fsSL https://personal.costorah.com/install.sh | sh ; macOS with Homebrew: brew install muhammedimrans/costorah/costorah ; Windows (PowerShell): irm https://personal.costorah.com/install.ps1 | iex ; anywhere with Node.js 18+: npx costorah"
           gh release create "$TAG" --draft --title "Costorah $TAG" --notes "$note" dist/*

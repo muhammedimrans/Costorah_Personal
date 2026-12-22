@@ -202,10 +202,18 @@ fn when(ts: u64) -> String {
     }
 }
 
+/// Was this program started as `aineb-run` (`aineb-run`, or `aineb-run.exe` on Windows)?
+fn invoked_as_run(argv0: &std::path::Path) -> bool {
+    match argv0.file_name().and_then(|f| f.to_str()) {
+        Some(f) => f == "aineb-run" || (cfg!(windows) && f.eq_ignore_ascii_case("aineb-run.exe")),
+        None => false,
+    }
+}
+
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    // `aineb-run CMD...` (a link to this program) is `aineb-agent run CMD...`
-    if std::env::args_os().next().map(|a| std::path::Path::new(&a).file_name().map(|f| f == "aineb-run").unwrap_or(false)).unwrap_or(false) {
+    // `aineb-run CMD...` (a link to this program, or a copy named aineb-run.exe on Windows) is `aineb-agent run CMD...`
+    if std::env::args_os().next().map(|a| invoked_as_run(std::path::Path::new(&a))).unwrap_or(false) {
         args.insert(0, "run".into());
     }
     let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
@@ -854,6 +862,15 @@ mod bas_tests;
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn started_as_aineb_run() {
+        assert!(invoked_as_run(std::path::Path::new("/home/k/.local/bin/aineb-run")));
+        assert!(invoked_as_run(std::path::Path::new("aineb-run")));
+        assert!(!invoked_as_run(std::path::Path::new("/home/k/.local/bin/aineb-agent")));
+        assert!(!invoked_as_run(std::path::Path::new("aineb-runner")));
+        assert_eq!(invoked_as_run(std::path::Path::new(r"C:\Users\k\AppData\Local\Programs\Costorah\aineb-run.exe")), cfg!(windows));
+    }
 
     fn svc(dir: &std::path::Path) -> service::Service {
         service::Service::open(dir.to_path_buf(), state::Config::default()).unwrap()
