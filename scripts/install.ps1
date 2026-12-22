@@ -30,26 +30,27 @@ function Test-Ed25519Signature([byte[]]$PublicKey, [byte[]]$Signature, [byte[]]$
     $int = { param([byte[]]$b) [System.Numerics.BigInteger]::new([byte[]]($b + [byte]0)) }
     $md = { param($x) $r = [System.Numerics.BigInteger]::Remainder($x, $p); if ($r.Sign -lt 0) { $r + $p } else { $r } }
     $inv = { param($x) [System.Numerics.BigInteger]::ModPow((& $md $x), $p - 2, $p) }
-    # points in extended coordinates (X, Y, Z, T); one formula adds and doubles
+    # points in extended coordinates (X, Y, Z, T); one formula adds and doubles. (PowerShell's variable names ignore
+    # case, so no name here may differ from another only in case: $p is the prime.)
     $add = {
-        param($P, $Q)
-        $a = & $md (($P[1] - $P[0]) * ($Q[1] - $Q[0]))
-        $b = & $md (($P[1] + $P[0]) * ($Q[1] + $Q[0]))
-        $c = & $md ($d * $P[3] * $Q[3] * 2)
-        $z = & $md ($P[2] * $Q[2] * 2)
+        param($pt1, $pt2)
+        $a = & $md (($pt1[1] - $pt1[0]) * ($pt2[1] - $pt2[0]))
+        $b = & $md (($pt1[1] + $pt1[0]) * ($pt2[1] + $pt2[0]))
+        $c = & $md ($d * $pt1[3] * $pt2[3] * 2)
+        $z = & $md ($pt1[2] * $pt2[2] * 2)
         $e = $b - $a; $f = $z - $c; $g = $z + $c; $h = $b + $a
         , @((& $md ($e * $f)), (& $md ($g * $h)), (& $md ($f * $g)), (& $md ($e * $h)))
     }
     $mul = {
-        param($n, $P)
-        $R = @([System.Numerics.BigInteger]::Zero, [System.Numerics.BigInteger]::One, [System.Numerics.BigInteger]::One, [System.Numerics.BigInteger]::Zero)
-        $Q = $P
+        param($n, $pt)
+        $acc = @([System.Numerics.BigInteger]::Zero, [System.Numerics.BigInteger]::One, [System.Numerics.BigInteger]::One, [System.Numerics.BigInteger]::Zero)
+        $dbl = $pt
         while ($n.Sign -gt 0) {
-            if (-not $n.IsEven) { $R = & $add $R $Q }
-            $Q = & $add $Q $Q
+            if (-not $n.IsEven) { $acc = & $add $acc $dbl }
+            $dbl = & $add $dbl $dbl
             $n = [System.Numerics.BigInteger]::Divide($n, 2)
         }
-        , $R
+        , $acc
     }
     $rBytes = [byte[]]$Signature[0..31]
     $s = & $int ([byte[]]$Signature[32..63])
@@ -70,14 +71,14 @@ function Test-Ed25519Signature([byte[]]$PublicKey, [byte[]]$Signature, [byte[]]$
     $negA = @((& $md ($p - $x)), $y, [System.Numerics.BigInteger]::One, (& $md (($p - $x) * $y)))
     $bx = [System.Numerics.BigInteger]::Parse('15112221349535400772501151409588531511454012693041857206046113283949847762202')
     $by = [System.Numerics.BigInteger]::Parse('46316835694926478169428394003475163141307993866256225615783033603165251855960')
-    $B = @($bx, $by, [System.Numerics.BigInteger]::One, (& $md ($bx * $by)))
+    $basePt = @($bx, $by, [System.Numerics.BigInteger]::One, (& $md ($bx * $by)))
     $sha = [System.Security.Cryptography.SHA512]::Create()
     $k = [System.Numerics.BigInteger]::Remainder((& $int $sha.ComputeHash([byte[]]($rBytes + $PublicKey + $Message))), $l)
     $sha.Dispose()
-    $P = & $add (& $mul $s $B) (& $mul $k $negA)
-    $zi = & $inv $P[2]
-    $ex = & $md ($P[0] * $zi)
-    $ey = & $md ($P[1] * $zi)
+    $res = & $add (& $mul $s $basePt) (& $mul $k $negA)
+    $zi = & $inv $res[2]
+    $ex = & $md ($res[0] * $zi)
+    $ey = & $md ($res[1] * $zi)
     $enc = $ey
     if (-not $ex.IsEven) { $enc = $enc + $two255 }
     return ($enc -eq (& $int $rBytes))
