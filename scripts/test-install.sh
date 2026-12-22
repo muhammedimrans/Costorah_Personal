@@ -76,13 +76,13 @@ grep -q "not signed yet" <<< "$out" || { echo "$out"; fail "no unsigned notice";
 
 echo "== install.sh, signed, checked with bc (as on a Mac without Homebrew's OpenSSL); PATH added once"
 h="$work/h2b"; mkdir -p "$h"
-out=$(run_env "$h" COSTORAH_VERIFIER=bc COSTORAH_NO_SETUP=1 sh "$work/install.sh" 2>&1 < /dev/null) || { echo "$out"; fail "bc install failed"; }
+# zsh, as on a Mac (macOS's sh fills in SHELL by itself when it is not set)
+out=$(run_env "$h" SHELL=/bin/zsh COSTORAH_VERIFIER=bc COSTORAH_NO_SETUP=1 sh "$work/install.sh" 2>&1 < /dev/null) || { echo "$out"; fail "bc install failed"; }
 grep -q "Release signature checked." <<< "$out" || { echo "$out"; fail "bc: signature not checked"; }
 [ -x "$h/bin/aineb-agent" ] || fail "binary not installed (bc)"
-# no SHELL here, so the PATH line goes to ~/.profile
-grep -qF "export PATH=\"$h/bin:\$PATH\"" "$h/.profile" 2>/dev/null || { echo "$out"; fail "the bin folder was not added to ~/.profile"; }
-run_env "$h" COSTORAH_VERIFIER=bc COSTORAH_NO_SETUP=1 sh "$work/install.sh" >/dev/null 2>&1 < /dev/null || fail "second bc install failed"
-[ "$(grep -cF "$h/bin" "$h/.profile")" = 1 ] || fail "the PATH line was added twice"
+grep -qF "export PATH=\"$h/bin:\$PATH\"" "$h/.zshrc" 2>/dev/null || { echo "$out"; fail "the bin folder was not added to ~/.zshrc"; }
+run_env "$h" SHELL=/bin/zsh COSTORAH_VERIFIER=bc COSTORAH_NO_SETUP=1 sh "$work/install.sh" >/dev/null 2>&1 < /dev/null || fail "second bc install failed"
+[ "$(grep -cF "$h/bin" "$h/.zshrc")" = 1 ] || fail "the PATH line was added twice"
 
 echo "== npm launcher"
 h="$work/h3"; mkdir -p "$h"

@@ -15,12 +15,13 @@ work=$(mktemp -d)
 srv=""
 trap '[ -n "$srv" ] && kill "$srv" 2>/dev/null; rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+trap 'echo "FAIL: line $LINENO: $BASH_COMMAND" >&2' ERR
 win() { cygpath -w "$1"; }
 # every path handed to a Windows program is already a Windows path (cygpath -w); keep Git Bash from rewriting arguments
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' 
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
-  -keyout "$work/tls.key" -out "$work/tls.crt" 2>/dev/null
+  -keyout "$work/tls.key" -out "$work/tls.crt"
 certutil -addstore -f Root "$(win "$work/tls.crt")" >/dev/null
 port=$(python -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 base="https://localhost:$port"
