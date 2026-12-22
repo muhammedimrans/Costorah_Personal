@@ -416,6 +416,11 @@ pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, 
     if let Ok(e) = std::env::current_exe() {
         ro.push(e);
     }
+    // started through the root-owned copy (Ubuntu, `aineb-agent hardlock enable`): the copy the hooks run stays
+    // read-only too
+    if let Some(e) = crate::apparmor::run_from() {
+        ro.push(e);
+    }
     let hide = vec![state.join("secrets.json"), state.join("device.key"), state.join("token")];
     let keep = |v: Vec<PathBuf>| {
         let mut out: Vec<PathBuf> = v.into_iter().filter_map(|p| p.canonicalize().ok()).collect();
@@ -484,7 +489,7 @@ mod linux {
 
     const NS_FLAGS: i32 = libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWNET | libc::CLONE_NEWPID | libc::CLONE_NEWIPC;
 
-    const USERNS_HELP: &str = "this system does not let programs make user namespaces. On Ubuntu 23.10 and later, install Costorah's AppArmor profile (packaging/linux/apparmor/aineb-agent, see README) or run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`; elsewhere check `sysctl user.max_user_namespaces`.";
+    const USERNS_HELP: &str = "this system does not let programs make user namespaces. On Ubuntu 23.10 and later, run `aineb-agent hardlock enable` (it sets up Costorah's AppArmor profile with one sudo step); elsewhere check `sysctl user.max_user_namespaces`.";
 
     /// Map our own uid and gid into the new user namespace (the only mapping an ordinary user may write).
     fn map_ids(uid: u32, gid: u32) -> io::Result<()> {

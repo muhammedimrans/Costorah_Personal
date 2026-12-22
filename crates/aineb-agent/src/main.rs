@@ -1,6 +1,7 @@
 //! aineb-agent: Costorah personal edition, the local service plus its command line.
 
 mod agents;
+mod apparmor;
 mod auditstore;
 mod canaries;
 mod cloud;
@@ -74,6 +75,7 @@ USAGE:
                                           Costorah's allowed hosts, agent settings read-only, secrets hidden); also
                                           installed as `aineb-run`. --allow-write: macOS, another writable folder
   aineb-agent run --check                 can this computer run the hard lock?
+  aineb-agent hardlock enable|disable|status   Ubuntu 23.10+: let the hard lock run (one sudo step), or undo it
   aineb-agent canary plant|list|remove    decoy credentials that stop an agent that tries to send them out
   aineb-agent dashboard                   open the local dashboard in your browser
   aineb-agent login [--server URL] [--name NAME] [--server-key KEY] [--no-browser]
@@ -218,14 +220,18 @@ fn main() {
     }
     let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     match a.as_slice() {
-        ["run", "--check"] => match hardlock::check() {
+        ["run", "--check"] => match apparmor::check() {
             Ok(m) => println!("The hard lock works here: {m}."),
             Err(e) => die(&format!("the hard lock cannot run here: {e}")),
         },
         ["run", rest @ ..] => {
             let o = hardlock::parse_args(rest).unwrap_or_else(|e| die(&e));
+            // Ubuntu 23.10+: a copy in ~/.local/bin cannot make namespaces; the root-owned copy that
+            // `aineb-agent hardlock enable` set up can (this returns only when it is not needed or not there)
+            apparmor::reexec_for_run(&args);
             std::process::exit(hardlock::run(o));
         }
+        ["hardlock", rest @ ..] => std::process::exit(apparmor::main(rest)),
         ["hook", agent, event] => hook::run(agent, event),
         ["serve"] | ["serve", "--background"] => {
             // started by the Windows logon task: no console window left open
@@ -263,6 +269,9 @@ fn main() {
                     }
                     update::install(&m, &exe).unwrap_or_else(|e| die(&e));
                     println!("Installed version {}. Restart the service (`aineb-agent service install` does it, or log out and in).", m.version);
+                    if apparmor::system_copy().is_some() {
+                        println!("The hard lock's root-owned copy is still the old version: run `aineb-agent hardlock enable` to update it (asks for your password).");
+                    }
                 }
             }
         }
@@ -845,7 +854,7 @@ pub(crate) fn doctor_report() -> bool {
         cloud,
         release_key: update::built_in_key().is_some() && cfg.update_check,
         managed_by: exe_path.as_deref().and_then(update::managed_by),
-        hard_lock: hardlock::check(),
+        hard_lock: apparmor::check(),
     };
     let checks = doctor::checks(&ctx);
     print!("{}", doctor::render(&checks));

@@ -2,9 +2,10 @@
 #
 # Ubuntu 23.10 and later stop ordinary programs from making user namespaces unless an AppArmor profile allows it.
 # This profile allows exactly that for aineb-agent and changes nothing else (the program stays unconfined).
-# The .deb installs it for /usr/bin/aineb-agent. For another path, replace @EXE@ with the full path, then:
-#   sudo cp aineb-agent /etc/apparmor.d/costorah-aineb-agent
-#   sudo apparmor_parser -r /etc/apparmor.d/costorah-aineb-agent
+# The .deb installs it for /usr/bin/aineb-agent. For any other install, run `aineb-agent hardlock enable`: it
+# copies the program to /usr/local/lib/costorah (owned by root) and loads this profile for that copy only, as
+# costorah-aineb-agent-local. Only point it at a file that just root can change: a profile on a path you can write
+# (such as ~/.local/bin) lets any program you run get user namespaces.
 abi <abi/4.0>,
 include <tunables/global>
 
