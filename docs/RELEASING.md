@@ -4,8 +4,10 @@
 
 1. Make the release key on your own machine: `scripts/release-keygen.sh release-key.pem`. Keep `release-key.pem`
    offline and backed up.
-2. In the repository settings, add the printed public key as the Actions **variable** `RELEASE_PUBKEY`, and the whole
-   PEM file as the Actions **secret** `RELEASE_SIGNING_KEY`. Set both or neither: with the variable but not the
+2. In the repository settings (Settings > Secrets and variables > Actions), add the printed public key on the
+   **Variables** tab as `RELEASE_PUBKEY` (a repository variable, not a secret and not an environment variable), and the
+   whole PEM file, with its BEGIN and END lines, on the **Secrets** tab as `RELEASE_SIGNING_KEY`. The Release
+   workflow's first job checks both and stops with a message saying what to change. Set both or neither: with the variable but not the
    secret, install.sh, install.ps1 and the npm package expect a signature the release does not have, and refuse to install.
    Until both are set, releases are unsigned: the installers check only the SHA-256 and say so, and built-in updates
    refuse them.

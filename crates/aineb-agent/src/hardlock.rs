@@ -674,6 +674,21 @@ mod linux {
     #[cfg(target_arch = "aarch64")]
     const AUDIT_ARCH: u32 = 0xc000_00b7;
 
+    /// kexec_file_load. The libc crate leaves it out for aarch64 musl (the static Linux arm64 release build), though
+    /// it names it for aarch64 glibc: 294, from the generic system call table that arm64 uses.
+    #[cfg(target_arch = "aarch64")]
+    const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
+    #[cfg(not(target_arch = "aarch64"))]
+    const SYS_KEXEC_FILE_LOAD: libc::c_long = libc::SYS_kexec_file_load;
+
+    /// The number this file gives kexec_file_load is the one libc gives it where libc has it (aarch64 glibc, x86_64).
+    #[cfg(any(not(target_arch = "aarch64"), target_env = "gnu"))]
+    #[test]
+    fn kexec_file_load_number_matches_libc() {
+        assert_eq!(SYS_KEXEC_FILE_LOAD, libc::SYS_kexec_file_load);
+        assert!(denied_syscalls().contains(&SYS_KEXEC_FILE_LOAD));
+    }
+
     /// System calls the box refuses with EPERM.
     fn denied_syscalls() -> Vec<libc::c_long> {
         let mut v = vec![
@@ -692,7 +707,7 @@ mod linux {
             libc::SYS_request_key,
             libc::SYS_perf_event_open,
             libc::SYS_kexec_load,
-            libc::SYS_kexec_file_load,
+            SYS_KEXEC_FILE_LOAD,
             libc::SYS_init_module,
             libc::SYS_finit_module,
             libc::SYS_delete_module,
