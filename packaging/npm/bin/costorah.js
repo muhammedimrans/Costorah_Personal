@@ -24,13 +24,29 @@ function releasePubkey(env) {
   return k.startsWith('@') ? '' : k;
 }
 
-/** The manifest target for this computer, e.g. linux-x86_64 or macos-aarch64. */
+/** The manifest target for this computer, e.g. linux-x86_64, macos-aarch64 or windows-x86_64. */
 function target(platform, arch) {
-  const o = { darwin: 'macos', linux: 'linux' }[platform];
+  const o = { darwin: 'macos', linux: 'linux', win32: 'windows' }[platform];
   const a = { x64: 'x86_64', arm64: 'aarch64' }[arch];
-  if (!o) throw new Error(`Costorah runs on macOS and Linux, not ${platform}`);
+  if (!o) throw new Error(`Costorah runs on macOS, Linux and Windows, not ${platform}`);
   if (!a) throw new Error(`no Costorah build for this CPU (${arch})`);
+  // Windows on ARM runs the x64 build through its built-in emulation (there is no Windows arm64 build yet)
+  if (o === 'windows') return 'windows-x86_64';
   return `${o}-${a}`;
+}
+
+/** Where the agent goes by default: ~/.local/bin, or %LOCALAPPDATA%\Programs\Costorah on Windows (no admin needed). */
+function defaultBinDir(platform, env, home) {
+  if (platform === 'win32') {
+    const base = env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local');
+    return path.win32.join(base, 'Programs', 'Costorah');
+  }
+  return path.join(home, '.local', 'bin');
+}
+
+/** The agent's file name on this system. */
+function exeName(platform) {
+  return platform === 'win32' ? 'aineb-agent.exe' : 'aineb-agent';
 }
 
 /** Where to download the release from: this package's own version, or the latest release in a checkout. */
@@ -88,24 +104,42 @@ function installedVersion(bin) {
 }
 
 /** Put the binary in place: write next to it, then rename, so a running copy (the service) is replaced cleanly. */
-function placeBinary(binDir, bytes) {
+function placeBinary(binDir, bytes, platform = process.platform) {
   fs.mkdirSync(binDir, { recursive: true });
-  const dest = path.join(binDir, 'aineb-agent');
+  const dest = path.join(binDir, exeName(platform));
   const tmp = path.join(binDir, `.aineb-agent.${process.pid}.new`);
   fs.writeFileSync(tmp, bytes, { mode: 0o755 });
-  fs.renameSync(tmp, dest);
-  if (process.platform === 'linux' || process.platform === 'darwin') {
-    // `aineb-run CMD` is the hard lock (the same program): namespaces on Linux, Seatbelt on macOS
-    const run = path.join(binDir, 'aineb-run');
-    try { fs.unlinkSync(run); } catch (e) { /* not there yet */ }
-    fs.symlinkSync('aineb-agent', run);
+  if (platform === 'win32') {
+    // Windows lets a running program's file be renamed but not replaced: move a running copy (the service) aside
+    // first, then put the new one in its place
+    let old = `${dest}.old`;
+    if (fs.existsSync(dest)) {
+      try { fs.unlinkSync(old); } catch (e) { /* not there, or an older copy still running */ }
+      if (fs.existsSync(old)) old = `${dest}.${process.pid}.old`;
+      fs.renameSync(dest, old);
+    }
+    try {
+      fs.renameSync(tmp, dest);
+    } catch (e) {
+      if (fs.existsSync(old)) fs.renameSync(old, dest);
+      throw e;
+    }
+    try { fs.unlinkSync(old); } catch (e) { /* still running: it goes at the next install */ }
+    // `aineb-run CMD` is the hard lock (the same program, run as `aineb-agent run CMD`)
+    fs.writeFileSync(path.join(binDir, 'aineb-run.cmd'), '@"%~dp0aineb-agent.exe" run %*\r\n');
+    return dest;
   }
+  fs.renameSync(tmp, dest);
+  // `aineb-run CMD` is the hard lock (the same program): namespaces on Linux, Seatbelt on macOS
+  const run = path.join(binDir, 'aineb-run');
+  try { fs.unlinkSync(run); } catch (e) { /* not there yet */ }
+  fs.symlinkSync('aineb-agent', run);
   return dest;
 }
 
 async function install(env, version, log) {
-  const binDir = env.COSTORAH_BIN_DIR || path.join(os.homedir(), '.local', 'bin');
-  const bin = path.join(binDir, 'aineb-agent');
+  const binDir = env.COSTORAH_BIN_DIR || defaultBinDir(process.platform, env, os.homedir());
+  const bin = path.join(binDir, exeName(process.platform));
   const have = fs.existsSync(bin) ? installedVersion(bin) : null;
   if (have && version && !version.startsWith('0.0.0') && have === version) {
     log(`aineb-agent ${have} is already installed in ${binDir}.`);
@@ -129,12 +163,23 @@ async function install(env, version, log) {
   if (key) log('Release signature checked.');
   const dest = placeBinary(binDir, bytes);
   log(`Installed ${dest} (version ${f.version}).`);
-  if (!(env.PATH || '').split(path.delimiter).includes(binDir)) {
-    const rc = /zsh$/.test(env.SHELL || '') ? '~/.zshrc' : '~/.bashrc';
-    log(`To type \`aineb-agent\` without its full path, add ${binDir} to your PATH (then open a new terminal):`);
-    log(`  echo 'export PATH="${binDir}:$PATH"' >> ${rc}`);
-  }
+  const hint = pathHint(process.platform, env, binDir);
+  if (hint) log(hint);
   return dest;
+}
+
+/** How to put binDir on the PATH, or null when it is there already. */
+function pathHint(platform, env, binDir) {
+  const win = platform === 'win32';
+  const dirs = (env.PATH || env.Path || '').split(win ? ';' : ':').map((d) => (win ? d.replace(/\\+$/, '').toLowerCase() : d));
+  if (dirs.includes(win ? binDir.replace(/\\+$/, '').toLowerCase() : binDir)) return null;
+  if (win) {
+    return `To type \`aineb-agent\` without its full path, add ${binDir} to your PATH (then open a new terminal), in PowerShell:\n`
+      + `  [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';${binDir}', 'User')`;
+  }
+  const rc = /zsh$/.test(env.SHELL || '') ? '~/.zshrc' : '~/.bashrc';
+  return `To type \`aineb-agent\` without its full path, add ${binDir} to your PATH (then open a new terminal):\n`
+    + `  echo 'export PATH="${binDir}:$PATH"' >> ${rc}`;
 }
 
 /** What to do with the command line: [installOnly, argsForAgent]. */
@@ -172,7 +217,7 @@ async function main() {
   return r.status == null ? 1 : r.status;
 }
 
-module.exports = { target, releaseBase, pickFile, plan, releasePubkey, placeBinary };
+module.exports = { target, releaseBase, pickFile, plan, releasePubkey, placeBinary, defaultBinDir, exeName, pathHint };
 
 if (require.main === module) {
   main().then((code) => process.exit(code));

@@ -74,7 +74,8 @@ fn now_unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// This machine's name in a manifest, e.g. `linux-x86_64` or `macos-aarch64`.
+/// This machine's name in a manifest, e.g. `linux-x86_64`, `macos-aarch64` or `windows-x86_64` (the release file
+/// behind it may end in `.exe`).
 pub fn target() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
@@ -195,8 +196,21 @@ pub fn install(m: &Manifest, exe: &Path) -> Result<PathBuf, String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     }
-    let old = dir.join(format!("{name}.old"));
-    let _ = std::fs::remove_file(&old);
+    let mut old = dir.join(format!("{name}.old"));
+    if std::fs::remove_file(&old).is_err() && old.exists() {
+        // Windows: an older copy that is still running (the service was not restarted since the last update)
+        old = dir.join(format!("{name}.{}.old", std::process::id()));
+    }
+    if cfg!(windows) {
+        // Windows lets a running program's file be renamed but not replaced or written: move the running copy (the
+        // service) aside, then put the new one in its place
+        std::fs::rename(exe, &old).map_err(|e| format!("moving the old binary aside: {e}"))?;
+        if let Err(e) = std::fs::rename(&tmp, exe) {
+            let _ = std::fs::rename(&old, exe);
+            return Err(format!("{}: {e}", exe.display()));
+        }
+        return Ok(old);
+    }
     std::fs::copy(exe, &old).map_err(|e| format!("keeping the old binary: {e}"))?;
     std::fs::rename(&tmp, exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     Ok(old)

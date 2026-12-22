@@ -50,7 +50,8 @@ jobs:
           shellcheck deploy/gcp/*.sh scripts/update-agent.sh
           sh -n scripts/install.sh
           shellcheck -s sh scripts/install.sh
-          shellcheck scripts/test-install.sh
+          shellcheck scripts/test-install.sh scripts/test-install-windows.sh
+          shellcheck -s sh scripts/test-ed25519.sh
           mkdir -p /tmp/rel/bin && cp target/debug/aineb-agent /tmp/rel/bin/aineb-agent-linux-x86_64
           scripts/make-manifest.sh v0.0.0 https://example.invalid/dl /tmp/rel/bin > /tmp/rel/manifest.json
           packaging/deb/build-deb.sh v0.0.0 /tmp/rel/bin/aineb-agent-linux-x86_64 /tmp/rel
@@ -58,15 +59,41 @@ jobs:
           grep -q usr/bin/aineb-agent /tmp/rel/contents.txt
           grep -q usr/bin/aineb-run /tmp/rel/contents.txt
           grep -q usr/share/costorah/apparmor/costorah-aineb-agent /tmp/rel/contents.txt
+      - name: install.sh and npx costorah end to end on macOS (signature checked with Homebrew's OpenSSL, then with bc as on a stock Mac)
+        if: runner.os == 'macOS'
+        run: |
+          # the test's own key and certificate need OpenSSL 3; install.sh itself runs with the system PATH (LibreSSL)
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          (cd packaging/npm && npm test)
+          scripts/test-install.sh target/debug/aineb-agent
+      - name: Windows installers end to end (install.ps1 in PowerShell 5.1 and 7, irm | iex, npx costorah)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-ed25519.ps1
+          pwsh.exe -NoProfile -File scripts/test-ed25519.ps1
+          (cd packaging/npm && npm test)
+          scripts/test-install-windows.sh target/debug/aineb-agent.exe
       - name: Intel Mac build from the Apple-silicon runner (as released)
         if: runner.os == 'macOS'
         run: |
           rustup target add x86_64-apple-darwin
           cargo build -p aineb-agent --target x86_64-apple-darwin
+      - name: The installers' own Ed25519 checks (install.sh's bc one, as used on a stock Mac) against RFC 8032 vectors
+        if: runner.os != 'Windows'
+        run: scripts/test-ed25519.sh
+      - name: install.ps1's Ed25519 check (PowerShell 7) and the whole script parses
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/install.ps1", [ref]$null, [ref]$errs)
+          if ($errs) { $errs; exit 1 }
+          ./scripts/test-ed25519.ps1
       - name: Static Linux build (musl, as released) and both installers end to end (install.sh, npx costorah)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y musl-tools
+          sudo apt-get update -q && sudo apt-get install -y musl-tools bc
           rustup target add x86_64-unknown-linux-musl
           cargo build -p aineb-agent --target x86_64-unknown-linux-musl
           (cd packaging/npm && npm test && npm pack --dry-run)

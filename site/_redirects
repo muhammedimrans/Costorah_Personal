@@ -1,0 +1,8 @@
+# Cloudflare Pages redirects (https://developers.cloudflare.com/pages/configuration/redirects/). Short install
+# addresses that send the installers to the latest GitHub release, so the commands people type stay short:
+#   curl -fsSL https://personal.costorah.com/install.sh | sh                (macOS, Linux)
+#   irm https://personal.costorah.com/install.ps1 | iex                     (Windows PowerShell)
+# 302, so they always follow the newest release. The scripts themselves check every download against the signed
+# release manifest; these addresses only save typing. (/install stays the install page.)
+/install.sh  https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh  302
+/install.ps1 https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.ps1 302

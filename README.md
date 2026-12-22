@@ -4,20 +4,31 @@ A local guard for the AI agents on your own laptop. It checks every tool call yo
 blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a tamper-evident record of what
 happened. Everything stays on your computer.
 
-Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode. macOS and Linux.
+Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode. macOS, Linux and Windows (preview).
 
 ## Quick start
 
-On macOS or Linux, from the first release on (nothing to compile):
+One command, from the first release on (nothing to compile, no administrator rights):
 
 ```sh
-curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh
-# or, with Node.js:
+# macOS or Linux
+curl -fsSL https://personal.costorah.com/install.sh | sh
+# macOS with Homebrew (then run `aineb-agent setup`)
+brew install muhammedimrans/costorah/costorah
+# anywhere with Node.js 18+
 npx costorah
 ```
 
-Both download the prebuilt `aineb-agent` for your computer, check the release signature and the SHA-256, put it in
-`~/.local/bin` and start `aineb-agent setup`. Before the first release, build it with Rust and run the same setup:
+```powershell
+# Windows 10 or 11, in PowerShell
+irm https://personal.costorah.com/install.ps1 | iex
+```
+
+Each downloads the prebuilt `aineb-agent` for your computer, checks the release signature and the SHA-256, puts it in
+`~/.local/bin` (`%LOCALAPPDATA%\Programs\Costorah` on Windows), adds that folder to your PATH and starts
+`aineb-agent setup` (Homebrew puts it on the PATH itself and leaves setup to you). The personal.costorah.com addresses
+redirect to the latest release's `install.sh` and `install.ps1` (`site/_redirects`). Before the first release, build
+it with Rust and run the same setup:
 
 ```sh
 cargo build --release
@@ -224,7 +235,19 @@ Payments within the limits go through; above them, or when the amount can't be r
 
 ## Windows (preview)
 
-Costorah builds and runs on Windows 10 and 11. There is no installer or release binary yet, so build it yourself:
+Costorah builds and runs on Windows 10 and 11 (64-bit; Windows on ARM runs the x64 build through its emulation).
+From the first release on, install it in PowerShell with one command, no administrator rights needed:
+
+```powershell
+irm https://personal.costorah.com/install.ps1 | iex
+$env:COSTORAH_SETUP_ARGS = '--yes'; irm https://personal.costorah.com/install.ps1 | iex   # take every default
+```
+
+`install.ps1` checks the release signature (Windows has no built-in Ed25519, so the script carries its own check,
+tested against RFC 8032's vectors in CI), the manifest's expiry and the SHA-256, puts `aineb-agent.exe` and
+`aineb-run.cmd` in `%LOCALAPPDATA%\Programs\Costorah`, adds that folder to your user PATH and runs
+`aineb-agent setup`. `npx costorah` works on Windows too. The .exe is not code-signed yet, so SmartScreen or Defender
+may warn about it when it is downloaded in a browser. Before the first release, build it yourself:
 
 ```powershell
 cargo build --release -p aineb-agent
@@ -261,15 +284,25 @@ lock has not run on a PC that supports it; the cloud end-to-end tests run only o
 ## Install a release
 
 ```sh
-curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh
-curl -fsSL .../install.sh | sh -s -- --yes      # take every setup default without asking
-npx costorah                                    # the same through npm (Node.js 18+)
+curl -fsSL https://personal.costorah.com/install.sh | sh
+curl -fsSL https://personal.costorah.com/install.sh | sh -s -- --yes   # take every setup default without asking
+brew install muhammedimrans/costorah/costorah                           # macOS (and Linux) with Homebrew
+npx costorah                                                            # the same through npm (Node.js 18+)
 ```
 
-Releases have prebuilt binaries for Linux x86_64 and arm64 (static, so any distribution) and macOS Apple silicon and
-Intel. The script and the npm package check the release signature (the script with OpenSSL 1.1.1+) and the binary's
-SHA-256, put `aineb-agent` in `~/.local/bin` (`COSTORAH_BIN_DIR` to change) and run `aineb-agent setup`
-(`COSTORAH_NO_SETUP=1`, or `npx costorah --install-only`, to skip it). The npm package has no install scripts and keeps
+```powershell
+irm https://personal.costorah.com/install.ps1 | iex                     # Windows
+```
+
+The short addresses redirect to `https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh`
+(and `install.ps1`), which work just as well. Releases have prebuilt binaries for Linux x86_64 and arm64 (static, so
+any distribution), macOS Apple silicon and Intel, and Windows x86_64. The scripts and the npm package check the
+release signature and the binary's SHA-256. `install.sh` checks the signature with OpenSSL 1.1.1+ where there is one
+and otherwise with `bc` and `shasum`, which every Mac has, so a stock Mac needs no Homebrew OpenSSL; `install.ps1`
+carries its own check. They put `aineb-agent` in `~/.local/bin` (`%LOCALAPPDATA%\Programs\Costorah` on Windows;
+`COSTORAH_BIN_DIR` to change), add it to the PATH (`install.sh` writes one line to your shell's startup file;
+`COSTORAH_NO_MODIFY_PATH=1` to skip) and run `aineb-agent setup` (`COSTORAH_NO_SETUP=1`, or
+`npx costorah --install-only`, to skip it). The npm package has no install scripts and keeps
 the agent outside npm's folders, so hooks keep working after npm cleans its cache. A Homebrew formula and `.deb`
 files are attached to each release too. `aineb-agent update` installs newer signed releases; with
 `"auto_update": true` in `config.json` the service does it on its own and restarts.

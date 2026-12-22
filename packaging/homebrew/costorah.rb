@@ -22,6 +22,10 @@ class Costorah < Formula
       url "@BASE_URL@/aineb-agent-linux-x86_64"
       sha256 "@SHA_LINUX_X86_64@"
     end
+    on_arm do
+      url "@BASE_URL@/aineb-agent-linux-aarch64"
+      sha256 "@SHA_LINUX_AARCH64@"
+    end
   end
 
   def install
@@ -32,9 +36,9 @@ class Costorah < Formula
 
   def caveats
     <<~EOS
-      Start the service and guard your agents:
-        aineb-agent service install
-        aineb-agent install claude-code
+      Next, run the guided setup. It explains each step and asks before it changes anything
+      (your agents' settings, the login service, your Costorah account):
+        aineb-agent setup
       Update with `brew upgrade costorah` (the built-in updater leaves Homebrew installs alone).
     EOS
   end

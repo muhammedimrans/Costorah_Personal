@@ -68,14 +68,18 @@
 
   <section class="wrap block-title" id="laptop">
     <h2 class="section-title">On your laptop</h2>
-    <p class="muted">macOS (Apple silicon or Intel) or Linux (x86_64 or arm64, any distribution). Nothing to compile: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything.</p>
+    <p class="muted">macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything.</p>
   </section>
   <section class="wrap grid g-wide">
     <div class="card">
       <ol class="list">
-        <li><strong>Install and set up.</strong> In a terminal on your laptop:
-<pre class="code" tabindex="0"><code>curl -fsSL https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh | sh</code></pre>
-          Or, if you have Node.js (Claude Code users do):
+        <li><strong>Install and set up.</strong> One command. On macOS or Linux, in a terminal:
+<pre class="code" tabindex="0"><code>curl -fsSL https://personal.costorah.com/install.sh | sh</code></pre>
+          On a Mac with Homebrew, instead (then run <code>aineb-agent setup</code>):
+<pre class="code" tabindex="0"><code>brew install muhammedimrans/costorah/costorah</code></pre>
+          On Windows, in PowerShell:
+<pre class="code" tabindex="0"><code>irm https://personal.costorah.com/install.ps1 | iex</code></pre>
+          Or anywhere, if you have Node.js (Claude Code users do):
 <pre class="code" tabindex="0"><code>npx costorah</code></pre>
           Setup finds Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
         <li><strong>Using Codex CLI?</strong> Codex runs a new hook only after you trust it: open Codex, type <code>/hooks</code> and trust Costorah's two hooks. Gemini CLI needs version 0.26 or later; OpenCode loads Costorah's plugin when it starts. Codex, Gemini CLI and OpenCode can't ask you in their own window, so a call Costorah would ask about waits for your phone or the dashboard and is refused if nobody answers.

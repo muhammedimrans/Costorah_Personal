@@ -25,7 +25,9 @@ test('targets', () => {
   assert.strictEqual(c.target('linux', 'arm64'), 'linux-aarch64');
   assert.strictEqual(c.target('darwin', 'arm64'), 'macos-aarch64');
   assert.strictEqual(c.target('darwin', 'x64'), 'macos-x86_64');
-  assert.throws(() => c.target('win32', 'x64'), /macOS and Linux/);
+  assert.strictEqual(c.target('win32', 'x64'), 'windows-x86_64');
+  assert.strictEqual(c.target('win32', 'arm64'), 'windows-x86_64', 'Windows on ARM runs the x64 build');
+  assert.throws(() => c.target('freebsd', 'x64'), /macOS, Linux and Windows/);
   assert.throws(() => c.target('linux', 'ia32'), /CPU/);
 });
 
@@ -74,4 +76,25 @@ test('the binary replaces an old one in place', () => {
   assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'new');
   assert.strictEqual(fs.statSync(dest).mode & 0o777, 0o755);
   assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n.endsWith('.new')), []);
+});
+
+test('Windows: per-user folder, .exe, aineb-run.cmd, a running copy moved aside', () => {
+  assert.strictEqual(c.defaultBinDir('win32', { LOCALAPPDATA: 'C:\\Users\\k\\AppData\\Local' }, 'C:\\Users\\k'), 'C:\\Users\\k\\AppData\\Local\\Programs\\Costorah');
+  assert.strictEqual(c.defaultBinDir('linux', {}, '/home/k'), path.join('/home/k', '.local', 'bin'));
+  assert.strictEqual(c.exeName('win32'), 'aineb-agent.exe');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'costorah-npm-win-'));
+  c.placeBinary(d, Buffer.from('old'), 'win32');
+  const dest = c.placeBinary(d, Buffer.from('new'), 'win32');
+  assert.strictEqual(path.basename(dest), 'aineb-agent.exe');
+  assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'new');
+  assert.match(fs.readFileSync(path.join(d, 'aineb-run.cmd'), 'utf8'), /^@"%~dp0aineb-agent\.exe" run %\*/);
+  assert.deepStrictEqual(fs.readdirSync(d).filter((n) => n.endsWith('.new') || n.endsWith('.old')), []);
+});
+
+test('PATH hint only when the folder is missing', () => {
+  assert.strictEqual(c.pathHint('linux', { PATH: '/usr/bin:/home/k/.local/bin' }, '/home/k/.local/bin'), null);
+  assert.match(c.pathHint('linux', { PATH: '/usr/bin', SHELL: '/bin/zsh' }, '/home/k/.local/bin'), /zshrc/);
+  const w = 'C:\\Users\\k\\AppData\\Local\\Programs\\Costorah';
+  assert.strictEqual(c.pathHint('win32', { Path: 'C:\\Windows;' + w.toLowerCase() + '\\' }, w), null);
+  assert.match(c.pathHint('win32', { Path: 'C:\\Windows' }, w), /SetEnvironmentVariable/);
 });

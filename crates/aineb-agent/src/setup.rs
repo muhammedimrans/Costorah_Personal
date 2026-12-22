@@ -157,7 +157,13 @@ pub struct Found {
 }
 
 pub fn on_path(name: &str) -> bool {
-    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file())).unwrap_or(false)
+    // Windows finds a program by its name plus .exe, .cmd and the like (npm installs `claude` as claude.cmd)
+    let exts: Vec<String> = if cfg!(windows) {
+        std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into()).split(';').filter(|e| !e.is_empty()).map(str::to_string).collect()
+    } else {
+        vec![]
+    };
+    std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file() || exts.iter().any(|e| d.join(format!("{name}{e}")).is_file()))).unwrap_or(false)
 }
 
 /// The command that opens a web address in the person's browser. Windows: `rundll32 url.dll,FileProtocolHandler`,
