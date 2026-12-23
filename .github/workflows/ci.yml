@@ -59,6 +59,38 @@ jobs:
           grep -q usr/bin/aineb-agent /tmp/rel/contents.txt
           grep -q usr/bin/aineb-run /tmp/rel/contents.txt
           grep -q usr/share/costorah/apparmor/costorah-aineb-agent /tmp/rel/contents.txt
+      - name: hardlock enable on stock Ubuntu (a copy in ~/.local/bin, as the one-line installer leaves it)
+        if: runner.os == 'Linux'
+        env:
+          COSTORAH_KEYSTORE: file
+        run: |
+          set -x
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          export HOME="$RUNNER_TEMP/hl-home" COSTORAH_HOME="$RUNNER_TEMP/hl-home/state"
+          mkdir -p "$HOME/.local/bin" "$RUNNER_TEMP/hl-proj"
+          a="$HOME/.local/bin/aineb-agent"
+          cp target/debug/aineb-agent "$a"
+          ln -sf aineb-agent "$HOME/.local/bin/aineb-run"
+          # before: Ubuntu blocks it, and doctor names the fix
+          if "$a" run --check; then echo "expected the hard lock to be blocked here"; exit 1; fi
+          { "$a" doctor || true; } | tee "$RUNNER_TEMP/doctor1.txt"
+          grep -F 'aineb-agent hardlock enable' "$RUNNER_TEMP/doctor1.txt"
+          "$a" hardlock enable
+          stat -c '%U %G %a' /usr/local/lib/costorah/aineb-agent | grep -x 'root root 755'
+          "$a" run --check | grep -F 'through the root-owned copy'
+          # aineb-run from the user's copy runs the box through the root-owned copy, and keeps the user's copy read-only
+          cd "$RUNNER_TEMP/hl-proj"
+          "$HOME/.local/bin/aineb-run" --no-network -- sh -c "echo inside; if echo x >> '$a'; then echo WRITABLE; fi" | tee "$RUNNER_TEMP/box.txt"
+          grep -qx inside "$RUNNER_TEMP/box.txt"
+          if grep -q WRITABLE "$RUNNER_TEMP/box.txt"; then echo "the user's aineb-agent was writable in the box"; exit 1; fi
+          cd "$GITHUB_WORKSPACE"
+          # a newer build in ~/.local/bin: the root-owned copy is reported as older, and doctor says so
+          cp "$a" "$a.tmp" && printf 'x' >> "$a.tmp" && chmod 755 "$a.tmp" && mv -f "$a.tmp" "$a"
+          "$a" run --check | grep -F 'older build'
+          { "$a" doctor || true; } | grep -F 'older build'
+          "$a" hardlock disable
+          test ! -e /etc/apparmor.d/costorah-aineb-agent-local && test ! -e /usr/local/lib/costorah/aineb-agent
+          if "$a" run --check; then echo "expected the hard lock to be blocked again"; exit 1; fi
       - name: install.sh and npx costorah end to end on macOS (signature checked with Homebrew's OpenSSL, then with bc as on a stock Mac)
         if: runner.os == 'macOS'
         run: |

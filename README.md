@@ -202,8 +202,24 @@ Not covered on macOS yet: `~/.claude.json` stays writable (as on Linux), tools t
 connect, and some Go programs (`gh`, `terraform`) may fail certificate checks in the box. Apple calls `sandbox-exec`
 deprecated; it works on current macOS and every agent vendor relies on it.
 
-Ubuntu 23.10 and later allow user namespaces only through an AppArmor profile. The .deb installs one; for a copy
-elsewhere, put the full path into `packaging/linux/apparmor/aineb-agent` and load it with `apparmor_parser -r`.
+Ubuntu 23.10 and later allow user namespaces only through an AppArmor profile. The .deb installs one for
+`/usr/bin/aineb-agent`. After the one-line installer, `npx costorah` or Homebrew, `aineb-agent setup` offers to set it
+up, or run it any time:
+
+```sh
+aineb-agent hardlock enable     # one sudo step
+aineb-agent hardlock status     # does the hard lock run here, and why not
+aineb-agent hardlock disable    # remove what enable added
+```
+
+`enable` copies `aineb-agent` to `/usr/local/lib/costorah/aineb-agent` (owned by root) and loads the profile
+`/etc/apparmor.d/costorah-aineb-agent-local`, which lets only that copy make user namespaces and changes nothing else.
+`aineb-run` from your own copy (in `~/.local/bin`) starts the root-owned copy by itself, and keeps your copy read-only
+in the box as well. The profile is not put on `~/.local/bin/aineb-agent` because any program you run can replace a
+file there, and would then get user namespaces too, which is what Ubuntu's rule is there to stop. After
+`aineb-agent update` (or installing again), run `aineb-agent hardlock enable` again so the root-owned copy is the new
+version; `aineb-agent doctor` reminds you. The other way, `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`,
+turns Ubuntu's rule off for every program, so Costorah never does it for you.
 
 ## Canaries
 

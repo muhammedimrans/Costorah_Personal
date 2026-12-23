@@ -28,14 +28,18 @@ pub struct Opts {
     pub service: Option<bool>,
     pub linger: Option<bool>,
     pub login: Option<bool>,
+    /// Ubuntu 23.10+: set up the hard lock's AppArmor profile (needs sudo)
+    pub hardlock: Option<bool>,
     pub server: Option<String>,
 }
 
 pub const SETUP_USAGE: &str = "aineb-agent setup [--yes] [--claude-code|--no-claude-code] [--cursor|--no-cursor] [--codex|--no-codex]
-                  [--gemini|--no-gemini] [--opencode|--no-opencode] [--mcp|--no-mcp] [--service|--no-service] [--linger|--no-linger] [--login|--no-login] [--server URL]
+                  [--gemini|--no-gemini] [--opencode|--no-opencode] [--mcp|--no-mcp] [--service|--no-service] [--linger|--no-linger] [--login|--no-login] [--hardlock|--no-hardlock] [--server URL]
   Guided setup: connects your agents, starts the background service, optionally connects your account,
   explains what Costorah protects and where your rules live, then runs `aineb-agent doctor`.
-  --yes takes every default without asking. Without a terminal it does the same.";
+  --yes takes every default without asking. Without a terminal it does the same.
+  --hardlock (Ubuntu 23.10+) sets up the hard lock's AppArmor profile, which asks for your password (sudo); without a
+  terminal, setup skips it unless you pass --hardlock.";
 
 pub fn parse(args: &[&str]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -61,6 +65,8 @@ pub fn parse(args: &[&str]) -> Result<Opts, String> {
             "--no-linger" => o.linger = Some(false),
             "--login" => o.login = Some(true),
             "--no-login" => o.login = Some(false),
+            "--hardlock" => o.hardlock = Some(true),
+            "--no-hardlock" => o.hardlock = Some(false),
             "--server" => {
                 let s = it.next().ok_or("--server needs an address, such as https://app.costorah.com")?;
                 o.server = Some(s.to_string());
@@ -550,6 +556,8 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
         ask.say("  Skipped. `aineb-agent service install` sets it up later, or run `aineb-agent serve` yourself.");
     }
 
+    hardlock_step(o, ask, crate::apparmor::need());
+
     // 4. account
     ask.say("");
     ask.say("Step 4 of 5: your Costorah account (optional)");
@@ -618,6 +626,50 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
     ok
 }
 
+/// Ubuntu 23.10+ only (`need` is Nothing elsewhere): offer the hard lock's AppArmor profile. It needs sudo, so without
+/// a terminal it is skipped unless --hardlock asked for it.
+pub fn hardlock_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, need: crate::apparmor::Need) {
+    use crate::apparmor::Need;
+    let question = match need {
+        Need::Nothing => return,
+        Need::Enable => {
+            ask.say("");
+            ask.say("Also on this computer: the hard lock (aineb-run)");
+            ask.say("  `aineb-run claude` runs an agent in a box: it reaches the network only through Costorah and cannot read");
+            ask.say("  your SSH or cloud keys. Ubuntu 23.10 and later block the Linux feature it needs (user namespaces) unless");
+            ask.say("  an AppArmor profile allows it, so it cannot run yet. The hooks protect your agents either way.");
+            for l in crate::apparmor::explain().lines() {
+                ask.say(&format!("  {l}"));
+            }
+            "  Set up the hard lock now?"
+        }
+        Need::Update => {
+            ask.say("");
+            ask.say("Also on this computer: the hard lock (aineb-run)");
+            ask.say("  Its root-owned copy (from `aineb-agent hardlock enable`) is an older build than this aineb-agent.");
+            ask.say("  Updating it asks for your password once (sudo).");
+            "  Update it now?"
+        }
+    };
+    if !ask.interactive && o.hardlock.is_none() {
+        ask.say(&format!("{question} no (it asks for your password, and there is no terminal here)"));
+        ask.say("  Run `aineb-agent hardlock enable` in a terminal later.");
+        return;
+    }
+    if !ask.yes_no(question, true, o.hardlock) {
+        ask.say("  Skipped. `aineb-agent hardlock enable` does it later.");
+        return;
+    }
+    let _ = ask.out.flush();
+    match crate::apparmor::enable(&mut ask.out) {
+        Ok(m) => ask.say(&format!("  Done: the hard lock works here ({m}). Try `aineb-run claude`.")),
+        Err(e) => {
+            ask.say(&format!("  Could not set it up: {e}"));
+            ask.say("  The hooks still protect your agents. Try again later with `aineb-agent hardlock enable`.");
+        }
+    }
+}
+
 /// Setup from the command line: a terminal if there is one.
 pub fn main(args: &[&str]) -> bool {
     let o = parse(args).unwrap_or_else(|e| {
@@ -645,6 +697,30 @@ mod tests {
         assert!(parse(&["--bogus"]).is_err());
         assert!(parse(&["--server"]).is_err());
         assert_eq!(parse(&[]).unwrap(), Opts::default());
+    }
+
+    #[test]
+    fn hardlock_flags_and_step() {
+        use crate::apparmor::Need;
+        assert_eq!(parse(&["--hardlock"]).unwrap().hardlock, Some(true));
+        assert_eq!(parse(&["--no-hardlock"]).unwrap().hardlock, Some(false));
+        // nothing to offer: nothing said
+        let mut out = Vec::new();
+        hardlock_step(&Opts::default(), &mut Ask { interactive: true, input: std::io::Cursor::new(""), out: &mut out }, Need::Nothing);
+        assert!(out.is_empty());
+        // no terminal: never asks for a password by itself
+        let mut out = Vec::new();
+        hardlock_step(&Opts { yes: true, ..Opts::default() }, &mut Ask { interactive: false, input: std::io::Cursor::new(""), out: &mut out }, Need::Enable);
+        let t = String::from_utf8(out).unwrap();
+        assert!(t.contains("Set up the hard lock now? no (it asks for your password"), "{t}");
+        assert!(t.contains("aineb-agent hardlock enable"));
+        assert!(!t.contains("$ sudo"));
+        // the person says no
+        let mut out = Vec::new();
+        hardlock_step(&Opts::default(), &mut Ask { interactive: true, input: std::io::Cursor::new("n\n"), out: &mut out }, Need::Update);
+        let t = String::from_utf8(out).unwrap();
+        assert!(t.contains("older build") && t.contains("Skipped."), "{t}");
+        assert!(!t.contains("$ sudo"));
     }
 
     #[test]

@@ -261,8 +261,10 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     }
     // the hard lock: optional (the hooks work without it), so never a failure
     match &c.hard_lock {
+        Ok(m) if m.contains(crate::apparmor::STALE_NOTE) => out.push(warn(format!("hard lock (aineb-run) works through its root-owned copy, but {}", crate::apparmor::STALE_NOTE.split(';').next().unwrap_or("")), "aineb-agent hardlock enable (asks for your password once)")),
         Ok(m) if m.contains("Landlock not available") || m.contains("Landlock could not") => out.push(warn(format!("hard lock (aineb-run) works, but {}", m.rsplit("; ").next().unwrap_or(m)), "a newer kernel (5.13 or later, with Landlock on) limits what the box can read")),
         Ok(m) => out.push(ok(format!("hard lock (aineb-run) works here: {m}"))),
+        Err(e) if e.contains(crate::apparmor::NOT_SET_UP) => out.push(warn(format!("hard lock (aineb-run) cannot run here yet: {}", e.split(": run `").next().unwrap_or(e)), crate::apparmor::ENABLE_FIX)),
         Err(e) => out.push(warn(format!("hard lock (aineb-run) cannot run here: {e}"), "the hooks still protect agents; see the README's hard lock section")),
     }
     // rules file, read here too so a broken file shows even while the service is down
@@ -344,6 +346,23 @@ mod tests {
     }
     fn find<'a>(c: &'a [Check], s: &str) -> &'a Check {
         c.iter().find(|c| c.what.contains(s)).unwrap_or_else(|| panic!("no check mentions {s}: {c:#?}"))
+    }
+
+    #[test]
+    fn the_hard_lock_on_ubuntu_points_at_hardlock_enable() {
+        let h = tempfile::tempdir().unwrap();
+        let mut x = ctx(h.path(), "/bin/sh");
+        x.hard_lock = Err(format!("Ubuntu 23.10 and later let a program make user namespaces only when an AppArmor profile allows it, {}: run `aineb-agent hardlock enable`", crate::apparmor::NOT_SET_UP));
+        let c = checks(&x);
+        let hl = find(&c, "hard lock");
+        assert_eq!(hl.level, Level::Warn, "optional, never a failure");
+        assert!(!hl.what.contains("run `"), "{hl:?}");
+        assert_eq!(hl.fix.as_deref(), Some(crate::apparmor::ENABLE_FIX));
+        x.hard_lock = Ok(format!("namespaces are available (through the root-owned copy /usr/local/lib/costorah/aineb-agent; but {})", crate::apparmor::STALE_NOTE));
+        let c = checks(&x);
+        let hl = find(&c, "hard lock");
+        assert_eq!(hl.level, Level::Warn);
+        assert!(hl.what.contains("older build") && hl.fix.as_deref().unwrap_or("").contains("hardlock enable"), "{hl:?}");
     }
 
     #[test]
