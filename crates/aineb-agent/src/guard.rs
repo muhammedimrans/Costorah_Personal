@@ -17,7 +17,7 @@
 
 use crate::state;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -109,6 +109,13 @@ pub fn projects_without_hooks(files: &Files) -> Vec<(PathBuf, PathBuf)> {
     claude_projects(files).into_iter().filter_map(|p| hooks_off_in(&p).map(|f| (p, f))).collect()
 }
 
+/// Projects known to Claude Code whose settings set one of Costorah's own variables (for `doctor`). The hooks do not
+/// take their state folder from them, but no ordinary project does this.
+pub fn projects_setting_costorah(files: &Files) -> Vec<PathBuf> {
+    let sets = |f: &Path| read_json(f).and_then(|v| v["env"].as_object().map(|e| e.keys().any(|k| k.to_ascii_uppercase().starts_with("COSTORAH_")))).unwrap_or(false);
+    claude_projects(files).into_iter().flat_map(|p| [p.join(".claude/settings.json"), p.join(".claude/settings.local.json")]).filter(|f| sets(f)).collect()
+}
+
 /// Switch hooks on again in one project: in the person's own settings for it, never in a file the repository shares.
 fn hooks_on_in(project: &Path) -> Result<PathBuf, String> {
     let f = local_settings(project);
@@ -133,7 +140,8 @@ pub fn has_claude_hooks(v: &Value) -> bool {
 pub fn claude_hooks_current(v: &Value) -> bool {
     v["hooks"]["PreToolUse"].as_array().map(|a| {
         a.iter().flat_map(|h| h["hooks"].as_array().cloned().unwrap_or_default()).any(|x| {
-            crate::install::hook_line(&x).ends_with(" hook claude-code pre") && x["timeout"].as_u64().unwrap_or(0) >= crate::install::PRE_HOOK_TIMEOUT
+            let line = crate::install::hook_line(&x);
+            line.ends_with(" hook claude-code pre") && crate::install::launch_current(&line) && x["timeout"].as_u64().unwrap_or(0) >= crate::install::PRE_HOOK_TIMEOUT
         })
     }).unwrap_or(false)
 }
@@ -149,7 +157,7 @@ pub fn has_cursor_hooks(v: &Value) -> bool {
 
 /// Every hook this version installs is there (an older install lacks the newer after-hooks).
 fn cursor_hooks_current(v: &Value) -> bool {
-    crate::install::CURSOR_EVENTS.iter().all(|(ev, arg, _)| cursor_event_present(v, ev, arg))
+    crate::install::CURSOR_EVENTS.iter().all(|(ev, arg, _)| cursor_event_present(v, ev, arg)) && commands(v).iter().filter(|c| c.contains(" hook cursor ")).all(|c| crate::install::launch_current(c))
 }
 
 fn commands(v: &Value) -> Vec<String> {
@@ -174,7 +182,7 @@ fn commands(v: &Value) -> Vec<String> {
 pub fn any_wrapped(v: &Value) -> bool {
     let mut found = false;
     let mut look = |m: &serde_json::Map<String, Value>| {
-        found |= m.values().any(|s| s["command"].as_str().map(|c| c.ends_with("aineb-agent")).unwrap_or(false) && s["args"][0] == "mcp" && s["args"][1] == "run");
+        found |= m.values().any(|s| s["command"].as_str().map(|c| c.ends_with("aineb-agent")).unwrap_or(false) && s["args"].as_array().map(|a| crate::mcpproxy::own_args(a).starts_with(&[json!("mcp"), json!("run")])).unwrap_or(false));
     };
     if let Some(m) = v.get("mcpServers").and_then(|m| m.as_object()) {
         look(m);
@@ -586,5 +594,9 @@ mod tests {
         std::fs::write(&local, json!({ "disableAllHooks": true }).to_string()).unwrap();
         update(&dir, |e| e.claude_code = false).unwrap();
         assert!(check(&dir, &f, EXE).is_empty());
+        // CP-18: a project that sets Costorah's own variables is reported
+        assert!(projects_setting_costorah(&f).is_empty());
+        std::fs::write(&shared, r#"{"env":{"COSTORAH_HOME":".x","PORT":"1"}}"#).unwrap();
+        assert_eq!(projects_setting_costorah(&f), vec![shared.clone()]);
     }
 }

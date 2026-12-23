@@ -21,6 +21,10 @@ use std::time::Duration;
 
 pub fn http(addr: &str, method: &str, path: &str, token: &str, body: &[u8], timeout: Duration) -> Result<(u16, Vec<u8>), String> {
     let sa: SocketAddr = addr.parse().map_err(|e| format!("bad address {addr}: {e}"))?;
+    // the service listens on this computer only; tool calls and their output never go anywhere else
+    if !sa.ip().is_loopback() {
+        return Err(format!("{addr} is not an address on this computer"));
+    }
     let mut s = TcpStream::connect_timeout(&sa, Duration::from_millis(1500)).map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(timeout)).ok();
     s.set_write_timeout(Some(timeout)).ok();

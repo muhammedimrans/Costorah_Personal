@@ -295,7 +295,7 @@ fn the_hooks_inside_reach_the_service_but_cannot_switch_it_off() {
     }
     // the real Claude Code hook, run inside the box, gets the service's answer (not the "cannot reach it" fallback)
     let mut c = Command::new(bin())
-        .args(["run", "--", bin(), "hook", "claude-code", "pre"])
+        .args(["run", "--", bin(), "--state", h.state.to_str().unwrap(), "hook", "claude-code", "pre"])
         .current_dir(&h.proj)
         .env("HOME", &h.home)
         .env("COSTORAH_HOME", &h.state)

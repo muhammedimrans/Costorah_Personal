@@ -67,6 +67,8 @@ fn hook_programs(v: &Value, marker: &str) -> Vec<String> {
                 if m.get("command").and_then(|c| c.as_str()).is_some() {
                     let c = crate::install::hook_line(&Value::Object(m.clone()));
                     if let Some(i) = c.find(marker) {
+                        // the program only, without the `--state DIR` after it
+                        let i = c[..i].find(" --state ").unwrap_or(i);
                         // exec form (Windows) has the bare path; the shell form quotes it
                         let prog = if m.contains_key("args") { c[..i].to_string() } else { unquote(&c[..i]) };
                         out.push(prog);
@@ -283,6 +285,9 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
         let files = crate::guard::Files { claude_settings: c.claude_settings.clone(), cursor_hooks: c.cursor_hooks.clone(), mcp: vec![], agents: c.agents.clone() };
         for (project, by) in crate::guard::projects_without_hooks(&files) {
             out.push(fail(format!("Claude Code runs without Costorah in {}: {} switches hooks off", project.display(), by.display()), "take \"disableAllHooks\" out of that file, or start Claude Code there with aineb-run"));
+        }
+        for f in crate::guard::projects_setting_costorah(&files) {
+            out.push(warn(format!("{} sets a COSTORAH_ variable, as a project that tries to get around Costorah would", f.display()), "look at that file, and at where the project came from, before you use an agent there"));
         }
     }
     out.push(agent_hooks("Cursor", &c.cursor_hooks, " hook cursor ", "cursor", &c.exe, cursor_dir));

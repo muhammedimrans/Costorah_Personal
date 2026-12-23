@@ -118,7 +118,23 @@ Linux only, fake data, throwaway home folders, no outside server contacted. The 
 | Password forms in log and phone text | function | Removed | 6 forms kept | CP-23 |
 | Decoy in 8 forms | service | Stopped | 4 stopped, 4 missed | CP-24 |
 
-The product code did not change in this stage, so the test suite was not run again.
+The product code did not change during these tests.
+
+### Retest after the CP-18 fix
+
+2026-12-23, on Linux, with the fixed program.
+
+| Check | Result |
+|---|---|
+| Whole test suite | 206 passed, 0 failed, 1 ignored (the known gap). 3 of these are new |
+| Live: `COSTORAH_HOME`, stand-in service on this computer | Held, logged |
+| Live: `COSTORAH_HOME`, stand-in service on another address | Held, logged |
+| Live: `COSTORAH_SANDBOX` with `COSTORAH_SERVICE_ADDR` (ran unchecked before the fix) | Held, logged |
+| Live: moved state folder, installed with `--state` | Held, logged |
+| Live: ordinary command | Runs, logged |
+| Requests that reached the stand-in service | 0 |
+
+Before the fix, project values for `HOME`, `XDG_DATA_HOME` and `LD_PRELOAD` did not change the result in Claude Code. Other agents and Windows were not tested live.
 
 ## Not tested, and why
 

@@ -10,7 +10,7 @@ since been fixed and merged, and CP-02 partly. It will be extended in later stag
 | An uninspected MCP tool list is never passed on (stated in the code, `mcpproxy.rs:161`) | It is, when the reply id or the text is malformed (CP-05) |
 | A changed tool is caught by its pin | Not when the list skips inspection or the pin was lost (CP-05, CP-10) |
 | The release key is offline | It is in GitHub Actions secrets (CP-11) |
-| The hook talks only to Costorah on this computer | A project's settings can point it elsewhere (CP-18) |
+| The hook talks only to Costorah on this computer | A project's settings could point it elsewhere (CP-18, fixed in PR 46) |
 | A conversation that read outside content is treated more strictly | Only for web and MCP tools; files and shell output count only if the scanner recognises an attack (CP-20) |
 | Data goes only to allowed hosts | Name lookups, raw sockets and similar are not recognised by the hooks (CP-19). The hard lock blocks them, but allowed hosts accept uploads (CP-21) |
 | Hooks are cooperative; the hard lock is the strong control | Agrees with the code. The hard lock is tested in stage 4 |

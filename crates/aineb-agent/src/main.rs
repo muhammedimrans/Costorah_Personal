@@ -214,6 +214,20 @@ fn invoked_as_run(argv0: &std::path::Path) -> bool {
     }
 }
 
+/// The commands AI agents run: the hooks and the MCP proxy.
+fn for_agent(a: &[&str]) {
+    match a {
+        ["hook", agent, event] => hook::run(agent, event),
+        ["mcp", "run", "--name", name, "--", cmd, rest @ ..] => {
+            let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
+            std::process::exit(mcpproxy::run(name, cmd, &rest));
+        }
+        ["mcp", "run", "--name", name, "--url", url] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::Auto)),
+        ["mcp", "run", "--name", name, "--url", url, "--transport", t] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::from_type(t))),
+        _ => die("unknown command; see `aineb-agent --help`"),
+    }
+}
+
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `aineb-run CMD...` (a link to this program, or a copy named aineb-run.exe on Windows) is `aineb-agent run CMD...`
@@ -235,7 +249,15 @@ fn main() {
             std::process::exit(hardlock::run(o));
         }
         ["hardlock", rest @ ..] => std::process::exit(apparmor::main(rest)),
-        ["hook", agent, event] => hook::run(agent, event),
+        // started by an AI agent: the state folder comes from the command, not from the environment
+        ["--state", dir, rest @ ..] if matches!(rest, ["hook", ..] | ["mcp", "run", ..]) => {
+            state::for_agents(Some(dir));
+            for_agent(rest)
+        }
+        ["hook", ..] | ["mcp", "run", ..] => {
+            state::for_agents(None);
+            for_agent(&a)
+        }
         ["serve"] | ["serve", "--background"] => {
             // started by the Windows logon task: no console window left open
             #[cfg(windows)]
@@ -304,12 +326,6 @@ fn main() {
             let p = agents::uninstall(a, &agents::Paths::default_paths()).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah's {} from {}.", if *a == "opencode" { "plugin" } else { "hooks" }, p.display());
         }
-        ["mcp", "run", "--name", name, "--", cmd, rest @ ..] => {
-            let rest: Vec<String> = rest.iter().map(|s| s.to_string()).collect();
-            std::process::exit(mcpproxy::run(name, cmd, &rest));
-        }
-        ["mcp", "run", "--name", name, "--url", url] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::Auto)),
-        ["mcp", "run", "--name", name, "--url", url, "--transport", t] => std::process::exit(mcpproxy::run_remote(name, url, mcpproxy::Transport::from_type(t))),
         ["mcp", "wrap"] | ["mcp", "wrap", "--include-http"] | ["mcp", "unwrap"] => {
             mcp_wrap(a[1] == "wrap", a.get(2) == Some(&"--include-http")).iter().for_each(|l| println!("{l}"));
         }

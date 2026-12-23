@@ -615,8 +615,16 @@ pub fn run_remote(server: &str, url: &str, transport: Transport) -> i32 {
 
 // ---------------------------------------------------------------- wrapping the person's MCP configs
 
+/// The arguments after `--state DIR`, which the installer puts first when the state folder was moved.
+pub fn own_args<T: PartialEq<str>>(args: &[T]) -> &[T] {
+    match args {
+        [f, _, rest @ ..] if *f == *"--state" => rest,
+        _ => args,
+    }
+}
+
 fn is_wrapped(s: &Value) -> bool {
-    let args = s.get("args").and_then(|a| a.as_array());
+    let args = s.get("args").and_then(|a| a.as_array()).map(|a| own_args(a));
     s["command"].as_str().unwrap_or("").ends_with("aineb-agent")
         && args.map(|a| a.len() >= 6 && a[0] == "mcp" && a[1] == "run" && a[2] == "--name" && (a[4] == "--" || a[4] == "--url")).unwrap_or(false)
 }
@@ -637,7 +645,8 @@ pub fn wrap_servers_opts(servers: &mut serde_json::Map<String, Value>, exe: &str
             continue; // already wrapped
         }
         if let Some(cmd) = s.get("command").and_then(|c| c.as_str()).map(String::from) {
-            let mut new_args = vec![json!("mcp"), json!("run"), json!("--name"), json!(name), json!("--"), json!(cmd)];
+            let mut new_args: Vec<Value> = crate::install::launch_args().into_iter().map(Value::from).collect();
+            new_args.extend([json!("mcp"), json!("run"), json!("--name"), json!(name), json!("--"), json!(cmd)]);
             if let Some(a) = s.get("args").and_then(|a| a.as_array()) {
                 new_args.extend(a.iter().cloned());
             }
@@ -665,7 +674,7 @@ pub fn wrap_servers_opts(servers: &mut serde_json::Map<String, Value>, exe: &str
             o.insert("type".into(), json!("stdio"));
         }
         o.insert("command".into(), json!(exe));
-        o.insert("args".into(), json!(["mcp", "run", "--name", name, "--url", url, "--transport", ty]));
+        o.insert("args".into(), json!(crate::install::launch_args().into_iter().chain(["mcp", "run", "--name", name, "--url", &url, "--transport", &ty].map(String::from)).collect::<Vec<_>>()));
         done.push(name.clone());
     }
     done
@@ -678,7 +687,7 @@ pub fn unwrap_servers(servers: &mut serde_json::Map<String, Value>) -> Vec<Strin
         if !is_wrapped(s) {
             continue;
         }
-        let args = s["args"].as_array().cloned().unwrap();
+        let args = own_args(s["args"].as_array().unwrap()).to_vec();
         let o = s.as_object_mut().unwrap();
         if args[4] == "--url" {
             o.remove("command");

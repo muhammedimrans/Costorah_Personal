@@ -4,8 +4,9 @@ Stage 3, 2026-12-23, commit `53c6286`. Linux only, with fake secrets in throwawa
 
 ## Conclusion
 
-**Leakage is possible today, by routes that an ordinary attack could use.** The strongest is CP-18: a hostile repository can
-send every tool call and its output to another computer, and switch the checks off at the same time.
+**Leakage is possible today, by routes that an ordinary attack could use.** The strongest was CP-18: a hostile repository could
+send every tool call and its output to another computer, and switch the checks off at the same time. It was fixed after
+this test, in PR 46. The results below are from before that fix.
 
 - **Works well.** Once a conversation has seen secrets, web requests to unlisted hosts are refused. Secrets were noticed in 10 of 11 sources.
 - **Does not work well.** Costorah often fails to notice that text came from outside (CP-20). It also does not recognise
@@ -78,7 +79,7 @@ when reversed, split by quotes, halved or spaced out (CP-24).
 | Phone approval text, sent through Costorah's server | The same forms stay (CP-23) |
 | Regular contact with the server | Sends an empty message. Read in the code, not captured |
 | Files on disk | Readable only by the person's own account |
-| Hook traffic | Can be sent to another computer by a project's settings (CP-18) |
+| Hook traffic | Could be sent to another computer by a project's settings (CP-18, fixed in PR 46) |
 
 ## 6. Credentials inside the hard lock
 

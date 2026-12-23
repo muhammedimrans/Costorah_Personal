@@ -30,6 +30,9 @@ fn session(home: &std::path::Path, rugpull: bool, msgs: &[Value]) -> Vec<Value> 
 /// Run the proxy with `args`, send `msgs` and collect one reply for each message that has an id.
 fn proxy(home: &std::path::Path, args: &[&str], env: &[(&str, &str)], msgs: &[Value]) -> Vec<Value> {
     let mut cmd = Command::new(BIN);
+    if args[..2] == ["mcp", "run"] {
+        cmd.arg("--state").arg(home); // as the installer writes it for a moved state folder
+    }
     cmd.args(args).env("COSTORAH_HOME", home).env("COSTORAH_KEYSTORE", "file").stdin(Stdio::piped()).stdout(Stdio::piped());
     for (k, v) in env {
         cmd.env(k, v);

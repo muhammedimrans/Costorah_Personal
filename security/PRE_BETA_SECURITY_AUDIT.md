@@ -9,7 +9,7 @@
 
 **Not ready for public beta.** Stages 2 and 3 confirmed 7 High, 10 Medium, 6 Low and 1 Informational finding, and no
 Critical one. Five High findings are fixed and merged (PR 45) but not yet released. CP-02 is partly fixed: one case
-needs managed settings. **CP-18, new in stage 3, is High and open.**
+needs managed settings. CP-18, new in stage 3, is High and fixed in PR 46.
 
 Stage 3 found that Costorah handles ordinary web requests well once it knows a conversation is risky. The gaps are in
 noticing the risk (CP-20) and in ways out that do not look like web requests (CP-19). The hard lock closed every direct way out that was
@@ -37,7 +37,7 @@ several other ordinary ways to do the same thing.
 | CP-15 | Low | Supply-chain settings can be tightened | Open |
 | CP-16 | Low | Draft privacy text promises controls that do not exist | Open |
 | CP-17 | Informational | Code hygiene | Open |
-| CP-18 | High | A project's settings can point Costorah's hook at another service | Open |
+| CP-18 | High | A project's settings can point Costorah's hook at another service | Fixed (PR 46) |
 | CP-19 | Medium | Only web-style exits count as sending data | Open |
 | CP-20 | Medium | Outside content from files or the shell is not treated as outside content | Open |
 | CP-21 | Medium | The hard lock leaves many credentials readable, and allowed hosts accept uploads | Open |
@@ -62,14 +62,13 @@ How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MOD
 
 ## Release blockers
 
-1. Fix CP-18.
-2. Decide whether setup should offer managed settings. They close the rest of CP-02 and also stopped CP-18 in testing.
-3. Release the merged fixes for CP-01 to CP-06.
-4. Decide CP-11 before the first public release, because the key is hard to change afterwards.
+1. Decide whether setup should offer managed settings. They close the rest of CP-02 and also stopped CP-18 in testing.
+2. Release the fixes for CP-01 to CP-06 and CP-18.
+3. Decide CP-11 before the first public release, because the key is hard to change afterwards.
 
 ## Suggested order for the open findings
 
-1. CP-18, then CP-11.
+1. CP-11.
 2. CP-20, CP-19 and CP-23: the leak routes.
 3. CP-21 in the hard lock, together with what stage 4 finds.
 4. CP-08 and CP-10 in the MCP proxy, and CP-07 in the config guard.
