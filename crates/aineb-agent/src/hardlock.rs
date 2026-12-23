@@ -84,6 +84,18 @@ pub struct Options {
     pub cmd: Vec<String>,
 }
 
+/// `aineb-run claude`: say on the command line that hooks stay on. It wins over the project's settings, which could
+/// otherwise switch Costorah's hooks off (`disableAllHooks`). A person's own `--settings`, and Claude Code's
+/// subcommands (`claude mcp list`), are left as they are.
+pub fn keep_hooks_on(cmd: &mut Vec<String>) {
+    let name = cmd[0].rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+    let is_claude = matches!(name.as_str(), "claude" | "claude.exe" | "claude.cmd");
+    let session = cmd.get(1).map(|a| a.starts_with('-') || a.contains(' ')).unwrap_or(true);
+    if is_claude && session && !cmd.iter().any(|a| a == "--settings" || a.starts_with("--settings=")) {
+        cmd.splice(1..1, ["--settings".to_string(), r#"{"disableAllHooks":false}"#.to_string()]);
+    }
+}
+
 pub fn parse_args(a: &[&str]) -> Result<Options, String> {
     let mut o = Options { allow_hosts: vec![], allow_write: vec![], network: true, cmd: vec![] };
     let mut i = 0;
@@ -1152,6 +1164,22 @@ mod tests {
 
     fn fake(addrs: &'static [&'static str]) -> impl Fn(&str, u16) -> io::Result<Vec<SocketAddr>> {
         move |_, p| Ok(addrs.iter().map(|a| SocketAddr::new(a.parse().unwrap(), p)).collect())
+    }
+
+    /// CP-02: a repository cannot switch Costorah's hooks off inside the box
+    #[test]
+    fn cp02_claude_in_the_box_keeps_its_hooks() {
+        let run = |c: &[&str]| {
+            let mut v: Vec<String> = c.iter().map(|s| s.to_string()).collect();
+            keep_hooks_on(&mut v);
+            v
+        };
+        let on = ["--settings", r#"{"disableAllHooks":false}"#];
+        assert_eq!(run(&["claude"]), ["claude", on[0], on[1]]);
+        assert_eq!(run(&["/usr/bin/claude", "-p", "x"]), ["/usr/bin/claude", on[0], on[1], "-p", "x"]);
+        for c in [&["claude", "mcp", "list"][..], &["claude", "--settings", "s.json"], &["make"]] {
+            assert_eq!(run(c), c);
+        }
     }
 
     #[test]

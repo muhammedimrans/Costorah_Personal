@@ -45,6 +45,8 @@ USAGE:
   aineb-agent serve                       run the local service (127.0.0.1:7460)
   aineb-agent install claude-code         add Costorah's hooks to ~/.claude/settings.json
   aineb-agent uninstall claude-code       remove them again
+  aineb-agent managed-hooks               print the same hooks for Claude Code's managed settings, which a project
+                                          cannot switch off (needs administrator rights to save, see the guide)
   aineb-agent service install             write a login service (launchd on macOS, systemd user unit on Linux)
   aineb-agent status                      is it running, kill switch, audit size
   aineb-agent kill [--off]                kill switch: refuse every tool call (or turn it off)
@@ -225,7 +227,8 @@ fn main() {
             Err(e) => die(&format!("the hard lock cannot run here: {e}")),
         },
         ["run", rest @ ..] => {
-            let o = hardlock::parse_args(rest).unwrap_or_else(|e| die(&e));
+            let mut o = hardlock::parse_args(rest).unwrap_or_else(|e| die(&e));
+            hardlock::keep_hooks_on(&mut o.cmd);
             // Ubuntu 23.10+: a copy in ~/.local/bin cannot make namespaces; the root-owned copy that
             // `aineb-agent hardlock enable` set up can (this returns only when it is not needed or not there)
             apparmor::reexec_for_run(&args);
@@ -276,6 +279,8 @@ fn main() {
             }
         }
         ["install", "claude-code"] => connect_agent("claude-code").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
+        // for an administrator to save as managed settings: the only hooks a project's settings cannot switch off
+        ["managed-hooks"] => println!("{}", serde_json::to_string_pretty(&install::with_hooks(serde_json::json!({}), &exe())).unwrap()),
         ["uninstall", "claude-code"] => {
             let p = install::claude_settings_path();
             guard::update(&state::state_dir(), |e| e.claude_code = false).unwrap_or_else(|e| die(&e));

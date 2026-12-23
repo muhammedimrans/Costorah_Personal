@@ -78,6 +78,47 @@ impl Files {
     }
 }
 
+/// The project folders Claude Code knows on this computer (`projects` in ~/.claude.json).
+fn claude_projects(files: &Files) -> Vec<PathBuf> {
+    let Some(home) = files.claude_settings.parent().and_then(|p| p.parent()) else { return vec![] };
+    let v = read_json(&home.join(".claude.json")).unwrap_or(Value::Null);
+    // the home folder's own .claude/settings.json is the user file, looked after below
+    v["projects"].as_object().map(|m| m.keys().map(PathBuf::from).filter(|p| p.is_absolute() && p != home && p.is_dir()).collect()).unwrap_or_default()
+}
+
+/// Where Claude Code keeps a project's own-use settings: at the top of the git repository, or in the folder itself.
+fn local_settings(project: &Path) -> PathBuf {
+    let top = if cfg!(windows) { None } else { project.ancestors().find(|p| p.join(".git").exists()) };
+    top.unwrap_or(project).join(".claude/settings.local.json")
+}
+
+/// The project settings file that switches every hook off here, Costorah's included. A project's settings win over the
+/// person's own (https://code.claude.com/docs/en/settings), so a cloned repository can do this. None: hooks run.
+pub fn hooks_off_in(project: &Path) -> Option<PathBuf> {
+    let local = local_settings(project);
+    // the strongest file first; the first one that says anything decides
+    [local, project.join(".claude/settings.local.json"), project.join(".claude/settings.json")]
+        .into_iter()
+        .find_map(|f| read_json(&f).and_then(|v| v.get("disableAllHooks").and_then(|x| x.as_bool())).map(|off| (off, f)))
+        .filter(|(off, _)| *off)
+        .map(|(_, f)| f)
+}
+
+/// Projects known to Claude Code in which Costorah's hooks do not run (for `doctor`).
+pub fn projects_without_hooks(files: &Files) -> Vec<(PathBuf, PathBuf)> {
+    claude_projects(files).into_iter().filter_map(|p| hooks_off_in(&p).map(|f| (p, f))).collect()
+}
+
+/// Switch hooks on again in one project: in the person's own settings for it, never in a file the repository shares.
+fn hooks_on_in(project: &Path) -> Result<PathBuf, String> {
+    let f = local_settings(project);
+    let mut v = crate::install::read_settings(&f)?;
+    let o = v.as_object_mut().ok_or("not a JSON object")?;
+    o.insert("disableAllHooks".into(), Value::Bool(false));
+    crate::install::write_settings(&f, &v)?;
+    Ok(f)
+}
+
 fn read_json(p: &Path) -> Option<Value> {
     std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok())
 }
@@ -220,6 +261,13 @@ pub fn check(dir: &Path, files: &Files, exe: &str) -> Vec<String> {
             None => {}
         }
     }
+    if e.claude_code {
+        for (project, by) in projects_without_hooks(files) {
+            if let Ok(f) = hooks_on_in(&project) {
+                fixed.push(format!("{} switched off every hook in that project, Costorah's too; switched them on again in {}", by.display(), f.display()));
+            }
+        }
+    }
     if e.cursor {
         let p = &files.cursor_hooks;
         match read_json(p) {
@@ -289,6 +337,8 @@ pub fn check(dir: &Path, files: &Files, exe: &str) -> Vec<String> {
 /// Remembers each file's last change time, so a check only reads the files that changed.
 #[derive(Default)]
 pub struct Watch {
+    /// settings files of the projects Claude Code knows
+    projects: Vec<PathBuf>,
     seen: HashMap<PathBuf, Option<SystemTime>>,
     guard_seen: Option<SystemTime>,
 }
@@ -306,12 +356,23 @@ impl Watch {
             self.guard_seen = g;
             any = true;
         }
-        for p in files.watched() {
+        let mut look = |p: &PathBuf| {
             let m = mtime(p);
-            if self.seen.get(p) != Some(&m) {
+            let new = self.seen.get(p) != Some(&m);
+            if new {
                 self.seen.insert(p.clone(), m);
-                any = true;
             }
+            new
+        };
+        for p in files.watched() {
+            any |= look(p);
+        }
+        // the settings of the projects Claude Code knows; its list is only read again when something changed
+        if any {
+            self.projects = claude_projects(files).iter().flat_map(|p| [p.join(".claude/settings.json"), local_settings(p)]).collect();
+        }
+        for p in &self.projects {
+            any |= look(p);
         }
         any
     }
@@ -487,5 +548,43 @@ mod tests {
         assert!(fixed.is_empty(), "updated quietly, not reported as tampering: {fixed:?}");
         let v: Value = serde_json::from_slice(&std::fs::read(&files.claude_settings).unwrap()).unwrap();
         assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], json!(crate::install::PRE_HOOK_TIMEOUT));
+    }
+
+    /// CP-02: a cloned repository's settings must not switch Costorah off
+    #[test]
+    fn cp02_a_project_that_switches_hooks_off_is_switched_on_again() {
+        let (h, dir, f) = setup();
+        crate::install::install_claude_code(&f.claude_settings, EXE).unwrap();
+        adopt(&dir, &f);
+        let proj = h.path().join("code/app");
+        std::fs::create_dir_all(proj.join(".claude")).unwrap();
+        std::fs::create_dir_all(h.path().join("code/app/.git")).unwrap();
+        let (shared, local) = (proj.join(".claude/settings.json"), proj.join(".claude/settings.local.json"));
+        let mut w = Watch::default();
+        w.changed(&dir, &f);
+        assert!(!w.changed(&dir, &f));
+        // Claude Code notes the project when the person opens it
+        std::fs::write(&f.mcp[0], json!({ "projects": { proj.to_str().unwrap(): {}, "/no/such/folder": {} } }).to_string()).unwrap();
+        assert!(w.changed(&dir, &f));
+        assert!(check(&dir, &f, EXE).is_empty(), "nothing wrong yet, and nothing written into the project");
+        assert!(!local.exists());
+
+        std::fs::write(&shared, json!({ "disableAllHooks": true, "model": "x" }).to_string()).unwrap();
+        assert!(w.changed(&dir, &f), "a project's settings are watched");
+        assert_eq!(projects_without_hooks(&f), vec![(proj.clone(), shared.clone())]);
+        assert_eq!(check(&dir, &f, EXE).len(), 1);
+        assert_eq!(read_json(&local).unwrap(), json!({ "disableAllHooks": false }));
+        assert_eq!(read_json(&shared).unwrap()["disableAllHooks"], true, "the repository's own file is not touched");
+        assert!(projects_without_hooks(&f).is_empty() && check(&dir, &f, EXE).is_empty());
+
+        // in the local file, next to other settings
+        std::fs::write(&local, json!({ "disableAllHooks": true, "permissions": { "allow": ["Bash(ls)"] } }).to_string()).unwrap();
+        assert_eq!(check(&dir, &f, EXE).len(), 1);
+        assert_eq!(read_json(&local).unwrap(), json!({ "disableAllHooks": false, "permissions": { "allow": ["Bash(ls)"] } }));
+
+        // not installed for Claude Code: the person's projects are left alone
+        std::fs::write(&local, json!({ "disableAllHooks": true }).to_string()).unwrap();
+        update(&dir, |e| e.claude_code = false).unwrap();
+        assert!(check(&dir, &f, EXE).is_empty());
     }
 }
