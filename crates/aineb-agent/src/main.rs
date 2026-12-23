@@ -16,6 +16,7 @@ mod judge;
 mod keystore;
 #[cfg(feature = "macos-extensions")]
 mod macext;
+mod managed;
 mod mcpproxy;
 mod mxcbox;
 mod policy;
@@ -47,9 +48,9 @@ USAGE:
   aineb-agent serve                       run the local service (127.0.0.1:7460)
   aineb-agent install claude-code         add Costorah's hooks to ~/.claude/settings.json
   aineb-agent uninstall claude-code       remove them again
-  aineb-agent managed-hooks               print the same hooks for Claude Code's managed settings, which a project
-                                          cannot switch off (needs administrator rights to save, see the guide)
-  aineb-agent service install             write a login service (launchd on macOS, systemd user unit on Linux)
+  aineb-agent managed-hooks [enable|disable|status]   save the same hooks in Claude Code's managed settings, which a
+                                          project cannot switch off (needs administrator rights); alone, print them
+  aineb-agent service install             start at every login, and start (or restart) now
   aineb-agent status                      is it running, kill switch, audit size
   aineb-agent kill [--off]                kill switch: refuse every tool call (or turn it off)
   aineb-agent log [N]                     the last N things your agents did (default 20)
@@ -308,12 +309,15 @@ fn main() {
         }
         ["install", "claude-code"] => connect_agent("claude-code").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
         // for an administrator to save as managed settings: the only hooks a project's settings cannot switch off
-        ["managed-hooks"] => println!("{}", serde_json::to_string_pretty(&install::with_hooks(serde_json::json!({}), &exe())).unwrap()),
+        ["managed-hooks", rest @ ..] => std::process::exit(managed::main(rest, &exe())),
         ["uninstall", "claude-code"] => {
             let p = install::claude_settings_path();
             guard::update(&state::state_dir(), |e| e.claude_code = false).unwrap_or_else(|e| die(&e));
             install::uninstall_claude_code(&p).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah hooks from {}.", p.display());
+            if managed::path().exists() {
+                println!("They are still in Claude Code's managed settings: run `aineb-agent managed-hooks disable` too (asks for your password).");
+            }
         }
         ["install", "cursor"] => connect_agent("cursor").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
         ["uninstall", "cursor"] => {
@@ -413,7 +417,12 @@ fn main() {
         }
         ["service", "install"] => {
             let (p, cmd) = install::service_file(&exe()).unwrap_or_else(|e| die(&e));
-            println!("Wrote {}. Start it now with:\n  {cmd}", p.display());
+            println!("Wrote {}.", p.display());
+            match setup::start_service(cfg!(target_os = "macos"), &p) {
+                Ok(()) if setup::wait_for_service(std::time::Duration::from_secs(10)) => println!("The service is running."),
+                Ok(()) => println!("Started, but it is not answering yet: `aineb-agent doctor` says more."),
+                Err(e) => println!("Could not start it ({e}). Start it yourself with:\n  {cmd}"),
+            }
         }
         ["egress"] | ["egress", "list"] => {
             let f = egress::load(&state::state_dir());
@@ -901,6 +910,7 @@ pub(crate) fn doctor_report() -> bool {
         release_key: update::built_in_key().is_some() && cfg.update_check,
         managed_by: exe_path.as_deref().and_then(update::managed_by),
         hard_lock: apparmor::check(),
+        managed_hooks: managed::state(&exe()),
     };
     let checks = doctor::checks(&ctx);
     print!("{}", doctor::render(&checks));

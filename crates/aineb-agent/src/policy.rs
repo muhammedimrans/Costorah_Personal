@@ -302,7 +302,7 @@ fn rules() -> &'static Rules {
         secret_file: re(r"(?i)(?:^|[\s/'\x22=@])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
         // the local service's own API (its token header or its loopback port): only the person's own tools use it
         local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
-        hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/|\.cursor/hooks\.json|\.gemini/settings\.json|/etc/gemini-cli/settings\.json|\.codex/hooks\.json|/etc/codex/hooks\.json|\.codex/config\.toml|opencode/plugins?/costorah\.[jt]s|com\.costorah\.agent\.plist|costorah-agent\.service|costorah-agent-task\.xml"),
+        hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code\b|Library/Application Support/ClaudeCode\b|\.cursor/hooks\.json|\.gemini/settings\.json|/etc/gemini-cli/settings\.json|\.codex/hooks\.json|/etc/codex/hooks\.json|\.codex/config\.toml|opencode/plugins?/costorah\.[jt]s|com\.costorah\.agent\.plist|costorah-agent\.service|costorah-agent-task\.xml"),
         mcp_config: re(r"(?i)\.claude\.json\b|(?:^|[\s/~'\x22=@>])\.mcp\.json\b|\.cursor/mcp\.json|claude_desktop_config\.json|\.vscode/mcp\.json|windsurf/mcp_config\.json|(?:^|[\s/~'\x22=@>])opencode\.jsonc?\b"),
         own_program: re(r"(?i)(?:/(?:\.?bin|sbin|libexec|Costorah|costorah-agent)|/costorah/[^\s]*)/aineb-(?:agent|run)(?:\.exe)?$"),
         startup: re(r"(?i)(?:^|[\s/~'\x22=@>])\.(?:bashrc|bash_profile|bash_login|bash_logout|bash_aliases|profile|zshrc|zprofile|zshenv|zlogin|zlogout|kshrc|cshrc|tcshrc|xinitrc|xsession|xprofile|inputrc|gitconfig|pythonrc|pythonstartup)\b|\.config/(?:fish/(?:config\.fish|conf\.d/|functions/)|autostart/|systemd/user/|git/(?:config|hooks/)|environment\.d/|powershell/)|\.local/share/systemd/user/|/etc/(?:profile|bash\.bashrc|bashrc|zsh/|zshrc|environment|crontab|cron\.|systemd/|rc\.local|ld\.so\.preload|sudoers|pam\.d/|ssh/)|/var/spool/cron/|Library/Launch(?:Agents|Daemons)/|(?:^|/)\.git/(?:hooks/[^/\s]+|config\b)|\.husky/[^\s]|\.ssh/(?:authorized_keys2?|config|rc|environment)\b|/(?:site|dist)-packages/[^/\s]+\.pth\b|\bsitecustomize\.py\b|\.oh-my-zsh/custom/|Start Menu/Programs/Startup/|(?:Windows)?PowerShell/(?:Microsoft\.\w+_)?profile\.ps1"),
@@ -573,7 +573,7 @@ fn own_cli_reads(args: &[&str]) -> bool {
     match args {
         [] | ["--help" | "-h" | "help" | "--version"] | [_, "--help" | "-h"] | ["status"] | ["version"] | ["doctor"] | ["check", ..] | ["stats", ..] | ["log"] | ["log", _] => true,
         ["egress"] | ["egress", "list"] | ["rules"] | ["rules", "list" | "path" | "help"] | ["mcp", "pins"] | ["canary", "list"] => true,
-        ["audit", "verify", ..] | ["approvers"] | ["approvers", "list"] | ["cloud", "status"] | ["hardlock", "status"] | ["ext", "status"] => true,
+        ["audit", "verify", ..] | ["approvers"] | ["approvers", "list"] | ["cloud", "status"] | ["hardlock", "status"] | ["managed-hooks"] | ["managed-hooks", "status"] | ["ext", "status"] => true,
         ["update", "--check"] | ["run", ..] => true,
         _ => false,
     }
@@ -581,7 +581,7 @@ fn own_cli_reads(args: &[&str]) -> bool {
 
 const OWN_COMMANDS: &[&str] = &[
     "setup", "rules", "serve", "install", "uninstall", "service", "kill", "resume", "log", "mcp", "egress", "ext", "hardlock", "canary",
-    "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "hook",
+    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "hook",
 ];
 
 /// Does this command use Costorah's own command line for more than looking?

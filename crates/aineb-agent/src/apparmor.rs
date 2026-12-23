@@ -77,7 +77,7 @@ pub fn disable_commands(sudo: bool) -> Vec<Vec<String>> {
     with_sudo(cmds, sudo)
 }
 
-fn with_sudo(cmds: Vec<Vec<&str>>, sudo: bool) -> Vec<Vec<String>> {
+pub(crate) fn with_sudo(cmds: Vec<Vec<&str>>, sudo: bool) -> Vec<Vec<String>> {
     cmds.into_iter().map(|c| if sudo { std::iter::once("sudo").chain(c).map(str::to_string).collect() } else { c.into_iter().map(str::to_string).collect() }).collect()
 }
 
@@ -205,7 +205,7 @@ pub fn explain() -> String {
     format!("It copies aineb-agent to {SYSTEM_DIR} (owned by root, so nothing you run can swap it) and adds an AppArmor\nprofile that lets only that copy make user namespaces. `aineb-run` uses that copy by itself. Ubuntu's setting for\nevery other program stays as it is. It asks for your password once (sudo).")
 }
 
-fn is_root() -> bool {
+pub(crate) fn is_root() -> bool {
     #[cfg(unix)]
     {
         unsafe { libc::geteuid() == 0 }
@@ -220,7 +220,7 @@ fn find_parser() -> Option<PathBuf> {
     ["/usr/sbin/apparmor_parser", "/sbin/apparmor_parser"].iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
-fn run_all(cmds: &[Vec<String>], out: &mut dyn Write, ignore_first_failure: bool) -> Result<(), String> {
+pub(crate) fn run_all(cmds: &[Vec<String>], out: &mut dyn Write, ignore_first_failure: bool) -> Result<(), String> {
     for (i, c) in cmds.iter().enumerate() {
         let _ = writeln!(out, "  $ {}", c.join(" "));
         let _ = out.flush();
