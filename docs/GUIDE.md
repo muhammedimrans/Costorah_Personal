@@ -128,11 +128,6 @@ win over your own. Costorah then sees nothing. The service watches the projects 
 this, sets `"disableAllHooks": false` in your own settings for that project (`.claude/settings.local.json`) and logs it.
 `aineb-agent doctor` shows any project where hooks are still off, and `aineb-run claude` always keeps them on.
 
-A project can also set environment variables for the hooks. Costorah ignores them for its own settings: if you moved the
-state folder with `COSTORAH_HOME` or `XDG_DATA_HOME`, the installer writes it into each hook as `--state DIR`. After an
-update with a moved folder, the service updates the hooks itself; run `aineb-agent mcp unwrap` and then `aineb-agent mcp wrap`
-once for the MCP servers.
-
 One gap remains: `claude -p` does not record the folder it runs in, so the service cannot find it. To close it, save
 Costorah's hooks as managed settings, which no project can switch off (needs administrator rights). On Linux:
 
@@ -162,6 +157,11 @@ Limits worth knowing:
   calling plugins. Use `aineb-run opencode` (Linux and macOS) when that matters.
 - For agents without any hook (Aider, Goose, ...), `aineb-run` (Linux and macOS) is the way: network and files locked, no
   per-command questions.
+
+A project can also set environment variables for the hooks. Costorah ignores them for its own settings: if you moved the
+state folder with `COSTORAH_HOME` or `XDG_DATA_HOME`, the installer writes it into each hook as `--state DIR`. After an
+update with a moved folder, the service updates the hooks itself; run `aineb-agent mcp unwrap` and then `aineb-agent mcp wrap`
+once for the MCP servers.
 
 ## Allowed hosts (egress)
 
