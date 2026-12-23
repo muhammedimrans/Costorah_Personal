@@ -107,11 +107,10 @@ Outside the hard lock there is no operating system control: the hooks depend on 
 No weakness was found in the signatures: replayed, changed and forged approvals and policies that were tried
 were refused. The weaknesses are around them: a sign-in could vouch for an intruder (CP-27, fixed), a different action
 can be shown than approved (CP-28), the log can be rewritten without its checkpoint file (CP-32), the release key is online (CP-11), and passkeys
-cannot be removed (CP-34).
+could not be removed (CP-34, fixed).
 
 ## Missing controls
 
-- Removing a passkey, and signing out other browsers
 - An alarm or health check for the server
 - An offline release key and a way to change it
 - Inspection of MCP instructions, resources and prompts
@@ -121,7 +120,8 @@ cannot be removed (CP-34).
 
 ## Findings
 
-Five of the High findings from stage 2 were fixed in PR 45. CP-02 is partly fixed. CP-18, CP-27 and CP-43 followed in PR 46, 48 and 49.
+Five of the High findings from stage 2 were fixed in PR 45. CP-02 is partly fixed. CP-18, CP-27 and CP-43 followed in PR 46, 48 and 49, and
+five Medium findings in PR 50.
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
