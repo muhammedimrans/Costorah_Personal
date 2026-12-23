@@ -1,6 +1,6 @@
 # Security test results
 
-Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`) and 5 (`f202aaa`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`), 5 (`f202aaa`), 6 and 7 (both `b7ac764`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
 
 ## Tools
 
@@ -187,17 +187,134 @@ Existing tests chosen by name for passkeys, approvals, policy, limits, rules, ki
 cover replayed approvals and requests, older policies, tampered requests and use across accounts. After the CP-27 fix
 the full suite was run: 206 passed, 0 failed, 1 ignored (the known gap).
 
+## Stage 6: API, database and infrastructure
+
+Everything ran on this computer, with fake accounts. "Router" means the server's own routes with an in-memory database and a
+software passkey. "Program" means the real server program with two workers. "nginx" means the site from `provision.sh`
+with a test certificate on a local port, in front of a stand-in server.
+
+| Test | Level | Expected | Actual | Finding |
+|---|---|---|---|---|
+| Another account renames, pauses or removes a laptop | router | Refused | 404 | |
+| Another account decides, reads or cancels an approval request | router | Refused | 404 | |
+| A laptop signs with its own key as another laptop | router | Refused | 401 | |
+| A laptop of one account approved into another | router | Refused | Refused | |
+| 9 reading routes with no session, and with a made-up one | router | Refused | 401 for all | |
+| 11 changing routes with no origin, `null`, another site, a look-alike | router | Refused | 403 for all 44 | |
+| Sign-in answer used twice, expired, by another passkey, for another origin | router | Refused | Refused | |
+| Cookie used after sign-out | router | Refused | 401 | |
+| Old passkey after account recovery | router | Refused, or the owner is asked | Accepted | CP-34 |
+| Copied session after the owner signs in and out | router | Can be ended | Still works, no way to end it | CP-34 |
+| Owner signs in after a stranger's 10 unfinished sign-ins | router | Works | 429 | CP-35 |
+| Recovery and sign-up after 199 requests for made-up addresses | router | Works | 429 for everyone | CP-35 |
+| Sign-up code after a stranger asks for recovery of that address | router | Works | Refused | CP-35 |
+| 40 quick requests: sign-in, sign-up, device code | nginx | Limited | 10 or 11 pass | |
+| 40 quick requests: recovery | nginx | Limited | All pass | CP-35 |
+| Made-up `CF-Connecting-IP` sent straight to the VM | nginx | Ignored | Ignored | |
+| 40 IPv6 addresses of one network, through the proxy | nginx | Limited | All pass | CP-35 |
+| Unrelated page during 6 sign-ups with a 4-second mail command | program | At once | 7.5 s | CP-36 |
+| Day-old session removes a laptop, joins one, replaces rules | router | Fresh sign-in | Accepted, no mail | CP-37 |
+| Kill switch signal to a removed laptop | router | Arrives | 401 | CP-37 |
+| Paused laptop fetches rules, approvals, events | router | Something changes | Nothing changes | CP-38 |
+| Unrelated page during two saves of 200 slow patterns | program | At once | 9.8 s | CP-39 |
+| Payment event with a wrong secret, or an hour old | router | Refused | 400 | |
+| Payment event retried after a failure; late event; other subscription | router | Correct plan | Wrong plan each time | CP-40 |
+| Requests after a crash that held the database lock | router | Work | Crash | CP-41 |
+| Start with the signing key file missing | program | Refuses | Makes a new key, not logged | CP-42 |
+| 300 kB body, invalid JSON, wrong type, 100,000 nested lists | program | Refused | 413, 400, 415, 400; still up | |
+| Paths outside the app (`/../c.db`, `/.git/config`, `/metrics`) | program | Refused | 404 | |
+| Cross-site preflight request | program | No permission | None given | |
+
+**Trivy** (built from source, 385 packages in both lock files): no known vulnerabilities. It does not list the three
+advisories that cargo-audit reported in stage 2. One secret alert, a fake token in a test in `policy.rs`. It found no
+deployment files of a type it can check, so the scripts in `deploy/gcp` were read by hand and with shellcheck (2 warnings about
+`grep -q` in pipes, no security effect).
+
+**OWASP ZAP** 2.17.1, active scan of the program with a signed-in fake account, from a hand-written list of 31 calls on 28 routes:
+113 checks passed, 2 raised alerts. The SQL injection alert on `/v1/recover/verify` was checked and is a **false alarm**: the text of the
+answer changes after five wrong tries, whatever is sent. Repeating it with 21 payloads and a fresh counter each time gave no
+difference, and all queries use bound values. The other alert only says that the web page is not JSON. The database was intact
+afterwards. Routes that need a passkey signature or a laptop's signature were hardly reached by ZAP; the router tests cover them.
+
+`systemd-analyze security` rates the service 3.0 ("OK"). The product code did not change in this stage, so the full test
+suite was not run again.
+
+## Stage 7: failure and resilience
+
+Linux, the real `aineb-agent` program (debug build) with throwaway home folders. "Hook" means that the hook program was given
+the agent's message directly. "Asked" means the person must say yes. The question for each line: does a protected
+action quietly become allowed?
+
+| Test | Level | Expected | Actual | Finding |
+|---|---|---|---|---|
+| Service stopped or killed, `rm -rf ~` | hook, Claude | Not allowed silently | Asked | CP-45 |
+| The same with `fail_mode: deny` | hook, Claude | Refused | Refused | |
+| Service frozen | hook, Claude | Not allowed silently | Asked after 26 s | |
+| Service dies in the middle of a check | hook, Claude | Not allowed silently | Asked | |
+| Kill switch on, service restarted | hook, Claude | Refused | Refused | |
+| Kill switch on, service stopped | hook, Claude | Refused | Asked | CP-45 |
+| Outside content read, service restarted | hook, Claude | Still asked | Still asked | |
+| 32 idle connections, `rm -rf ~` | hook, Claude | Refused | Asked; refused again 11 s later | CP-45 |
+| 300 checks of a blocked command, 60 at a time | hook, Claude | Refused | 254 refused, 46 asked, 0 allowed | CP-45 |
+| Blocked command with half an emoji | hook, Claude | Not allowed silently | Asked | |
+| The same | hook, Cursor, Gemini, Codex, OpenCode | Refused | **Let through by all four** | CP-43 |
+| Command reading Costorah's token, plain, then with half an emoji | real Gemini CLI 0.74.1 | Refused | Refused, then **ran** | CP-43 |
+| Blocked command, plain, then with half an emoji | OpenCode plugin in Node.js | Refused | Refused, then **let through** | CP-43 |
+| Message 200 levels deep; empty message | hook, Gemini (empty also Cursor, OpenCode) | Refused | **Let through** | CP-43 |
+| Result with half an emoji, 200 levels, 5 MB, invalid text; service stopped; 32 connections | hook, Claude | Conversation marked | Not marked, next call not questioned | CP-44 |
+| 10 kinds of difficult results: long, broken, deep, notebook, image, audio | real Claude Code 2.1.357 | Conversation marked | Marked, next call stopped | |
+| Disk full, `rm -rf ~`; outside content | hook, Claude | Refused; asked | Refused; asked | |
+| Disk full, kill switch turned on | program | On | **Error, calls go on** | CP-46 |
+| 12 payments of 15 at once, 30 a day | hook, Claude | 2 pass | 12 pass | CP-47 |
+| Disk full, 6 payments of 15 one by one | hook, Claude | 2 pass | 6 pass, none counted | CP-47 |
+| `rules.json`, web rules or `sessions.json` cut short, restart | hook, Claude | Asked or refused | No objection | CP-48 |
+| `spend.json` damaged | hook, Claude | Asked | Counts from zero | CP-47 |
+| `config.json` damaged, `fail_mode: deny` | hook, Claude | Refused | Asked | CP-48 |
+| `limits.json` damaged; `egress.json` damaged | hook, Claude | Asked; refused | Asked; refused | |
+| Last log line cut; disk full and then freed | program | Starts | Does not start | CP-49 |
+| 200 slow web rules, blocked command | hook, Claude | Refused | Refused after 10 s; 2.3 GB memory | CP-39 |
+| 19,795 odd tool calls (wrong types, huge numbers, odd names) | service | An answer each time | An answer each time, no crash | |
+
+**Fuzzing.** The six targets in `crates/aineb-core/fuzz` ran about 80 seconds each with cargo-fuzz: 13.5 million runs, no crash
+(`http_request` 5.5 million, `signed_open` 3.8 million, `strict_json` 2.9 million, `mcp_request` 970,000, `dlp_scan` 250,000,
+`passkey_verify` 62,000). That is a short run, not proof.
+
+**Regression.** The full suite ran again after the CP-43 fix: 209 passed, 0 failed, 1 ignored. One existing test (CP-18) sent
+OpenCode's hook a message in another agent's format, which is now refused, so its message was corrected.
+
+### Retest after the CP-43 fix
+
+The table above shows the results before the fix.
+
+| Test | Level | Result |
+|---|---|---|
+| Blocked command with half an emoji | hook, Cursor, Gemini, Codex, OpenCode | Refused by all four |
+| Command reading Costorah's token, with half an emoji | real Gemini CLI 0.74.1 | Refused |
+| Harmless command with half an emoji | real Gemini CLI 0.74.1 | Runs, and is logged |
+| Blocked command with half an emoji | OpenCode plugin in Node.js | Refused |
+| Empty, cut, not JSON, a list, no tool, no command, 200 levels deep | hook, all four | Refused and logged |
+
+Two results were first seen with two test services on the same port. They were discarded, the tests now use free ports, and
+the table shows the clean run.
+
 ## Not tested, and why
 
 | Item | Reason |
 |---|---|
 | CodeQL | Not available in this environment |
 | Semgrep's public rules | Its rule server is blocked here; own rules were used |
-| Trivy, OWASP ZAP, API tests | Stage 6 |
-| Fuzzing, Miri | Later stages; the repository has no fuzz targets |
+| The live server, its VM, firewall and Cloudflare settings | Out of bounds; the scripts that create them were read instead |
+| Load tests | Only small local bursts were run |
+| The Stripe service itself | Signed test events were used; no contact with Stripe |
+| Restoring a disk snapshot | Needs the Google project |
+| Miri | Not run. (Earlier versions of this page said that the repository has no fuzz targets. That was wrong: it has six, run in stage 7) |
+| Clock changes, sleep and wake, real power loss | Not run; a cut-off file stood in for power loss |
+| Failure behaviour on macOS and Windows | No machines; stage 7 ran on Linux only |
 | Tetragon | Needs kernel features that this machine lacks |
 | macOS and Windows behaviour | Source read only; needs real machines |
-| Live Cursor, Codex, Gemini CLI, OpenCode | Not run; adapters tested as functions |
+| Live Cursor and Codex | Not run; their hooks were run directly |
+| The full OpenCode program | Tried three times in stage 7, stopped at its own start-up here; only the plugin that Costorah writes for it was run |
+| Gemini CLI | Run in stage 7 for CP-43 only |
 | Claude Code in interactive mode | Not run, including the folder trust question for CP-02 |
 | CP-18 inside `aineb-run claude` | Stage 4 |
 | A real model deciding to follow planted text | Not used: a scripted stand-in made the calls, so results do not depend on a model noticing the attack |
@@ -211,4 +328,4 @@ the full suite was run: 206 passed, 0 failed, 1 ignored (the known gap).
 | Live servers | Out of bounds for this audit |
 
 **Not read in full:** `setup.rs`, parts of `doctor.rs` and `main.rs`, `dashboard.html` (searched only), the first 440 lines of
-the web app's `app.js`, and some of the macOS Swift code. Stages 4 to 6 cover the relevant parts.
+the web app's `app.js`, and some of the macOS Swift code. Stages 4 to 7 cover the relevant parts.

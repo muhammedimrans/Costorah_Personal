@@ -6,6 +6,11 @@ on:
 # the workflow only reads the code; a pull request from a fork cannot use it to write to the repository
 permissions:
   contents: read
+# a new push to a pull request stops the checks of the push before it, so old runs do not hold up the few free Macs;
+# every push to main is checked to the end
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
   test:
     strategy:
