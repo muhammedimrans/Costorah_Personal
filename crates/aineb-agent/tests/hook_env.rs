@@ -1,7 +1,7 @@
 //! CP-18: a project's settings can set environment variables for the programs an agent starts. They must not decide
 //! which service the hooks and the MCP proxy talk to.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -20,8 +20,16 @@ fn stand_in() -> (u16, Arc<AtomicUsize>) {
     std::thread::spawn(move || {
         for mut s in l.incoming().flatten() {
             n.fetch_add(1, Ordering::SeqCst);
-            let mut buf = [0u8; 8192];
-            let _ = s.read(&mut buf);
+            // read the whole request: closing with some of it unread resets the connection
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut line, mut len) = (String::new(), 0);
+            while r.read_line(&mut line).unwrap_or(0) > 2 {
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = n.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let _ = r.read_exact(&mut vec![0; len]);
             let body = r#"{"decision":"none","reason":""}"#;
             let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         }
