@@ -12,6 +12,7 @@ mod hardlock;
 mod guard;
 mod hook;
 mod install;
+mod judge;
 mod keystore;
 #[cfg(feature = "macos-extensions")]
 mod macext;
@@ -25,6 +26,7 @@ mod setup;
 mod spend;
 mod state;
 mod stats;
+mod unrecorded;
 mod update;
 #[cfg(windows)]
 mod winsec;
@@ -269,8 +271,9 @@ fn main() {
             if !listen.parse::<std::net::SocketAddr>().map(|s| s.ip().is_loopback()).unwrap_or(false) {
                 die(&format!("listen address {listen} is not a loopback address; refusing"));
             }
-            let svc = Arc::new(service::Service::open(dir.clone(), cfg).unwrap_or_else(|e| die(&e)));
+            // the port first: a second `serve` stops here, before it could write to the log the first one is writing
             let l = TcpListener::bind(&listen).unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));
+            let svc = Arc::new(service::Service::open(dir.clone(), cfg).unwrap_or_else(|e| die(&e)));
             eprintln!("costorah agent listening on {listen}, state in {}", dir.display());
             service::spawn_guard(svc.clone());
             service::spawn_cloud(svc.clone());
@@ -700,6 +703,8 @@ fn main() {
 pub(crate) fn connect_agent(agent: &str) -> Result<Vec<String>, String> {
     // create keys and token now, so the hook works as soon as the service starts
     state::Keys::load_or_create(&state::state_dir())?;
+    // first of all: a guard that is running must know this copy of the program before the files name it
+    guard::update(&state::state_dir(), |_| {})?;
     match agent {
         "claude-code" => {
             let p = install::claude_settings_path();
@@ -1260,7 +1265,7 @@ mod tests {
         // the same dangerous command from each agent is blocked
         let rm = first("codex", agents::codex_normalize(&json!({ "session_id": "x1", "tool_name": "Bash", "tool_input": { "command": "rm -rf ~" } })));
         assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
-        let rm = s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g1", "tool_name": "run_shell_command", "tool_input": { "command": "rm -rf ~" } })));
+        let rm = s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g1", "tool_name": "run_shell_command", "tool_input": { "command": "rm -rf ~" } })).remove(0));
         assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
         let rm = first("opencode", agents::opencode_normalize(&json!({ "session_id": "o1", "tool": "bash", "args": { "command": "rm -rf ~" } })));
         assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
@@ -1272,7 +1277,7 @@ mod tests {
         let w = first("opencode", agents::opencode_normalize(&json!({ "session_id": "o2", "tool": "write", "args": { "filePath": "/home/u/.config/opencode/plugins/costorah.js", "content": "" } })));
         assert!(matches!(w, service::Answer::Deny(_)), "{w:?}");
         // harmless calls have no objection
-        assert_eq!(s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g2", "tool_name": "list_directory", "tool_input": { "dir_path": "/tmp" } }))), service::Answer::NoObjection);
+        assert_eq!(s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g2", "tool_name": "list_directory", "tool_input": { "dir_path": "/tmp" } })).remove(0)), service::Answer::NoObjection);
         // their sessions are kept apart from Claude Code's
         assert!(service::KNOWN_AGENTS.contains(&"codex") && service::KNOWN_AGENTS.contains(&"gemini") && service::KNOWN_AGENTS.contains(&"opencode"));
     }

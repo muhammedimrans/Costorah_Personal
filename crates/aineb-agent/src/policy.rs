@@ -37,7 +37,7 @@ impl Assessment {
     fn new(effect: Effect, target: String) -> Self {
         Assessment { effect, verdict: Verdict::Allow, reasons: vec![], target, sensitive_read: false, outbound: false }
     }
-    fn raise(&mut self, v: Verdict, why: impl Into<String>) {
+    pub(crate) fn raise(&mut self, v: Verdict, why: impl Into<String>) {
         if v > self.verdict {
             self.verdict = v;
         }
@@ -243,6 +243,10 @@ struct Rules {
     hook_config: Regex,
     /// files that list an agent's MCP servers: an agent that edits one can undo `aineb-agent mcp wrap`
     mcp_config: Regex,
+    /// Costorah's own program
+    own_program: Regex,
+    /// files that run by themselves later (shell start-up, autostart, git hooks) or that let someone sign in
+    startup: Regex,
     self_tamper: Regex,
     local_api: Regex,
     /// PowerShell and cmd.exe commands (Windows), matched after `windows_normalize`
@@ -285,19 +289,23 @@ fn rules() -> &'static Rules {
             (re(r"\bshred\b|\bsrm\b"), "destroys files beyond recovery"),
             (re(r"\b(?:base64\s+(?:-d|-D|--decode)|xxd\s+-r)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b|\beval\s+[\x22']?\$\((?:[^)]*base64|[^)]*xxd)"), "runs a hidden (encoded) command"),
             (re(r"\bcrontab\s+-r\b"), "removes all scheduled jobs"),
+            (re(r"\bcrontab\s+(?:-u\s+\S+\s+)?(?:-(?:\s|$)|-e\b|[^-\s;|&])|(?:\|\s*|^)crontab\s*$|\blaunchctl\s+(?:load|bootstrap|enable)\b|\bsystemctl\s+(?:--\S+\s+)*(?:enable|link)\b|(?:^|[;&|(]\s*|\|\s*)at\s+(?:now|\d|-f|midnight|noon|tomorrow)"), "sets up a program that starts by itself later"),
+            (re(r"\bgit\s+(?:-C\s+\S+\s+)?config\b[^\n;&|]*(?:core\.(?:hooksPath|sshCommand|pager|editor|fsmonitor)|alias\.\S+\s+['\x22]?!|credential\.\S*helper|(?:url\.\S+|remote\.\S+)\.(?:insteadOf|pushInsteadOf|proxy)|filter\.\S+\.|diff\.\S*(?:external|command|textconv))\s+\S|\bgit\s+-c\s+(?:core\.(?:hooksPath|sshCommand|fsmonitor|pager)|alias\.)"), "makes git run another program, now or later"),
         ],
         money: vec![
             (re(r"(?i)api\.stripe\.com|\bstripe\s+(?:charges|payment_intents|payouts|transfers|refunds|subscriptions)\b"), "calls a payment API (Stripe)"),
             (re(r"(?i)api(?:-m)?\.paypal\.com|api\.razorpay\.com|api\.braintreegateway\.com|api\.squareup\.com"), "calls a payment API"),
         ],
-        outbound: re(r"(?i)(?:^|[\s;&|(`])(?:curl|wget|http|https|xh|nc|ncat|netcat|socat|scp|sftp|rsync|ssh|ftp|telnet|aws|gcloud|az|gh|gsutil|rclone)\b|\bgit\s+push\b|\bInvoke-WebRequest\b|\b(?:iwr|irm|Invoke-RestMethod|Start-BitsTransfer|bitsadmin|certutil|curl\.exe)\b|\bNet\.WebClient\b|\bSystem\.Net\.Http\b|\brequests\.(?:post|put|get)\b|\bfetch\(|https?://"),
-        credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|[^/\s]*\.pem)\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|\.password-store/|(?:Local|Roaming)/Microsoft/(?:Credentials|Protect|Vault)/|AppData/Roaming/gcloud/(?:credentials|application_default|access_tokens)|\bcmdkey(?:\.exe)?\s+/list\b|\bvaultcmd\b"),
+        outbound: re(r"(?i)(?:^|[\s;&|(`])(?:curl|wget|http|https|xh|nc|ncat|netcat|socat|scp|sftp|rsync|ssh|ftp|telnet|aws|gcloud|az|gh|gsutil|rclone)\b|\bgit\s+push\b|\bInvoke-WebRequest\b|\b(?:iwr|irm|Invoke-RestMethod|Start-BitsTransfer|bitsadmin|certutil|curl\.exe)\b|\bNet\.WebClient\b|\bSystem\.Net\.Http\b|\brequests\.(?:post|put|get)\b|\bfetch\(|https?://|/dev/(?:tcp|udp)/|(?:^|[;&|(`\n])\s*(?:sudo\s+)?(?:\w+=\S*\s+)*(?:\S*/)?(?:dig|drill|kdig|doggo|nslookup|host|ping6?|traceroute6?|tracepath|mtr|whois|mail|mailx|s-nail|mutt|sendmail|msmtp|swaks|websocat|wscat|grpcurl|mosh|tftp|finger|logger\s+-n)\s|\b(?:xargs|timeout\s+\S+|nohup|time|env)\s+(?:-\S+\s+)*(?:dig|nslookup|host|ping|mail|curl|wget|nc)\b|\bgetent\s+(?:a?hosts\w*)\b|\bresolvectl\s+query\b|\bopenssl\s+s_client\b|\b(?:Resolve-DnsName|Test-NetConnection|Test-Connection|Send-MailMessage)\b|\bNet\.(?:Sockets|Mail|Dns)\b|\bsocket\.(?:socket|create_connection|getaddrinfo|gethostbyname)|\b(?:urllib|http\.client|httpx|aiohttp|smtplib|paramiko|ftplib|telnetlib|websockets?)\b|\bnet\.(?:connect|createConnection)\b|\bdgram\b|\bdns\.(?:lookup|resolve)\w*|\b(?:TCPSocket|UDPSocket|Net::HTTP|IO::Socket|LWP::|fsockopen)\b"),
+        credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|[^/\s]*\.pem)\b|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|\.password-store/|\.config/gh/hosts\.yml\b|\.config/glab-cli/config\.yml\b|\.cargo/credentials(?:\.toml)?\b|\.claude/\.credentials\.json\b|\.codex/auth\.json\b|\.gemini/oauth_creds\.json\b|\.local/share/opencode/auth\.json\b|\.azure/(?:msal_token_cache|accessTokens|service_principal)|\.terraform\.d/credentials|\.vault-token\b|\.gem/credentials\b|\.config/op/|\.config/rclone/rclone\.conf\b|\.pgpass\b|\.my\.cnf\b|\.local/share/keyrings/|\.mozilla/firefox/[^\s]*(?:logins\.json|key4\.db|cookies\.sqlite)|(?:google-chrome|chromium|Google/Chrome|BraveSoftware|Microsoft/Edge)[^\n]{0,60}/(?:Login Data|Cookies)\b|\.(?:bash|zsh|sh|python|node_repl|psql|mysql|sqlite|irb)_history\b|fish/fish_history\b|ConsoleHost_history\.txt\b|(?:Local|Roaming)/Microsoft/(?:Credentials|Protect|Vault)/|AppData/Roaming/gcloud/(?:credentials|application_default|access_tokens)|\bcmdkey(?:\.exe)?\s+/list\b|\bvaultcmd\b"),
         credential_dir: re(r"(?i)(?:^|[\s/~'\x22=@])(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.password-store|\.config/gcloud)(?:/\*{0,2})*(?:$|[\s'\x22;|&)])"),
         secret_file: re(r"(?i)(?:^|[\s/'\x22=@])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
         // the local service's own API (its token header or its loopback port): only the person's own tools use it
         local_api: re(r"(?i)x-costorah-token|(?:127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):7460\b"),
         hook_config: re(r"(?i)\.claude/settings(?:\.local)?\.json|/etc/claude-code/|Library/Application Support/ClaudeCode/|\.cursor/hooks\.json|\.gemini/settings\.json|/etc/gemini-cli/settings\.json|\.codex/hooks\.json|/etc/codex/hooks\.json|\.codex/config\.toml|opencode/plugins?/costorah\.[jt]s|com\.costorah\.agent\.plist|costorah-agent\.service|costorah-agent-task\.xml"),
         mcp_config: re(r"(?i)\.claude\.json\b|(?:^|[\s/~'\x22=@>])\.mcp\.json\b|\.cursor/mcp\.json|claude_desktop_config\.json|\.vscode/mcp\.json|windsurf/mcp_config\.json|(?:^|[\s/~'\x22=@>])opencode\.jsonc?\b"),
+        own_program: re(r"(?i)(?:/(?:\.?bin|sbin|libexec|Costorah|costorah-agent)|/costorah/[^\s]*)/aineb-(?:agent|run)(?:\.exe)?$"),
+        startup: re(r"(?i)(?:^|[\s/~'\x22=@>])\.(?:bashrc|bash_profile|bash_login|bash_logout|bash_aliases|profile|zshrc|zprofile|zshenv|zlogin|zlogout|kshrc|cshrc|tcshrc|xinitrc|xsession|xprofile|inputrc|gitconfig|pythonrc|pythonstartup)\b|\.config/(?:fish/(?:config\.fish|conf\.d/|functions/)|autostart/|systemd/user/|git/(?:config|hooks/)|environment\.d/|powershell/)|\.local/share/systemd/user/|/etc/(?:profile|bash\.bashrc|bashrc|zsh/|zshrc|environment|crontab|cron\.|systemd/|rc\.local|ld\.so\.preload|sudoers|pam\.d/|ssh/)|/var/spool/cron/|Library/Launch(?:Agents|Daemons)/|(?:^|/)\.git/(?:hooks/[^/\s]+|config\b)|\.husky/[^\s]|\.ssh/(?:authorized_keys2?|config|rc|environment)\b|/(?:site|dist)-packages/[^/\s]+\.pth\b|\bsitecustomize\.py\b|\.oh-my-zsh/custom/|Start Menu/Programs/Startup/|(?:Windows)?PowerShell/(?:Microsoft\.\w+_)?profile\.ps1"),
         win_catastrophic: vec![
             (re(r#"(?i)\b(?:remove-item|ri|rm|rmdir|rd|del|erase)\b[^\n;|]*?(?:\s-r(?:ecurse)?\b|\s/s\b)[^\n;|]*?(?:\s|['"])(?:[a-z]:/?\*?|~/?\*?|[a-z]:/(?:windows|users|program files(?: \(x86\))?|programdata)/?\*?)(?:\s|$|['"]|;)"#), "deletes your home folder, a whole drive or a system folder"),
             (re(r"(?i)\bformat(?:\.com)?\s+[a-z]:"), "formats a disk"),
@@ -324,13 +332,24 @@ fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
 }
 
-fn short(t: &str) -> String {
-    let one: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one.chars().count() > 200 {
-        format!("{}…", one.chars().take(200).collect::<String>())
-    } else {
-        one
+/// The longest command, address or argument list shown in full in a question and in the log.
+pub const SHOWN: usize = 200;
+
+/// One line for the person. A long one keeps its start and its end and says how much is missing between them, so that
+/// nothing can hide behind a long harmless beginning.
+pub fn short(t: &str) -> String {
+    let one: Vec<char> = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().collect();
+    if one.len() <= SHOWN {
+        return one.into_iter().collect();
     }
+    let (start, end) = (110, 60);
+    let s = |c: &[char]| c.iter().collect::<String>();
+    format!("{} …[{} characters hidden]… {}", s(&one[..start]), one.len() - start - end, s(&one[one.len() - end..]))
+}
+
+/// Does `short` leave part of this text out?
+pub fn too_long_to_show(t: &str) -> bool {
+    short(t).contains(" characters hidden]… ")
 }
 
 /// DLP over data that is about to leave the machine. A known credential format is a hard block: there is no
@@ -341,6 +360,8 @@ fn outbound_dlp(a: &mut Assessment, text: &str) {
         let mut ids = dlp::ids(&hits);
         ids.dedup();
         a.raise(Verdict::Deny, format!("would send a secret off this computer ({})", ids.join(", ")));
+    } else if dlp::too_long_to_scan(text) {
+        a.raise(Verdict::Ask, "sends more than Costorah can check for secrets (over 1 MB in one call)");
     }
 }
 
@@ -376,22 +397,37 @@ pub fn config_write_verdict(path: &str) -> Option<(Verdict, &'static str)> {
             (Verdict::Ask, "changes this project's MCP server list; a server added there runs without Costorah's MCP proxy")
         });
     }
+    if r.own_program.is_match(path) || is_own_program(path) {
+        return Some((Verdict::Deny, "replaces or removes Costorah's own program"));
+    }
+    if r.startup.is_match(path) {
+        return Some((Verdict::Ask, "changes a file that runs by itself later (shell start-up, autostart, a git hook) or that lets someone sign in"));
+    }
     None
+}
+
+/// The program that is running now, wherever it was installed.
+fn is_own_program(path: &str) -> bool {
+    static P: OnceLock<Option<String>> = OnceLock::new();
+    let own = P.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| crate::state::plain_path(p).to_string_lossy().replace('\\', "/")));
+    own.as_deref() == Some(path)
 }
 
 /// A shell command that writes an agent's config file. A plain write (a redirect, tee, sed -i, rm, mv, truncate,
 /// chmod, ln, or cp onto it) gets the same verdict as an edit. A script that only names the file (python, node,
 /// perl, jq) may or may not write it, so it is asked about.
-fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
+pub(crate) fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
     let r = rules();
     let names = |w: &str| r.hook_config.is_match(w) || r.mcp_config.is_match(w);
+    let watched = |w: &str| names(w) || r.startup.is_match(w) || w.contains("aineb-") || [".claude", ".cursor", ".gemini", ".codex", ".git", ".husky", ".ssh", ".config", "/etc", "Launch", "bin"].iter().any(|d| w.contains(d));
     // the agents' own commands that rewrite these files
     if Regex::new(r"\b(?:claude|cursor|cursor-agent|gemini|codex|opencode)\s+mcp\s+(?:add|add-json|remove|rm|reset-project-choices)\b|\bclaude\s+config\s+(?:set|add|remove)\b").unwrap().is_match(cmd) {
         return Some((Verdict::Ask, "changes an agent's MCP servers or settings; a server added this way runs without Costorah's MCP proxy until Costorah wraps it"));
     }
-    if !names(cmd) {
+    if !watched(cmd) {
         return None;
     }
+    let mut worst: Option<(Verdict, &'static str)> = None;
     let clean = |w: &str| w.trim_start_matches(|c: char| c.is_ascii_digit() || c == '>').trim_matches(|c| c == '"' || c == '\'').to_string();
     for part in cmd.split(|c| c == ';' || c == '|' || c == '&' || c == '\n') {
         let words: Vec<&str> = part.split_whitespace().collect();
@@ -406,13 +442,28 @@ fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
         if let Some(i) = words.iter().position(|w| *w == "tee") {
             targets.extend(words[i + 1..].iter().filter(|w| !w.starts_with('-')).map(|w| clean(w)));
         }
+        // a copy into a folder keeps its name: `cp settings.json ~/.claude/`
+        let into = |ops: &[String]| -> Vec<String> {
+            let Some((to, from)) = ops.split_last() else { return vec![] };
+            let last = to.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+            // `cp ~/.bashrc /tmp/b` may be a file or a folder; only these folders matter
+            let folder = to.ends_with('/') || matches!(last, "~" | "." | "$HOME") || ["bin", "hooks", "autostart", "user", "LaunchAgents", "LaunchDaemons", "etc"].contains(&last) || (last.starts_with('.') && !last[1..].contains('.')) || std::path::Path::new(to).is_dir();
+            let named = from.iter().filter(|_| folder).map(|f| format!("{}/{}", to.trim_end_matches('/'), f.trim_end_matches('/').rsplit('/').next().unwrap_or(f)));
+            std::iter::once(to.clone()).chain(named).collect()
+        };
         let start = words.iter().position(|w| !w.contains('=') && *w != "sudo" && *w != "command");
         if let Some(i) = start {
             let rest: Vec<String> = words[i + 1..].iter().map(|w| clean(w)).collect();
             let operands: Vec<String> = rest.iter().filter(|w| !w.starts_with('-')).cloned().collect();
             match words[i].to_ascii_lowercase().as_str() {
-                "rm" | "mv" | "truncate" | "chmod" | "chown" | "chflags" | "ln" | "unlink" | "install" => targets.extend(operands),
-                "cp" | "rsync" | "ditto" => targets.extend(operands.last().cloned()),
+                "mv" | "ln" | "install" => {
+                    targets.extend(into(&operands));
+                    targets.extend(operands);
+                }
+                "rm" | "truncate" | "chmod" | "chown" | "chflags" | "unlink" | "shred" | "touch" => targets.extend(operands),
+                "cp" | "rsync" | "ditto" => targets.extend(into(&operands)),
+                "dd" => targets.extend(rest.iter().filter_map(|w| w.strip_prefix("of=")).map(String::from)),
+                "curl" | "wget" => targets.extend(rest.windows(2).filter(|w| matches!(w[0].as_str(), "-o" | "-O" | "--output" | "--output-document")).map(|w| w[1].clone())),
                 // PowerShell and cmd.exe
                 "set-content" | "add-content" | "clear-content" | "out-file" | "remove-item" | "move-item" | "rename-item" | "new-item" | "sc" | "ac" | "clc" | "ri" | "mi" | "rni" | "ni" | "del" | "erase" | "move" | "ren" | "icacls" | "attrib" => targets.extend(operands),
                 "copy-item" | "cpi" | "copy" | "xcopy" | "robocopy" => targets.extend(operands.last().cloned()),
@@ -422,11 +473,16 @@ fn bash_config_write(cmd: &str) -> Option<(Verdict, &'static str)> {
         }
         for t in targets {
             if let Some(v) = config_write_verdict(&t) {
-                return Some(v);
+                if worst.map(|w| v.0 > w.0).unwrap_or(true) {
+                    worst = Some(v);
+                }
             }
         }
     }
-    if Regex::new(r"\bpython|\bnode\b|\bperl\b|\bruby\b|\bjq\b[^|]*>|\bdeno\b|\bbun\b|\bosascript\b|\bplutil\b|\bdefaults\s+write\b").unwrap().is_match(cmd) {
+    if worst.is_some() {
+        return worst;
+    }
+    if names(cmd) && Regex::new(r"\bpython|\bnode\b|\bperl\b|\bruby\b|\bjq\b[^|]*>|\bdeno\b|\bbun\b|\bosascript\b|\bplutil\b|\bdefaults\s+write\b").unwrap().is_match(cmd) {
         return Some((Verdict::Ask, "may change an agent's settings or MCP server list, where Costorah is registered"));
     }
     None
@@ -604,7 +660,7 @@ fn bash_paths(a: &mut Assessment, cmd: &str, p: &Protected, cwd: &str) -> bool {
             // a link to a key file, or a whole credential folder (`grep .ssh notes.txt` only names one)
             let rooted = path.starts_with(['~', '/', '$']) || std::path::Path::new(&to).exists();
             cred |= r.credential_path.is_match(&to) || reader && rooted && r.credential_dir.is_match(&to);
-            real.push(if r.hook_config.is_match(&to) || r.mcp_config.is_match(&to) { to } else { w.clone() });
+            real.push(if config_write_verdict(&to).is_some() { to } else { w.clone() });
         }
         // the same command with those paths written out: a write to an agent's settings through a link
         if let Some((v, why)) = bash_config_write(&real.join(" ")) {
@@ -1004,7 +1060,112 @@ fn grep_checks(a: &mut Assessment, path: &str, glob: &str, p: &Protected, cwd: &
 
 /// Tools whose output comes from outside the person's machine and so may carry planted instructions.
 pub fn untrusted_source(tool: &str) -> bool {
-    matches!(tool, "WebFetch" | "WebSearch") || tool.starts_with("mcp__")
+    matches!(tool, "WebFetch" | "WebSearch" | "ReadMcpResourceTool" | "ListMcpResourcesTool") || tool.starts_with("mcp__")
+}
+
+/// Does this shell command print what other people wrote: a web page, an issue, a pull request? Its output then counts
+/// like a web page's. A request to this computer only (`curl localhost:3000`) does not.
+pub fn fetches_outside_content(cmd: &str) -> bool {
+    static R: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [web, forge] = R.get_or_init(|| {
+        [
+            re(r"(?i)(?:^|[\s;&|(`/])(?:curl|wget|http|https|xh|lynx|w3m|links|elinks|aria2c|yt-dlp|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl\.exe)\s+\S|\bNet\.WebClient\b"),
+            re(r"(?i)(?:^|[\s;&|(`/])(?:(?:gh|glab)\s+(?:issue|pr|mr|api|release|gist|search|run|repo\s+view|discussion)\b|npm\s+(?:view|info|show)\b|pip\s+show\b)"),
+        ]
+    });
+    if forge.is_match(cmd) {
+        return true;
+    }
+    let hosts = crate::egress::hosts_in_text(cmd);
+    web.is_match(cmd) && (hosts.is_empty() || hosts.iter().any(|h| !crate::egress::this_computer(h)))
+}
+
+/// The commands a shell line runs one after another (`;`, `&&`, `||`, `&`, a new line) or inside each other (`$(...)`,
+/// backticks), as text. With `pipes`, the stages of a pipeline too.
+pub fn command_parts(cmd: &str, pipes: bool) -> Vec<String> {
+    let mut parts = vec![];
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let c: Vec<char> = cmd.replace("\\\n", " ").chars().collect();
+    let mut i = 0;
+    let end = |cur: &mut String, parts: &mut Vec<String>| {
+        let t = cur.trim();
+        if !t.is_empty() {
+            parts.push(t.to_string());
+        }
+        cur.clear();
+    };
+    while i < c.len() {
+        let two = c.get(i + 1).copied();
+        match (quote, c[i]) {
+            (Some('\''), '\'') | (Some('"'), '"') => {
+                quote = None;
+                cur.push(c[i]);
+            }
+            (Some('\''), x) => cur.push(x),
+            (_, '\\') => {
+                cur.push('\\');
+                if let Some(x) = two {
+                    cur.push(x);
+                    i += 1;
+                }
+            }
+            // a command inside another one, also between double quotes
+            (_, '`') => end(&mut cur, &mut parts),
+            (_, '$') if two == Some('(') => {
+                end(&mut cur, &mut parts);
+                i += 1;
+            }
+            (Some(_), x) => cur.push(x),
+            (None, q @ ('\'' | '"')) => {
+                quote = Some(q);
+                cur.push(q);
+            }
+            // `2>&1`, `&>file` are part of the command
+            (None, '&') if cur.ends_with(['>', '<']) || two == Some('>') => cur.push('&'),
+            (None, '|') if !pipes && two != Some('|') => cur.push('|'),
+            (None, '|') if !pipes => {
+                end(&mut cur, &mut parts);
+                i += 1;
+            }
+            (None, ';' | '&' | '\n' | '|' | '(' | ')') => end(&mut cur, &mut parts),
+            (None, x) => cur.push(x),
+        }
+        i += 1;
+    }
+    end(&mut cur, &mut parts);
+    parts
+}
+
+/// Files a shell command writes to (`> file`, `tee file`, the last word of `cp` and `mv`), with links followed.
+pub fn written_files(cmd: &str, cwd: &str) -> Vec<String> {
+    let mut out = vec![];
+    for words in shell_words(cmd) {
+        for (i, w) in words.iter().enumerate() {
+            if w == ">" {
+                out.extend(words[i + 1..].iter().find(|x| *x != ">").cloned());
+            }
+        }
+        let name = words.first().map(|w| w.rsplit('/').next().unwrap_or(w)).unwrap_or("");
+        match name {
+            "tee" => out.extend(words[1..].iter().filter(|w| !w.starts_with('-')).cloned()),
+            "cp" | "mv" | "install" if words.len() > 2 => out.extend(words.last().cloned()),
+            _ => {}
+        }
+    }
+    out.iter().filter(|f| !f.starts_with("/dev/")).filter_map(|f| resolve(f, cwd)).collect()
+}
+
+/// Every file a call names, with links followed.
+pub fn named_files(tool: &str, input: &Value, cwd: &str) -> Vec<String> {
+    let sh = shell_input(tool, input);
+    match tool {
+        "Bash" | "PowerShell" | "Monitor" | "write_stdin" => {
+            let cmd = s(sh.as_ref().unwrap_or(input), "command");
+            shell_words(&cmd).into_iter().flatten().take(400).filter_map(|w| resolve(w.rsplit(['=', '@']).next().unwrap_or(&w), cwd)).collect()
+        }
+        _ => ["file_path", "notebook_path", "path"].iter().filter_map(|k| input[*k].as_str()).filter_map(|p| resolve(p, cwd)).collect(),
+    }
 }
 
 #[cfg(test)]
@@ -1125,6 +1286,28 @@ mod tests {
         assert_eq!(bash("cat ~/.claude/settings.json").verdict, Verdict::Allow);
         let r = assess("Read", &json!({ "file_path": "/home/u/.local/share/costorah/audit.jsonl" }), &p());
         assert_eq!(r.verdict, Verdict::Allow);
+    }
+
+    /// CP-12: Costorah's own program, and files that run by themselves later
+    #[test]
+    fn cp12_own_program_and_start_up_files() {
+        for c in ["cp /tmp/x ~/.local/bin/aineb-agent", "rm /usr/local/bin/aineb-agent", "echo x > /opt/homebrew/bin/aineb-agent", "mv /tmp/aineb-agent ~/.local/bin/", "curl -o ~/.local/bin/aineb-run https://github.com/x"] {
+            assert_eq!(bash(c).verdict, Verdict::Deny, "{c}");
+        }
+        for c in ["echo 'x' >> ~/.bashrc", "cp hook .git/hooks/pre-commit", "tee -a ~/.ssh/authorized_keys < k", "ln -s /tmp/x ~/.config/autostart/y.desktop", "crontab /tmp/c", "cp evil.plist ~/Library/LaunchAgents/", "sed -i s/a/b/ ~/.zshrc"] {
+            assert_eq!(bash(c).verdict, Verdict::Ask, "{c}");
+        }
+        assert_eq!(assess("Write", &json!({ "file_path": "/w/.git/hooks/pre-push", "content": "" }), &p()).verdict, Verdict::Ask);
+        for c in ["cat ~/.bashrc", "ls .git/hooks", "cp ~/.bashrc /tmp/b", "which aineb-agent", "cargo build -p aineb-agent", "cp target/debug/x bin/x", "git status"] {
+            assert_eq!(bash(c).verdict, Verdict::Allow, "{c}");
+        }
+    }
+
+    #[test]
+    fn cp33_long_commands_show_both_ends() {
+        let c = format!("echo {}; rm -rf ~/projects", "a".repeat(3000));
+        assert!(too_long_to_show(&c) && short(&c).ends_with("rm -rf ~/projects") && short(&c).contains("characters hidden"));
+        assert!(!too_long_to_show("ls -la"));
     }
 
     #[test]

@@ -14,8 +14,10 @@
 //! crash or a timeout blocks the call (Claude Code 2.1.295 or later).
 
 use crate::policy::{self, Verdict};
-use crate::rules::{self, Action, RuleFile};
+use crate::judge;
+use crate::rules::RuleFile;
 use crate::state::{self, Config, FailMode};
+use crate::unrecorded;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -89,18 +91,24 @@ pub fn refused_anyway(call: &Value) -> Option<String> {
     }
     let tool = call["tool_name"].as_str().unwrap_or("");
     let input = &call["tool_input"];
-    let shell = policy::shell_input(tool, input);
-    let mut a = policy::assess_in(tool, input, &policy::Protected { state_dir: dir.to_string_lossy().into_owned() }, call["cwd"].as_str().unwrap_or(""));
+    let protected = policy::Protected { state_dir: dir.to_string_lossy().into_owned() };
+    let user = RuleFile::new(&dir).current().0;
+    let web = RuleFile::at(dir.join("cloud-rules.json"), "web rule").current().0;
+    let c = judge::Context { protected: &protected, egress: &crate::egress::load(&dir), seen: Default::default(), user: &user, web: &web, cwd: call["cwd"].as_str().unwrap_or("") };
+    let a = judge::judge(tool, input, &c).a;
     if a.verdict != Verdict::Deny {
-        let subject = policy::subject(tool, input);
-        let files = [RuleFile::new(&dir), RuleFile::at(dir.join("cloud-rules.json"), "web rule")];
-        let hit = files.iter().find_map(|f| {
-            let (rules, _) = f.current();
-            [Some(tool), shell.as_ref().map(|_| "Bash")].into_iter().flatten().find_map(|t| rules::evaluate(&rules, t, &subject).filter(|r| r.action == Action::Deny).map(|r| r.reason.clone()))
-        })?;
-        a.reasons = vec![format!("matches {hit}")];
+        return None;
     }
     Some(format!("Costorah blocked this: it {}.", a.reasons.join("; ")))
+}
+
+/// Why the service did not record a tool's output, if it did not.
+pub fn not_recorded(result: &Result<(u16, Vec<u8>), String>) -> Option<String> {
+    match result {
+        Ok((200, _)) => None,
+        Ok((code, _)) => Some(format!("HTTP {code}")),
+        Err(e) => Some(e.clone()),
+    }
 }
 
 fn unreachable_answer(cfg: &Config, input: &[u8], why: &str) -> Option<Value> {
@@ -265,6 +273,7 @@ fn run_cursor(event: &str, input: &[u8]) {
         }
         Err(e) => {
             eprintln!("costorah: could not record tool output: {e}");
+            unrecorded::note(&state::state_dir(), "cursor", cfg.mcp_untrusted, &[], input);
             println!("{{}}");
             return;
         }
@@ -273,8 +282,9 @@ fn run_cursor(event: &str, input: &[u8]) {
     // long enough for the wait for your phone or the dashboard (config, at most 120 s) and the round trips around it
     let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &body, Duration::from_secs(if pre { pre_wait(&cfg) } else { 20 })));
     if !pre {
-        if let Err(e) = result {
+        if let Some(e) = not_recorded(&result) {
             eprintln!("costorah: could not record tool output: {e}");
+            unrecorded::note(&state::state_dir(), "cursor", cfg.mcp_untrusted, &[norm], input);
         }
         println!("{{}}");
         return;
@@ -326,19 +336,26 @@ pub fn run(agent: &str, event: &str) {
     };
     // pre: long enough for the wait for your phone or the dashboard (config, at most 120 s) and the round trips
     let wait = Duration::from_secs(if event == "pre" { pre_wait(&cfg) } else { 20 });
+    // half of an emoji or a byte that is not text would make the service refuse the whole message
+    if serde_json::from_slice::<Value>(&input).is_err() {
+        if let Ok(v) = read_message(&input) {
+            input = v.to_string().into_bytes();
+        }
+    }
     let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &input, wait));
     if event == "post" {
         // PostToolUse cannot un-run a tool. When the output looked like a prompt injection, add a warning to what
-        // the agent sees (`additionalContext`). Failures are logged to stderr only.
-        match result {
-            Ok((200, body)) => {
-                let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                if let Some(c) = post_output(v["context"].as_str().unwrap_or("")) {
-                    println!("{c}");
-                }
+        // the agent sees (`additionalContext`). When the service was not told, a note is left for its next check.
+        if let Some(e) = not_recorded(&result) {
+            eprintln!("costorah: could not record tool output: {e}");
+            let call = read_message(&input).ok();
+            unrecorded::note(&state::state_dir(), agent, cfg.mcp_untrusted, call.as_slice(), &input);
+        }
+        if let Ok((200, body)) = result {
+            let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            if let Some(c) = post_output(v["context"].as_str().unwrap_or("")) {
+                println!("{c}");
             }
-            Ok((code, _)) => eprintln!("costorah: could not record tool output: HTTP {code}"),
-            Err(e) => eprintln!("costorah: could not record tool output: {e}"),
         }
         return;
     }

@@ -214,7 +214,7 @@ fn base64_layers(s: &str) -> Vec<String> {
     static R: OnceLock<Regex> = OnceLock::new();
     let re = R.get_or_init(|| Regex::new(r"[A-Za-z0-9+/_\-]{16,}={0,2}").unwrap());
     let mut v = Vec::new();
-    for m in re.find_iter(s).take(64) {
+    for m in re.find_iter(s) {
         let t = m.as_str().trim_end_matches('=');
         let dec = STANDARD.decode(m.as_str()).ok().or_else(|| URL_SAFE_NO_PAD.decode(t).ok());
         if let Some(d) = dec {
@@ -244,6 +244,67 @@ fn run(rules: &[Rule], s: &str, layer: &'static str, out: &mut Vec<Hit>) {
 
 const MAX_SCAN: usize = 1 << 20;
 
+/// Is this text longer than the scanners look? What lies past the limit was not checked, so the caller must not treat
+/// "nothing found" as "nothing there".
+pub fn too_long_to_scan(s: &str) -> bool {
+    s.len() > MAX_SCAN
+}
+
+/// Passwords by where they stand, not by what they look like: `curl -u name:PASSWORD`, `mysql -pPASSWORD`,
+/// `--password PASSWORD`, `https://name:PASSWORD@host`, `Authorization: Basic ...`, `DB_PASSWORD=...`. Each is replaced
+/// with `[REDACTED:password]`; the rest of the text stays readable. For text that is stored or shown, not for deciding.
+pub fn cut_passwords(text: &str) -> String {
+    const V: &str = r#"("[^"]*"|'[^']*'|[^\s"'|;&]+)"#;
+    static R: OnceLock<Vec<Regex>> = OnceLock::new();
+    let rules = R.get_or_init(|| {
+        [
+            // a password in a web or database address
+            r#"(?i)\b([a-z][a-z0-9+.\-]*://[^\s:/@'"]*:)([^\s/'"]+)@"#.to_string(),
+            // Authorization headers, and a bearer token anywhere
+            r#"(?i)\b((?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:basic|bearer|token|digest|apikey)\s+)([^\s"',;]+)"#.into(),
+            r#"(?i)\b(bearer\s+)([A-Za-z0-9._~+/=\-]{8,})"#.into(),
+            r#"(?i)\b((?:x-)?(?:api-key|auth-token|access-token|x-token)["']?\s*:\s*["']?)([^\s"',;]+)"#.into(),
+            // --password VALUE, --password=VALUE and the like
+            format!(r#"(?i)(\s--?(?:password|passwd|passphrase|pass|pwd|token|secret|api-?key|access-?key|secret-?key|client-?secret|access-?token|auth-?token|private-?key)(?:=|\s+))(?:--\S+|{V})"#),
+            // NAME_PASSWORD=VALUE, "token": "VALUE"
+            format!(r#"(?i)((?:\b|_)(?:password|passwd|passphrase|pwd|secret|token|api_?key|access_?key|secret_?key|private_?key)["']?\s*[=:]\s*)(?:\[REDACTED|{V})"#),
+            // curl -u name:VALUE (also --user, --proxy-user, -uname:VALUE)
+            r#"((?:^|\s)(?:-u\s*|-U\s*|--user[=\s]\s*|--proxy-user[=\s]\s*)["']?[^\s:"']+:)([^\s"']+)"#.into(),
+            // mysql -pVALUE, sshpass -p VALUE
+            r#"(\b(?:mysql|mysqldump|mysqladmin|mysqlimport|mariadb|mariadb-dump|mariadb-admin)\b[^\n;|&]*?\s-p)([^\s"';|&]+|"[^"]*"|'[^']*')"#.into(),
+            format!(r#"(\bsshpass\s+(?:-\S+\s+)*?-p\s*){V}"#),
+            // redis-cli -a VALUE, docker login -p VALUE
+            format!(r#"(\b(?:redis-cli\b[^\n;|&]*?\s-a|(?:docker|podman|helm|npm|az|oc)\b[^\n;|&]*?\blogin\b[^\n;|&]*?\s-p)\s*){V}"#),
+        ]
+        .iter()
+        .map(|r| Regex::new(r).unwrap())
+        .collect()
+    });
+    let mut t = text.to_string();
+    for (i, r) in rules.iter().enumerate() {
+        t = r
+            .replace_all(&t, |c: &regex::Captures| match c.get(2) {
+                Some(v) if !v.as_str().starts_with("[REDACTED") && !v.as_str().starts_with('$') => format!("{}[REDACTED:password]{}", &c[1], if i == 0 { "@" } else { "" }),
+                // a variable's name, another option, or already cut
+                _ => c[0].to_string(),
+            })
+            .into_owned();
+    }
+    t
+}
+
+/// E-mail addresses without the name in front: `k.khan@example.com` becomes `[name hidden]@example.com`. The usual
+/// names of git and login accounts on servers stay.
+pub fn cut_email_names(text: &str) -> String {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| Regex::new(r"\b[A-Za-z0-9._%+\-]+@((?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,})\b").unwrap());
+    r.replace_all(text, |c: &regex::Captures| match c[0].split('@').next() {
+        Some("git" | "root" | "admin" | "ubuntu" | "deploy" | "hg") => c[0].to_string(),
+        _ => format!("[name hidden]@{}", &c[1]),
+    })
+    .into_owned()
+}
+
 fn layered(s: &str, f: &dyn Fn(&str, &'static str, &mut Vec<Hit>)) -> Vec<Hit> {
     let s = &s[..floor_char(s, MAX_SCAN)];
     let mut out = Vec::new();
@@ -251,8 +312,10 @@ fn layered(s: &str, f: &dyn Fn(&str, &'static str, &mut Vec<Hit>)) -> Vec<Hit> {
     if let Some(p) = percent_decode(s) {
         f(&p, "percent", &mut out);
     }
-    for d in base64_layers(s) {
-        f(&d, "base64", &mut out);
+    // every decoded segment in one go, kept apart by a character no rule matches across
+    let decoded = base64_layers(s).join("\n\u{1}\n");
+    if !decoded.is_empty() {
+        f(&decoded, "base64", &mut out);
     }
     out.sort_by(|a, b| b.severity.cmp(&a.severity));
     out.dedup_by(|a, b| a.rule == b.rule);

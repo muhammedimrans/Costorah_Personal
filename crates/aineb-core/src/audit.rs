@@ -96,6 +96,14 @@ impl Log {
         m.update(detail);
         m.finalize().into_bytes().into()
     }
+    /// PERSONAL: a keyed hash for something else than a detail (a whole record, the head of the log), under a key of
+    /// its own, so one can never stand in for the other.
+    pub fn keyed(&self, what: &str, data: &[u8]) -> [u8; 32] {
+        let k = self.detail_mac(&[b"costorah-key\0", what.as_bytes()].concat());
+        let mut m = HmacSha256::new_from_slice(&k).unwrap();
+        m.update(data);
+        m.finalize().into_bytes().into()
+    }
     pub fn append(&mut self, ts: u64, actor: &str, action: &str, decision: &str, detail: &[u8]) -> u64 {
         let cleaned = self.redact.map(|f| f(&String::from_utf8_lossy(detail)));
         let detail = cleaned.as_deref().map(str::as_bytes).unwrap_or(detail);

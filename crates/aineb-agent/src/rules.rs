@@ -16,8 +16,8 @@
 //! (destroying a disk, leaking a key, switching Costorah off) and never lifts the taint rules, which still ask after
 //! a session has read untrusted content. The file lives in the state directory, which agents may not change.
 
-use crate::policy::Verdict;
-use regex::Regex;
+use crate::state::Kept;
+use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -62,9 +62,35 @@ impl Rule {
             None => self.tool == tool,
         }
     }
+    /// `^the whole command$`, as the "Always" buttons write it
+    pub fn is_exactly(&self, subject: &str) -> bool {
+        self.pattern.as_ref().map(|r| r.as_str() == exact(subject)).unwrap_or(false)
+    }
+    pub fn is_for_every_call(&self) -> bool {
+        self.pattern.is_none()
+    }
+    /// does the pattern itself speak of a pipe (`\\|`)?
+    pub fn names_a_pipe(&self) -> bool {
+        self.pattern.as_ref().map(|r| r.as_str().contains("\\|")).unwrap_or(false)
+    }
     pub fn matches(&self, tool: &str, subject: &str) -> bool {
         self.tool_matches(tool) && self.pattern.as_ref().map(|r| r.is_match(subject)).unwrap_or(true)
     }
+}
+
+/// The pattern for this one command, path or address and nothing else.
+pub fn exact(subject: &str) -> String {
+    format!("^{}$", regex::escape(subject))
+}
+
+/// The most memory one pattern may need, and how many rules and how much pattern text one file may have. A pattern
+/// such as `((\\w{99}){99}){99}` would otherwise hold up every tool call.
+const PATTERN_MEMORY: usize = 512 << 10;
+const MAX_RULES: usize = 500;
+const MAX_PATTERN_TEXT: usize = 128 << 10;
+
+fn compile(p: &str) -> Result<Regex, String> {
+    RegexBuilder::new(p).size_limit(PATTERN_MEMORY).dfa_size_limit(PATTERN_MEMORY).build().map_err(|e| e.to_string())
 }
 
 /// Parse a rules file. A rule with a bad pattern is an error for the whole file, so a typo never silently turns a
@@ -76,12 +102,15 @@ pub fn parse(text: &str) -> Result<Vec<Rule>, String> {
 /// Parse rules whose default reasons read "your {label} N" (`rule` for rules.json, `web rule` for the cloud's).
 pub fn parse_as(text: &str, label: &str) -> Result<Vec<Rule>, String> {
     let f: RawFile = serde_json::from_str(text).map_err(|e| format!("rules: {e}"))?;
+    if f.rules.len() > MAX_RULES || f.rules.iter().filter_map(|r| r.pattern.as_ref()).map(|p| p.len()).sum::<usize>() > MAX_PATTERN_TEXT {
+        return Err(format!("too many or too long rules (at most {MAX_RULES}, and {} KB of patterns)", MAX_PATTERN_TEXT >> 10));
+    }
     f.rules
         .into_iter()
         .enumerate()
         .map(|(i, r)| {
             let pattern = match &r.pattern {
-                Some(p) => Some(Regex::new(p).map_err(|e| format!("{label} {}: bad match pattern: {e}", i + 1))?),
+                Some(p) => Some(compile(p).map_err(|e| format!("{label} {}: bad match pattern: {e}", i + 1))?),
                 None => None,
             };
             let reason = r.reason.unwrap_or_else(|| format!("your {label} {} ({} {})", i + 1, r.tool, r.pattern.as_deref().unwrap_or("*")));
@@ -107,27 +136,6 @@ pub fn evaluate<'a>(rules: &'a [Rule], tool: &str, subject: &str) -> Option<&'a 
     best
 }
 
-/// Apply the person's verdict to the built-in one.
-/// A web rule: it can raise the verdict (ask, deny) but never lower it.
-pub fn tighten(builtin: Verdict, web: Action) -> Verdict {
-    let w = match web {
-        Action::Deny => Verdict::Deny,
-        Action::Ask => Verdict::Ask,
-        Action::Allow => Verdict::Allow,
-    };
-    builtin.max(w)
-}
-
-pub fn combine(builtin: Verdict, user: Option<Action>) -> Verdict {
-    match (builtin, user) {
-        (Verdict::Deny, _) => Verdict::Deny,
-        (_, Some(Action::Deny)) => Verdict::Deny,
-        (_, Some(Action::Ask)) => Verdict::Ask,
-        (Verdict::Ask, Some(Action::Allow)) => Verdict::Allow,
-        (v, _) => v,
-    }
-}
-
 /// The raw rule entries of a rules file (an empty list when the file does not exist).
 pub fn entries(path: &Path) -> Result<Vec<serde_json::Value>, String> {
     match std::fs::read(path) {
@@ -143,7 +151,12 @@ pub fn entries(path: &Path) -> Result<Vec<serde_json::Value>, String> {
 /// Add one rule to a rules file, keeping only the known fields. The whole file is checked before it is written, so
 /// a bad pattern is refused and the old file stays. Returns the number of rules and the rule as written.
 pub fn append(path: &Path, rule: &serde_json::Value) -> Result<(usize, serde_json::Value), String> {
-    let mut file: serde_json::Value = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(serde_json::json!({ "rules": [] }));
+    // a damaged file is never written over: the rules in it can still be saved by hand
+    let mut file: serde_json::Value = match std::fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: not valid JSON ({e}); repair it first", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({ "rules": [] }),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
     let arr = file.get_mut("rules").and_then(|r| r.as_array_mut()).ok_or("rules.json has no rules list")?;
     let action = rule["action"].as_str().ok_or("action is required")?;
     if !["allow", "ask", "deny"].contains(&action) {
@@ -184,7 +197,18 @@ pub fn remove(path: &Path, n: usize) -> Result<serde_json::Value, String> {
 pub struct RuleFile {
     path: PathBuf,
     label: &'static str,
-    state: Mutex<(Option<SystemTime>, std::sync::Arc<Vec<Rule>>, Option<String>)>,
+    state: Mutex<Loaded>,
+}
+
+#[derive(Default)]
+struct Loaded {
+    /// the file's time and size when it was read; outer None: never read
+    #[allow(clippy::type_complexity)]
+    stamp: Option<Option<(Option<SystemTime>, u64)>>,
+    rules: std::sync::Arc<Vec<Rule>>,
+    error: Option<String>,
+    /// `rules` came from a good file
+    loaded: bool,
 }
 
 impl RuleFile {
@@ -192,29 +216,28 @@ impl RuleFile {
         RuleFile::at(dir.join("rules.json"), "rule")
     }
     pub fn at(path: PathBuf, label: &'static str) -> RuleFile {
-        RuleFile { path, label, state: Mutex::new((None, std::sync::Arc::new(vec![]), None)) }
+        RuleFile { path, label, state: Mutex::new(Loaded::default()) }
     }
-    /// The current rules, and the load error if the file is broken (then the previous good rules stay in force).
+    /// The current rules, and what is wrong with the file. When it is damaged or cannot be read, the rules already
+    /// loaded stay in force, else its last good copy; with neither, every call needs the person's OK.
     pub fn current(&self) -> (std::sync::Arc<Vec<Rule>>, Option<String>) {
-        let mtime = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
+        let stamp = std::fs::metadata(&self.path).ok().map(|m| (m.modified().ok(), m.len()));
         let mut st = self.state.lock().unwrap();
-        if mtime != st.0 {
-            st.0 = mtime;
-            match std::fs::read_to_string(&self.path) {
-                Ok(t) => match parse_as(&t, self.label) {
-                    Ok(r) => {
-                        st.1 = std::sync::Arc::new(r);
-                        st.2 = None;
-                    }
-                    Err(e) => st.2 = Some(e),
-                },
-                Err(_) => {
-                    st.1 = std::sync::Arc::new(vec![]);
-                    st.2 = None;
+        if st.stamp != Some(stamp) || st.error.is_some() {
+            st.stamp = Some(stamp);
+            let parse = |t: &str| parse_as(t, self.label);
+            match crate::state::read_kept(&self.path, |t| parse(t).map(|_| ())) {
+                Kept::Missing => (st.rules, st.error, st.loaded) = (Default::default(), None, false),
+                Kept::Good(t) => (st.rules, st.error, st.loaded) = (std::sync::Arc::new(parse(&t).unwrap_or_default()), None, true),
+                Kept::Old(t, e) => (st.rules, st.error, st.loaded) = (std::sync::Arc::new(parse(&t).unwrap_or_default()), Some(format!("{e}; the last good copy is used")), true),
+                Kept::Lost(e) if st.loaded => st.error = Some(format!("{e}; the rules loaded before stay in force")),
+                Kept::Lost(e) => {
+                    let all = Rule { tool: "*".into(), pattern: None, action: Action::Ask, reason: format!("every call, because your {} file is damaged and there is no good copy", self.label) };
+                    (st.rules, st.error) = (std::sync::Arc::new(vec![all]), Some(format!("{e}; there is no good copy, so every call needs your OK")));
                 }
             }
         }
-        (st.1.clone(), st.2.clone())
+        (st.rules.clone(), st.error.clone())
     }
 }
 
@@ -260,11 +283,36 @@ mod tests {
         assert_eq!(parse(&std::fs::read_to_string(&p).unwrap()).unwrap().len(), 1);
     }
 
+    /// CP-39: a pattern that needs a lot of memory or time is refused, not compiled
     #[test]
-    fn allow_never_lifts_a_builtin_deny() {
-        assert_eq!(combine(Verdict::Deny, Some(Action::Allow)), Verdict::Deny);
-        assert_eq!(combine(Verdict::Ask, Some(Action::Allow)), Verdict::Allow);
-        assert_eq!(combine(Verdict::Allow, Some(Action::Ask)), Verdict::Ask);
-        assert_eq!(combine(Verdict::Allow, None), Verdict::Allow);
+    fn cp39_heavy_patterns_are_refused() {
+        let t = std::time::Instant::now();
+        assert!(parse(r#"{"rules":[{"tool":"*","match":"((\\w{99}){99}){99}","action":"deny"}]}"#).is_err());
+        assert!(t.elapsed().as_secs() < 2);
+        let many: Vec<_> = (0..501).map(|i| serde_json::json!({ "tool": "Bash", "match": format!("x{i}"), "action": "ask" })).collect();
+        assert!(parse(&serde_json::json!({ "rules": many }).to_string()).is_err());
+    }
+
+    /// CP-48: a damaged rules file never quietly means "no rules"
+    #[test]
+    fn cp48_a_damaged_file_keeps_the_last_good_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("rules.json");
+        std::fs::write(&p, r#"{"rules":[{"tool":"Bash","match":"prod","action":"deny"}]}"#).unwrap();
+        assert_eq!(RuleFile::new(d.path()).current().0.len(), 1);
+        for bad in ["{\"rules\":[{\"to", ""] {
+            std::fs::write(&p, bad).unwrap();
+            // a new start of the service, and of the hook
+            let (r, e) = RuleFile::new(d.path()).current();
+            assert_eq!(evaluate(&r, "Bash", "ssh prod").unwrap().action, Action::Deny);
+            assert!(e.unwrap().contains("last good copy"));
+            assert!(append(&p, &serde_json::json!({ "tool": "Bash", "action": "ask" })).is_err(), "not written over");
+        }
+        std::fs::remove_dir_all(d.path().join("lastgood")).unwrap();
+        let (r, e) = RuleFile::new(d.path()).current();
+        assert_eq!(evaluate(&r, "Read", "/tmp/x").unwrap().action, Action::Ask);
+        assert!(e.is_some());
+        std::fs::remove_file(&p).unwrap();
+        assert!(RuleFile::new(d.path()).current().0.is_empty());
     }
 }

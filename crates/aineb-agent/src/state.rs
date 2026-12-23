@@ -14,6 +14,11 @@
 //!   box-token        a one-way derivative of the token for code inside `aineb-run` (see `box_token`)
 //!   audit.jsonl      the audit chain, one record per line, with its plain-language detail
 //!   checkpoints.jsonl signed checkpoints over the chain
+//!   audit-head.json  how long the chain is and its last hash, under a key: shows a log that was cut or replaced
+//!   setaside-*       a log that did not match its head, or its broken last line, kept for the person
+//!   lastgood/        the last good copy of the rules, settings and saved conversations, used when one is damaged
+//!   unrecorded/      notes of the hooks about what an agent saw while the service was down (see unrecorded.rs)
+//!   secret-files.json files that an agent filled from a file with credentials
 //!   killswitch       present = every tool call is refused
 //!   config.json      optional settings (see `Config`)
 //!   cloud.json, cloud-policy.json, cloud-rules.json, cloud-limits.json
@@ -125,6 +130,54 @@ pub fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
     fs::rename(&tmp, p)
 }
 
+/// A settings file as it stands, with the last good copy (`lastgood/`) behind it.
+pub enum Kept {
+    Missing,
+    Good(String),
+    /// the file is damaged; this is the last good copy, and what is wrong with the file
+    Old(String, String),
+    /// damaged, and there is no good copy
+    Lost(String),
+}
+
+/// Read a settings file. `ok` says whether the text is whole. A good one is copied to `lastgood/`, which takes over
+/// when the file is later damaged or cannot be read: a broken file must never quietly mean "no rules".
+pub fn read_kept(p: &Path, ok: impl Fn(&str) -> Result<(), String>) -> Kept {
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let copy = p.with_file_name("lastgood").join(&name);
+    let why = match fs::read_to_string(p) {
+        Ok(t) => match ok(&t) {
+            Ok(()) => {
+                if fs::read_to_string(&copy).ok().as_deref() != Some(t.as_str()) {
+                    // best effort: the hook inside the hard lock cannot write here, the service can
+                    let _ = keep(&copy, &t);
+                }
+                return Kept::Good(t);
+            }
+            Err(e) => e,
+        },
+        // removed on purpose (`aineb-agent logout`, by hand)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = fs::remove_file(&copy);
+            return Kept::Missing;
+        }
+        Err(e) => e.to_string(),
+    };
+    let why = if why.contains(&name) { why } else { format!("{name}: {why}") };
+    match fs::read_to_string(&copy).ok().filter(|t| ok(t).is_ok()) {
+        Some(t) => Kept::Old(t, why),
+        None => Kept::Lost(why),
+    }
+}
+
+/// Write the last good copy of a file.
+pub fn keep(copy: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(d) = copy.parent() {
+        ensure_dir(d)?;
+    }
+    write_private(copy, text.as_bytes())
+}
+
 fn hex(b: &[u8]) -> String {
     aineb_core::canary::hex(b)
 }
@@ -150,6 +203,29 @@ struct SecretsFile {
     canary_key: String,
     honey_key: String,
     token: String,
+    /// the activity log has a head file (`audit-head.json`): from then on a missing one is an error
+    #[serde(default)]
+    log_head: bool,
+}
+
+fn read_secrets(dir: &Path) -> Option<SecretsFile> {
+    fs::read(dir.join("secrets.json")).ok().and_then(|b| serde_json::from_slice(&b).ok())
+}
+
+/// Must the activity log in this folder have its head file?
+pub fn log_head_expected(dir: &Path) -> bool {
+    read_secrets(dir).map(|s| s.log_head).unwrap_or(false)
+}
+
+/// Remember that the log has its head file now.
+pub fn expect_log_head(dir: &Path) -> std::io::Result<()> {
+    match read_secrets(dir) {
+        Some(mut s) if !s.log_head => {
+            s.log_head = true;
+            write_private(&dir.join("secrets.json"), &serde_json::to_vec_pretty(&s).unwrap())
+        }
+        _ => Ok(()),
+    }
 }
 
 pub struct Keys {
@@ -169,8 +245,10 @@ impl Keys {
         let sp = dir.join("secrets.json");
         let sec: SecretsFile = match fs::read(&sp) {
             Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", sp.display()))?,
+            // only a missing file is made anew: new keys would no longer fit the log, and other programs have the token
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", sp.display())),
             Err(_) => {
-                let s = SecretsFile { mac_key: hex(&rand32()), canary_key: hex(&rand32()), honey_key: hex(&rand32()), token: hex(&rand32()) };
+                let s = SecretsFile { mac_key: hex(&rand32()), canary_key: hex(&rand32()), honey_key: hex(&rand32()), token: hex(&rand32()), log_head: false };
                 write_private(&sp, &serde_json::to_vec_pretty(&s).unwrap()).map_err(|e| e.to_string())?;
                 write_private(&dir.join("token"), s.token.as_bytes()).map_err(|e| e.to_string())?;
                 s
@@ -234,6 +312,9 @@ pub struct Config {
     pub cloud_sync_secs: u64,
     /// once connected and a passkey can approve: ask the phone before falling back to the agent's own prompt
     pub phone_approvals: bool,
+    /// may the phone also approve payments and steps that cannot be undone? The page on your phone comes from the
+    /// server, so with `false` those are answered on this computer only
+    pub phone_risky_calls: bool,
     /// how long a call that needs your OK waits for your phone and the local dashboard, whichever answers first,
     /// before the agent's own prompt asks (seconds, 5 to 120; the hook is given this plus a margin)
     pub phone_wait_secs: u64,
@@ -250,13 +331,25 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
     }
 }
 
 impl Config {
     pub fn load(dir: &Path) -> Config {
-        let mut c: Config = fs::read(dir.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Config::load_noted(dir).0
+    }
+
+    /// The settings, and what is wrong with the file. A damaged one is replaced by its last good copy; without one,
+    /// the defaults apply and tool calls are refused while the service is down.
+    pub fn load_noted(dir: &Path) -> (Config, Option<String>) {
+        let parse = |t: &str| serde_json::from_str::<Config>(t).map_err(|e| e.to_string());
+        let (mut c, problem) = match read_kept(&dir.join("config.json"), |t| parse(t).map(|_| ())) {
+            Kept::Missing => (Config::default(), None),
+            Kept::Good(t) => (parse(&t).unwrap_or_default(), None),
+            Kept::Old(t, e) => (parse(&t).unwrap_or_default(), Some(format!("your settings file is damaged, so its last good copy is used ({e})"))),
+            Kept::Lost(e) => (Config { fail_mode: FailMode::Deny, ..Config::default() }, Some(format!("your settings file is damaged and there is no good copy, so the standard settings are used ({e})"))),
+        };
         // inside the Windows hard lock the box reaches the service only through its proxy (aineb-run sets this).
         // Only there: a project's settings can set these variables too
         if cfg!(windows) && std::env::var_os("COSTORAH_SANDBOX").is_some() {
@@ -264,7 +357,7 @@ impl Config {
                 c.listen = a;
             }
         }
-        c
+        (c, problem)
     }
 }
 

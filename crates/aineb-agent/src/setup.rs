@@ -6,8 +6,8 @@
 //! such as `--no-service` or `--login` change single answers. Without a terminal (piped input) it behaves as
 //! `--yes`.
 
-use crate::policy::{self, Protected, Verdict};
-use crate::{egress, rules, state};
+use crate::policy::{Protected, Verdict};
+use crate::{egress, judge, rules, state};
 use serde_json::{json, Value};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -294,31 +294,12 @@ pub struct Checked {
 pub fn check(dir: &Path, tool: &str, text: &str) -> Checked {
     let input = tool_input(tool, text);
     let protected = Protected { state_dir: dir.to_string_lossy().into_owned() };
-    let mut a = policy::assess(tool, &input, &protected);
-    if let Some((v, why)) = egress::check(&egress::load(dir), tool, &input, a.outbound, egress::Seen { outside: false, secrets: false }) {
-        if v > a.verdict {
-            a.verdict = v;
-        }
-        a.reasons.push(why);
-    }
-    let subject = policy::subject(tool, &input);
     let (user_rules, _) = rules::RuleFile::new(dir).current();
     let (web_rules, _) = rules::RuleFile::at(dir.join("cloud-rules.json"), "web rule").current();
-    if let Some(r) = rules::evaluate(&user_rules, tool, &subject) {
-        let before = a.verdict;
-        a.verdict = rules::combine(before, Some(r.action));
-        if a.verdict > before {
-            a.reasons.push(format!("matches {}", r.reason));
-        } else if a.verdict < before {
-            a.reasons = vec![format!("allowed by {}", r.reason)];
-        }
-    }
-    if let Some(r) = rules::evaluate(&web_rules, tool, &subject) {
-        let before = a.verdict;
-        a.verdict = rules::tighten(before, r.action);
-        if a.verdict > before {
-            a.reasons.push(format!("matches {}", r.reason));
-        }
+    let c = judge::Context { protected: &protected, egress: &egress::load(dir), seen: egress::Seen::default(), user: &user_rules, web: &web_rules, cwd: "" };
+    let judge::Judged { mut a, allowed_by, .. } = judge::judge(tool, &input, &c);
+    if let (Some(r), Verdict::Allow) = (allowed_by, a.verdict) {
+        a.reasons = vec![format!("allowed by {r}")];
     }
     Checked { verdict: a.verdict, reasons: a.reasons }
 }
