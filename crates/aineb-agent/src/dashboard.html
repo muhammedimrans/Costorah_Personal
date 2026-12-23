@@ -808,7 +808,7 @@
   $('kill').onclick = function () {
     var on = !killed;
     if (on && !confirm('Stop every agent tool call now?')) return;
-    api('POST', '/v1/kill', { on: on }).then(function () { toast(on ? 'All agents stopped.' : 'Agents can run again.'); refresh(); }).catch(function (e) { toast(e.message, true); });
+    api('POST', '/v1/kill', { on: on }).then(function (r) { toast(!on ? 'Agents can run again.' : r.saved === false ? 'All agents stopped, but this could not be saved: a restart would let them run again. Free some disk space.' : 'All agents stopped.', on && r.saved === false); refresh(); }).catch(function (e) { toast(e.message, true); });
   };
   refresh();
   setInterval(refresh, 3000);

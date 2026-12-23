@@ -30,8 +30,9 @@ cheap to make).
         daily disk snapshots) is in [deploy/gcp](../deploy/gcp/README.md)
 - [ ] **(Khan)** Set up e-mail sending for sign-up codes (`COSTORAH_MAIL`, a sendmail-compatible relay)
 - [ ] **(Khan)** Put a per-client request limit in the reverse proxy in front of the cloud (for example 30 requests a
-      minute per IP on `/v1/signup/*`, `/v1/login/*` and `/v1/device/code`). The cloud's own caps (`COSTORAH_MAX_*`,
-      see `Limits` in `crates/costorah-cloud/src/lib.rs`) stop floods but do not tell clients apart
+      minute per IP, an IPv6 /64 as one, on `/v1/signup/*`, `/v1/login/*`, `/v1/recover/*` and `/v1/device/code`), and
+      have it set `X-Forwarded-For` to the client's address: the cloud's own caps (`COSTORAH_MAX_*`, see `Limits` in
+      `crates/costorah-cloud/src/lib.rs`) use it to give each client its own share
 - [ ] **(Khan)** Make the release key, store it as a GitHub secret, cut the first release (`docs/RELEASING.md`)
 - [ ] **(Khan)** Apple Developer ID signing and notarization for the macOS package
 - [ ] **(Khan)** Stripe account in test mode; webhook pointed at `/v1/stripe/webhook`

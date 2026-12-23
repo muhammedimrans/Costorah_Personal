@@ -761,7 +761,7 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
                 }
             }
             Err(e) => {
-                answers.push(("deny".into(), unreachable_reason(label, &e)));
+                answers.push(("deny".into(), crate::hook::refused_anyway(c).unwrap_or_else(|| unreachable_reason(label, &e))));
                 break;
             }
         }

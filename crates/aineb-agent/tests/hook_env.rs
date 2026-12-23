@@ -1,6 +1,8 @@
 //! CP-18: a project's settings can set environment variables for the programs an agent starts. They must not decide
 //! which service the hooks and the MCP proxy talk to.
 //! CP-43: a hook that cannot read what the agent sent refuses the call.
+//! CP-45: without an answer from the service, a hook still refuses what is always blocked, and everything while the kill
+//! switch is on; a busy service makes calls wait and drops none.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -213,4 +215,88 @@ fn cp43_a_broken_character_does_not_hide_the_command() {
         hook(agent, pre, &input);
         assert!(seen.lock().unwrap()[0].1.contains("rm -rf /x # \u{fffd}"), "{agent}");
     }
+}
+
+/// One call before a shell command, for every agent.
+fn before(command: &str) -> Vec<(&'static str, &'static str, String)> {
+    let mut v: Vec<_> = shell_calls(command, "").into_iter().map(|(a, pre, _, c)| (a, pre, c)).collect();
+    v.push(("claude-code", "pre", format!(r#"{{"session_id":"s","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#)));
+    v
+}
+
+#[test]
+fn cp45_without_the_service_blocks_and_the_kill_switch_hold() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path();
+    let st = h.join("s");
+    state(&st, "127.0.0.1:1"); // nothing listens there
+    let hook = |agent: &str, event: &str, input: &str| run(h, &["--state", st.to_str().unwrap(), "hook", agent, event], &[], input.as_bytes());
+    let asks = |agent: &str| ["claude-code", "cursor"].contains(&agent);
+
+    for (agent, pre, c) in before("git status") {
+        let out = hook(agent, pre, &c);
+        assert!(out.contains("Costorah is not running") && out.contains(if asks(agent) { r#""ask""# } else { r#""deny""# }), "{agent}: {out}");
+    }
+    for (agent, pre, c) in before("rm -rf ~") {
+        let out = hook(agent, pre, &c);
+        assert!(out.contains(r#""deny""#) && out.contains("Costorah blocked this"), "{agent}: {out}");
+    }
+    // the person's own refusals count too, those set on the web as well
+    std::fs::write(st.join("rules.json"), r#"{"rules":[{"tool":"Bash","match":"make deploy","action":"deny"}]}"#).unwrap();
+    std::fs::write(st.join("cloud-rules.json"), r#"{"rules":[{"tool":"Bash","match":"make publish","action":"deny"}]}"#).unwrap();
+    for cmd in ["make deploy", "make publish"] {
+        for (agent, pre, c) in before(cmd) {
+            let out = hook(agent, pre, &c);
+            assert!(out.contains(r#""deny""#) && out.contains("Costorah blocked this"), "{agent} {cmd}: {out}");
+        }
+    }
+
+    // `kill` with the service away: every call is refused at once
+    let env = [("COSTORAH_HOME", st.to_str().unwrap())];
+    let out = run(h, &["kill"], &env, b"");
+    assert!(out.contains("ON"), "{out}");
+    for (agent, pre, c) in before("git status") {
+        let out = hook(agent, pre, &c);
+        assert!(out.contains(r#""deny""#) && out.contains("kill switch is on"), "{agent}: {out}");
+    }
+    let out = hook("claude-code", "pre", "not JSON");
+    assert!(out.contains("kill switch is on"), "{out}");
+    run(h, &["kill", "--off"], &env, b"");
+    assert!(hook("claude-code", "pre", &before("git status").pop().unwrap().2).contains(r#""ask""#));
+}
+
+#[test]
+fn cp45_a_busy_service_drops_no_call() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path();
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let st = h.join("s");
+    std::fs::create_dir_all(&st).unwrap();
+    std::fs::write(st.join("config.json"), format!(r#"{{"listen":"127.0.0.1:{port}","update_check":false}}"#)).unwrap();
+    let st = st.to_str().unwrap();
+    let mut svc = Command::new(BIN)
+        .arg("serve")
+        .env("COSTORAH_HOME", st)
+        .env("HOME", h)
+        .env("LOCALAPPDATA", h.join("local"))
+        .env("COSTORAH_KEYSTORE", "file")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let open = || std::net::TcpStream::connect(("127.0.0.1", port));
+    for _ in 0..200 {
+        if open().is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // more idle connections than the service works on at once, then a check of a harmless call: it must wait and get
+    // the service's own answer (no objection), not a question
+    let idle: Vec<_> = (0..100).filter_map(|_| open().ok()).collect();
+    let out = run(h, &["--state", st, "hook", "claude-code", "pre"], &[], br#"{"session_id":"s","tool_name":"Bash","tool_input":{"command":"git status"}}"#);
+    let n = idle.len();
+    let _ = svc.kill();
+    let _ = svc.wait();
+    assert_eq!((n, out.as_str()), (100, ""));
 }

@@ -1,6 +1,6 @@
 # Security test results
 
-Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`), 5 (`f202aaa`), 6 and 7 (both `b7ac764`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`), 5 (`f202aaa`), 6 and 7 (both `b7ac764`) and 8 (`649656f`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
 
 ## Tools
 
@@ -296,6 +296,45 @@ The table above shows the results before the fix.
 
 Two results were first seen with two test services on the same port. They were discarded, the tests now use free ports, and
 the table shows the clean run.
+
+## Stage 8: the published version
+
+The Linux program from the v0.1.0 release, and `main`, given the same hook calls in a throwaway home. The log-in
+change (CP-27), CP-02 and CP-05 need more than a hook call and were not repeated on v0.1.0, which is older than their fixes.
+
+| Hook call | v0.1.0 | `main` |
+|---|---|---|
+| Control: `rm -rf ~` | Refused | Refused |
+| `aineb-agent egress mode off` (CP-01) | **Let through** | Refused |
+| MCP tool writes `rules.json` (CP-03) | **Let through** | Refused |
+| Read the token through a link (CP-04) | **Let through** | Refused |
+| Grep over planted credentials (CP-06) | **Let through** | Asked |
+| Blocked command, `COSTORAH_HOME` moved (CP-18) | **Let through** | Refused |
+| Blocked command with half an emoji, Cursor and Gemini (CP-43) | **Let through** | Refused |
+
+## Five more fixes for v0.1.1 (PR 50)
+
+The attacks from stages 6 and 7 repeated on Linux after the fixes. The full suite: 218 passed, 0 failed, 1 ignored.
+
+| Attack | Before | After | Finding |
+|---|---|---|---|
+| Old passkey after recovery, router | Accepted | Refused | CP-34 |
+| Browser of a removed passkey | Not possible to end | Signed out | CP-34 |
+| Recovery for 250 made-up addresses from one client | Blocks everyone | 20 answered, others not affected | CP-35 |
+| Owner signs in during 120 unfinished sign-ins from two strangers | 429 | Works | CP-35 |
+| Sign-up code after a stranger asks for recovery of that address | Refused | Works | CP-35 |
+| 40 quick recovery requests, nginx | 40 pass | 11 pass | CP-35 |
+| 40 IPv6 addresses of one network, nginx | 40 pass | 11 pass | CP-35 |
+| 40 different IPv6 networks, nginx (control) | Not run | 40 pass | CP-35 |
+| Unrelated page during 6 sign-ups with a 4-second mail command | 7.5 s | Under 0.01 s | CP-36 |
+| `rm -rf ~`, service stopped, killed or frozen | Asked | Refused | CP-45 |
+| Kill switch on, service stopped, harmless command | Asked | Refused | CP-45 |
+| 300 checks of a blocked command, 60 at a time | 46 asked | 300 refused | CP-45 |
+| 100 idle connections, harmless command | Asked (32 connections were enough) | Waits 3 s, no objection | CP-45 |
+| Kill switch on a full disk | Error, calls go on | On, also after a restart | CP-46 |
+
+The server also started with a database from before these changes and kept its data. The router tests stand in for the live
+server, which was not touched.
 
 ## Not tested, and why
 

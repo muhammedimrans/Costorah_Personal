@@ -250,6 +250,7 @@ input[type="checkbox"] { width: auto; accent-color: var(--coal); box-shadow: non
 .rule-row > .full, .limit-row > .full { flex-basis: 100%; }
 .rule-row input, .rule-row select, .limit-row input, .limit-row select { padding: 0.55rem 0.75rem; font-size: 14px; border-radius: 0.75rem; }
 .rule-row .rm, .limit-row .rm { flex: none; margin-left: auto; }
+label.check { display: flex; flex-direction: row; align-items: flex-start; gap: 0.5rem; }
 .limit-row > label.check { flex-direction: row; align-items: center; gap: 0.5rem; font-size: 13px; color: var(--paper); }
 .limit-row > label.cur { flex: 0 1 5.5rem; }
 .advanced summary { cursor: pointer; font-weight: 500; }

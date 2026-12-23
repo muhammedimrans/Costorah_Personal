@@ -203,6 +203,37 @@ fn code_in_the_hard_lock_cannot_approve_itself_or_turn_costorah_off() {
 }
 
 /// CP-43: a call that does not say which tool it is matches no rule, so the service refuses it and logs that.
+/// CP-46: the kill switch turns on even when nothing can be written to disk, and is written down as soon as it can be.
+#[cfg(unix)]
+#[test]
+fn cp46_the_kill_switch_needs_no_disk() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("state");
+    let s = svc(&dir);
+    let read = || pre(&s, "a", "Read", json!({ "file_path": "/tmp/x" }));
+    assert_eq!(read(), service::Answer::NoObjection);
+    // no folder: every write fails, as it does on a full disk
+    let away = d.path().join("away");
+    std::fs::rename(&dir, &away).unwrap();
+    assert!(!s.set_kill(true).unwrap(), "says that it could not be saved");
+    assert!(s.killed() && is_deny(&read()));
+    std::fs::rename(&away, &dir).unwrap();
+    assert!(is_deny(&read()));
+    assert!(state::kill_path(&dir).exists(), "saved with the next refused call");
+    assert!(svc(&dir).killed(), "so it holds after a restart");
+    s.set_kill(false).unwrap();
+    assert_eq!(read(), service::Answer::NoObjection);
+    // no room for the contents: an empty file does
+    std::fs::create_dir(state::kill_path(&dir).with_extension("tmp")).unwrap();
+    assert!(s.set_kill(true).unwrap());
+    assert!(state::kill_path(&dir).exists());
+    // still on when the file cannot be removed
+    std::fs::remove_file(state::kill_path(&dir)).unwrap();
+    std::fs::create_dir(state::kill_path(&dir)).unwrap();
+    assert!(s.set_kill(false).is_err());
+    assert!(s.killed());
+}
+
 #[test]
 fn cp43_a_call_that_names_no_tool_is_refused() {
     let d = tempfile::tempdir().unwrap();

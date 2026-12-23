@@ -505,18 +505,26 @@ fn main() {
             let on = a.get(1) != Some(&"--off");
             let body = format!("{{\"on\":{on}}}");
             match call("POST", "/v1/kill", body.as_bytes()) {
-                Ok(_) => println!("Kill switch {}.", if on { "ON: every agent tool call is refused" } else { "off" }),
+                Ok(v) => {
+                    println!("Kill switch {}.", if on { "ON: every agent tool call is refused" } else { "off" });
+                    if on && v["saved"] == false {
+                        eprintln!("It could not be written to disk (is the disk full?), so a restart would turn it off. Free some space and run this again.");
+                    }
+                }
                 Err(e) => {
-                    // service down: write the flag file directly so it holds when the service starts
+                    // service down: write the flag file directly; the hooks refuse every call while it is there
                     let dir = state::state_dir();
                     state::ensure_dir(&dir).unwrap_or_else(|e| die(&e.to_string()));
-                    let p = state::kill_path(&dir);
                     if on {
-                        state::write_private(&p, b"offline\n").unwrap_or_else(|e| die(&e.to_string()));
+                        state::write_kill(&dir, "offline").unwrap_or_else(|e| die(&e.to_string()));
+                        println!("Kill switch ON: every agent tool call is refused.");
                     } else {
-                        let _ = std::fs::remove_file(&p);
+                        match std::fs::remove_file(state::kill_path(&dir)) {
+                            Err(e) if e.kind() != std::io::ErrorKind::NotFound => die(&e.to_string()),
+                            _ => println!("Kill switch off."),
+                        }
                     }
-                    eprintln!("(service not reachable: {e}; flag file updated, it applies when the service starts)");
+                    eprintln!("(service not reachable: {e}; the kill switch file was changed directly)");
                 }
             }
         }

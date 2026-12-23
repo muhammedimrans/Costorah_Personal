@@ -2,7 +2,8 @@
 //!
 //! At sign-up the person gets ten recovery codes, shown once. The cloud keeps only a hash of each. To recover, the
 //! person needs both a recovery code and a one-time code sent to the account's e-mail address; then they make a new
-//! passkey. Recovery signs out every other web session and e-mails the owner.
+//! passkey. Recovery removes the passkeys from before (unless the person keeps them), signs out every other web session
+//! and e-mails the owner.
 //!
 //! A recovered passkey does not weaken the laptop side: laptops trust a passkey added after they were connected only
 //! once the person confirms it on the laptop. Someone who steals
@@ -14,7 +15,7 @@
 //! | POST | /v1/recovery/codes | web session (signed in in the last 10 minutes) | make ten new codes, shown once; old ones stop working |
 //! | POST | /v1/recover/start `{email}` | anyone | send a one-time code to the address (same answer whether or not it has an account) |
 //! | POST | /v1/recover/verify `{email, code, recovery_code}` | anyone | check both codes, start making a new passkey |
-//! | POST | /v1/recover/finish `{ceremony, credential, name?}` | anyone | store the new passkey, use up the recovery code, sign in |
+//! | POST | /v1/recover/finish `{ceremony, credential, name?, keep_passkeys?}` | anyone | store the new passkey in place of the old ones, use up the recovery code, sign in |
 
 use super::*;
 
@@ -99,13 +100,7 @@ pub(crate) async fn status(State(st): St, headers: HeaderMap) -> R<Json<Value>> 
 
 /// New codes need a fresh sign-in: with a session alone (a browser left open) someone could make codes of their own.
 pub(crate) async fn regenerate(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
-    let account = fresh_session_write(&st, &headers).map_err(|e| {
-        if e.0 == StatusCode::FORBIDDEN && e.1.contains("sign in again") {
-            ApiError(StatusCode::FORBIDDEN, "for your safety, sign out and sign in again with your passkey before making new recovery codes".into())
-        } else {
-            e
-        }
-    })?;
+    let account = fresh_session_write(&st, &headers, "making new recovery codes")?;
     let (codes, email) = {
         let c = st.db.lock().unwrap();
         let codes = new_codes(&c, &account)?;
@@ -119,54 +114,52 @@ pub(crate) async fn regenerate(State(st): St, headers: HeaderMap, Json(_r): Json
     Ok(Json(json!({ "codes": codes })))
 }
 
+/// The address's row in `email_codes` and `email_sends` for recovery, apart from its sign-up row (no address has a
+/// colon), so asking for one kind of code never replaces or uses up the other.
+fn mail_key(email: &str) -> String {
+    format!("recover:{email}")
+}
+
 #[derive(Deserialize)]
 pub(crate) struct StartReq {
     email: String,
 }
 
 /// Send a one-time code to the address. The answer is the same whether or not the address has an account; only an
-/// account that has recovery codes left gets a mail. The same volume limits as sign-up mail apply, and they are
-/// shared with it.
-pub(crate) async fn start(State(st): St, Json(r): Json<StartReq>) -> R<Json<Value>> {
+/// account that has recovery codes left gets a mail. The same volume limits as for sign-up mail apply; an address has
+/// its own allowance for each.
+pub(crate) async fn start(State(st): St, headers: HeaderMap, Json(r): Json<StartReq>) -> R<Json<Value>> {
     let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
+    let (key, from) = (mail_key(&email), st.client(&headers));
     let t = now();
     let code = format!("{:06}", u32::from_be_bytes(rand_bytes::<4>()) % 1_000_000);
     let send = {
         let c = st.db.lock().unwrap();
         db::sweep(&c, t);
-        let recent: bool = c.query_row("SELECT 1 FROM email_codes WHERE email=?1 AND created_at>?2", params![email, t - EMAIL_CODE_RESEND_SECS], |_| Ok(())).optional().map_err(internal)?.is_some();
-        if recent {
-            return Err(too_many("a code was sent less than a minute ago; check your inbox"));
-        }
-        let to_addr: i64 = c.query_row("SELECT COUNT(*) FROM email_sends WHERE email=?1 AND sent_at>?2", params![email, t - 86400], |r| r.get(0)).map_err(internal)?;
-        if to_addr >= st.limits.mails_per_address_day {
-            return Err(too_many("too many codes were sent to this address today; try again tomorrow"));
-        }
-        let all: i64 = c.query_row("SELECT COUNT(*) FROM email_sends WHERE sent_at>?1", [t - 3600], |r| r.get(0)).map_err(internal)?;
-        if all >= st.limits.mails_per_hour {
-            return Err(too_many("too many codes are being sent right now; try again in an hour"));
-        }
-        c.execute("INSERT INTO email_sends (email, sent_at) VALUES (?1, ?2)", params![email, t]).map_err(internal)?;
+        allow_code(&st, &c, &from, &key, t)?;
         let account: Option<String> = c.query_row("SELECT id FROM accounts WHERE email=?1", [&email], |r| r.get(0)).optional().map_err(internal)?;
         let has_codes = match &account {
             Some(a) => codes_left(&c, a)? > 0,
             None => false,
         };
+        count_code(&st, &c, &from, &key, has_codes, t)?;
         // the row exists either way (a hash nobody can match when there is nothing to recover), so the next steps
         // answer the same for every address
         let h = if has_codes { sha(&[b"costorah-recover-code", email.as_bytes(), code.as_bytes()]) } else { vec![0u8; 32] };
-        c.execute("INSERT OR REPLACE INTO email_codes (email, code_hash, created_at, expires_at, attempts) VALUES (?1, ?2, ?3, ?4, 0)", params![email, h, t, t + EMAIL_CODE_SECS]).map_err(internal)?;
+        c.execute("INSERT OR REPLACE INTO email_codes (email, code_hash, created_at, expires_at, attempts) VALUES (?1, ?2, ?3, ?4, 0)", params![key, h, t, t + EMAIL_CODE_SECS]).map_err(internal)?;
         has_codes
     };
     if send {
-        st.mailer
-            .send(
-                &st.cfg.mail_from,
-                &email,
-                "Your Costorah recovery code",
-                &format!("Someone (hopefully you) is recovering your Costorah account. Your code is {code}\n\nIt works for 15 minutes, together with one of your recovery codes. If this was not you, ignore this e-mail: without a recovery code it cannot be used."),
-            )
-            .map_err(internal)?;
+        let sent = st.mailer.send(
+            &st.cfg.mail_from,
+            &email,
+            "Your Costorah recovery code",
+            &format!("Someone (hopefully you) is recovering your Costorah account. Your code is {code}\n\nIt works for 15 minutes, together with one of your recovery codes. If this was not you, ignore this e-mail: without a recovery code it cannot be used."),
+        );
+        // not in the answer: only an address with an account can get here
+        if let Err(e) = sent {
+            eprintln!("costorah-cloud: could not send a recovery code: {e}");
+        }
     }
     Ok(Json(json!({ "sent": true, "expires_in": EMAIL_CODE_SECS })))
 }
@@ -183,13 +176,14 @@ pub(crate) struct VerifyReq {
 /// is used up only when the new passkey is stored.
 pub(crate) async fn verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>> {
     let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
+    let key = mail_key(&email);
     let code: String = r.code.chars().filter(|c| c.is_ascii_digit()).collect();
     let c = st.db.lock().unwrap();
-    let row: Option<(Vec<u8>, i64)> = c.query_row("SELECT code_hash, attempts FROM email_codes WHERE email=?1 AND expires_at>?2", params![email, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
+    let row: Option<(Vec<u8>, i64)> = c.query_row("SELECT code_hash, attempts FROM email_codes WHERE email=?1 AND expires_at>?2", params![key, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
     let wrong = || bad("the e-mail code or the recovery code is wrong, used up or expired");
     let Some((h, attempts)) = row else { return Err(wrong()) };
     if attempts >= EMAIL_CODE_ATTEMPTS {
-        c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
+        c.execute("DELETE FROM email_codes WHERE email=?1", [&key]).map_err(internal)?;
         return Err(bad("too many wrong tries; ask for a new e-mail code"));
     }
     let account: Option<String> = c.query_row("SELECT id FROM accounts WHERE email=?1", [&email], |r| r.get(0)).optional().map_err(internal)?;
@@ -199,16 +193,16 @@ pub(crate) async fn verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Va
         _ => None,
     };
     let (Some(account), Some(code_hash)) = (account, used) else {
-        c.execute("UPDATE email_codes SET attempts=attempts+1 WHERE email=?1", [&email]).map_err(internal)?;
+        c.execute("UPDATE email_codes SET attempts=attempts+1 WHERE email=?1", [&key]).map_err(internal)?;
         return Err(wrong());
     };
-    c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
+    c.execute("DELETE FROM email_codes WHERE email=?1", [&key]).map_err(internal)?;
     let handle: String = c.query_row("SELECT user_handle FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     let handle = Uuid::parse_str(&handle).unwrap_or_else(|_| Uuid::new_v4());
     let exclude: Vec<CredentialID> = account_passkeys(&c, &account)?.iter().map(|p| p.cred_id().clone()).collect();
     let (ccr, reg) = st.webauthn.start_passkey_registration(handle, &email, &email, Some(exclude)).map_err(internal)?;
     let state = json!({ "reg": reg, "code_hash": b64(&code_hash) });
-    let id = save_ceremony(&st, &c, "recover", Some(&email), Some(&account), Some(&handle.to_string()), &state)?;
+    let id = save_ceremony(&st, &c, "", "recover", Some(&email), Some(&account), Some(&handle.to_string()), &state)?;
     Ok(Json(json!({ "ceremony": id, "options": ccr })))
 }
 
@@ -218,6 +212,9 @@ pub(crate) struct FinishReq {
     credential: RegisterPublicKeyCredential,
     #[serde(default)]
     name: Option<String>,
+    /// keep the passkeys from before; without it they are removed, as one of them may be in someone else's hands
+    #[serde(default)]
+    keep_passkeys: bool,
 }
 
 pub(crate) async fn finish(State(st): St, Json(r): Json<FinishReq>) -> R<Response> {
@@ -235,6 +232,7 @@ pub(crate) async fn finish(State(st): St, Json(r): Json<FinishReq>) -> R<Respons
         return Err(bad("this recovery code was already used; start again with another one"));
     }
     let name = passkey_name(r.name.as_deref());
+    let removed = if r.keep_passkeys { 0 } else { c.execute("DELETE FROM passkeys WHERE account_id=?1", [&account]).map_err(internal)? };
     store_passkey(&c, &account, &pk, &name)?;
     c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
     // whoever was signed in before (perhaps the person who took the passkey) is signed out
@@ -243,13 +241,14 @@ pub(crate) async fn finish(State(st): St, Json(r): Json<FinishReq>) -> R<Respons
     let left = codes_left(&c, &account)?;
     drop(c);
     st.bump();
+    let old = if r.keep_passkeys { "Your older passkeys still work.".to_string() } else { format!("Passkeys removed: {removed}. They no longer sign in or approve anything.") };
     let body = format!(
-        "Your Costorah account was just recovered with a recovery code, and a new passkey named \"{name}\" was added. Every other browser was signed out. {left} recovery codes are left.\n\nYour laptops will not accept approvals from the new passkey until you confirm it on each laptop (aineb-agent approvers).\n\nIf this was not you, someone has one of your recovery codes and access to this mailbox: change your e-mail password, sign in with your passkey, make new recovery codes and turn the kill switch on."
+        "Your Costorah account was just recovered with a recovery code, and a new passkey named \"{name}\" was added. {old} Every other browser was signed out. {left} recovery codes are left.\n\nYour laptops will not accept approvals from the new passkey until you confirm it on each laptop (aineb-agent approvers).\n\nIf this was not you, someone has one of your recovery codes and access to this mailbox: change your e-mail password at once, then recover the account yourself with another recovery code, make new recovery codes and turn the kill switch on."
     );
     if let Err(e) = st.mailer.send(&st.cfg.mail_from, &email, "Your Costorah account was recovered", &body) {
         eprintln!("costorah-cloud: could not send the recovery notice: {e}");
     }
-    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": email, "codes_left": left }))).into_response())
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": email, "codes_left": left, "passkeys_removed": removed }))).into_response())
 }
 
 #[cfg(test)]
