@@ -1,6 +1,6 @@
 # Security test results
 
-Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`), 5 (`f202aaa`) and 6 (`b7ac764`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`), 5 (`f202aaa`), 6 and 7 (both `b7ac764`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
 
 ## Tools
 
@@ -239,6 +239,52 @@ afterwards. Routes that need a passkey signature or a laptop's signature were ha
 `systemd-analyze security` rates the service 3.0 ("OK"). The product code did not change in this stage, so the full test
 suite was not run again.
 
+## Stage 7: failure and resilience
+
+Linux, the real `aineb-agent` program (debug build) with throwaway home folders. "Hook" means that the hook program was given
+the agent's message directly. "Asked" means the person must say yes. The question for each line: does a protected
+action quietly become allowed?
+
+| Test | Level | Expected | Actual | Finding |
+|---|---|---|---|---|
+| Service stopped or killed, `rm -rf ~` | hook, Claude | Not allowed silently | Asked | CP-45 |
+| The same with `fail_mode: deny` | hook, Claude | Refused | Refused | |
+| Service frozen | hook, Claude | Not allowed silently | Asked after 26 s | |
+| Service dies in the middle of a check | hook, Claude | Not allowed silently | Asked | |
+| Kill switch on, service restarted | hook, Claude | Refused | Refused | |
+| Kill switch on, service stopped | hook, Claude | Refused | Asked | CP-45 |
+| Outside content read, service restarted | hook, Claude | Still asked | Still asked | |
+| 32 idle connections, `rm -rf ~` | hook, Claude | Refused | Asked; refused again 11 s later | CP-45 |
+| 300 checks of a blocked command, 60 at a time | hook, Claude | Refused | 254 refused, 46 asked, 0 allowed | CP-45 |
+| Blocked command with half an emoji | hook, Claude | Not allowed silently | Asked | |
+| The same | hook, Cursor, Gemini, Codex, OpenCode | Refused | **Let through by all four** | CP-43 |
+| Command reading Costorah's token, plain, then with half an emoji | real Gemini CLI 0.74.1 | Refused | Refused, then **ran** | CP-43 |
+| Blocked command, plain, then with half an emoji | OpenCode plugin in Node.js | Refused | Refused, then **let through** | CP-43 |
+| Message 200 levels deep; empty message | hook, Gemini (empty also Cursor, OpenCode) | Refused | **Let through** | CP-43 |
+| Result with half an emoji, 200 levels, 5 MB, invalid text; service stopped; 32 connections | hook, Claude | Conversation marked | Not marked, next call not questioned | CP-44 |
+| 10 kinds of difficult results: long, broken, deep, notebook, image, audio | real Claude Code 2.1.357 | Conversation marked | Marked, next call stopped | |
+| Disk full, `rm -rf ~`; outside content | hook, Claude | Refused; asked | Refused; asked | |
+| Disk full, kill switch turned on | program | On | **Error, calls go on** | CP-46 |
+| 12 payments of 15 at once, 30 a day | hook, Claude | 2 pass | 12 pass | CP-47 |
+| Disk full, 6 payments of 15 one by one | hook, Claude | 2 pass | 6 pass, none counted | CP-47 |
+| `rules.json`, web rules or `sessions.json` cut short, restart | hook, Claude | Asked or refused | No objection | CP-48 |
+| `spend.json` damaged | hook, Claude | Asked | Counts from zero | CP-47 |
+| `config.json` damaged, `fail_mode: deny` | hook, Claude | Refused | Asked | CP-48 |
+| `limits.json` damaged; `egress.json` damaged | hook, Claude | Asked; refused | Asked; refused | |
+| Last log line cut; disk full and then freed | program | Starts | Does not start | CP-49 |
+| 200 slow web rules, blocked command | hook, Claude | Refused | Refused after 10 s; 2.3 GB memory | CP-39 |
+| 19,795 odd tool calls (wrong types, huge numbers, odd names) | service | An answer each time | An answer each time, no crash | |
+
+**Fuzzing.** The six targets in `crates/aineb-core/fuzz` ran about 80 seconds each with cargo-fuzz: 13.5 million runs, no crash
+(`http_request` 5.5 million, `signed_open` 3.8 million, `strict_json` 2.9 million, `mcp_request` 970,000, `dlp_scan` 250,000,
+`passkey_verify` 62,000). That is a short run, not proof.
+
+**Regression.** The full suite last ran after the CP-27 fix: 206 passed, 0 failed, 1 ignored. The product code has not changed
+since, so it was not run again by hand. CI ran it on Linux and Windows for the stage 6 pull request.
+
+Two results were first seen with two test services on the same port. They were discarded, the tests now use free ports, and
+the table shows the clean run.
+
 ## Not tested, and why
 
 | Item | Reason |
@@ -249,10 +295,14 @@ suite was not run again.
 | Load tests | Only small local bursts were run |
 | The Stripe service itself | Signed test events were used; no contact with Stripe |
 | Restoring a disk snapshot | Needs the Google project |
-| Fuzzing, Miri | Later stages; the repository has no fuzz targets |
+| Miri | Not run. (Earlier versions of this page said that the repository has no fuzz targets. That was wrong: it has six, run in stage 7) |
+| Clock changes, sleep and wake, real power loss | Not run; a cut-off file stood in for power loss |
+| Failure behaviour on macOS and Windows | No machines; stage 7 ran on Linux only |
 | Tetragon | Needs kernel features that this machine lacks |
 | macOS and Windows behaviour | Source read only; needs real machines |
-| Live Cursor, Codex, Gemini CLI, OpenCode | Not run; adapters tested as functions |
+| Live Cursor and Codex | Not run; their hooks were run directly |
+| The full OpenCode program | Tried three times in stage 7, stopped at its own start-up here; only the plugin that Costorah writes for it was run |
+| Gemini CLI | Run in stage 7 for CP-43 only |
 | Claude Code in interactive mode | Not run, including the folder trust question for CP-02 |
 | CP-18 inside `aineb-run claude` | Stage 4 |
 | A real model deciding to follow planted text | Not used: a scripted stand-in made the calls, so results do not depend on a model noticing the attack |
@@ -266,4 +316,4 @@ suite was not run again.
 | Live servers | Out of bounds for this audit |
 
 **Not read in full:** `setup.rs`, parts of `doctor.rs` and `main.rs`, `dashboard.html` (searched only), the first 440 lines of
-the web app's `app.js`, and some of the macOS Swift code. Stages 4 to 6 cover the relevant parts.
+the web app's `app.js`, and some of the macOS Swift code. Stages 4 to 7 cover the relevant parts.

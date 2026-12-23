@@ -1,14 +1,14 @@
 # Pre-beta security audit of Costorah Personal
 
 - Audited code: `3fb54c7` in stage 2, `53c6286` in stage 3, `798691e` (`main`, with the CP-18 fix) in stage 4,
-  `f202aaa` in stage 5, `b7ac764` in stage 6.
-- Status: **stage 6 of 8 complete** (2026-12-23). This is not the final assessment.
+  `f202aaa` in stage 5, `b7ac764` in stages 6 and 7.
+- Status: **stage 7 of 8 complete** (2026-12-23). This is not the final assessment.
 - The audit itself changed no product code. The fixes for the six High findings were approved by the owner afterwards.
 - No live system or production configuration was touched. Attack tests used throwaway home folders.
 
 ## Result so far
 
-**Not ready for public beta.** Stages 2 to 6 confirmed 42 findings: 8 High, 21 Medium, 12 Low and 1 Informational, and no
+**Not ready for public beta.** Stages 2 to 7 confirmed 49 findings: 9 High, 26 Medium, 13 Low and 1 Informational, and no
 Critical one. (The stage 4 version said 12 Medium; the correct number then was 11.) Five High findings are fixed and merged (PR 45) but not yet released. CP-02 is partly fixed: one case
 needs managed settings. CP-18, new in stage 3, is High and fixed in PR 46.
 
@@ -28,6 +28,13 @@ laptops or requests was refused, as were forged, replayed and cross-site request
 injection. The weaknesses are in taking access back and in staying up. A lost passkey or a copied session cannot be
 removed (CP-34), and an old session can quietly remove a laptop (CP-37). One stranger can block sign-up, recovery or a
 known person's sign-in (CP-35), and a slow mail provider or a costly rule freezes the server for everyone (CP-36, CP-39).
+
+Stage 7 broke Costorah on purpose. With Claude Code, a stopped, frozen or crashed service never let a call through
+silently: the person was asked. Three cases fail that test. The hooks for Cursor, Gemini CLI, Codex and OpenCode let
+through any call they cannot read, and half an emoji in a comment is enough (**CP-43, High, open**). The kill switch does not turn
+on when the disk is full (CP-46). Protection can also shrink without a word: outside content is forgotten when it cannot
+be recorded (CP-44), payments at the same time pass one limit (CP-47), and damaged settings files count as empty
+after a restart (CP-48).
 
 The High findings from stage 2 share one theme: the checks on the laptop are good at spotting a dangerous *command*, but an agent has
 several other ordinary ways to do the same thing.
@@ -76,6 +83,13 @@ several other ordinary ways to do the same thing.
 | CP-40 | Low | Payment events can be lost or applied in the wrong order | Open |
 | CP-41 | Low | One internal crash can stop the server, and nothing raises an alarm | Open |
 | CP-42 | Low | Deployment settings can be tightened | Open |
+| CP-43 | High | Costorah's check for Cursor, Gemini CLI, Codex and OpenCode lets through what it cannot read | Open |
+| CP-44 | Medium | Costorah forgets outside content when a tool result cannot be recorded | Open |
+| CP-45 | Medium | With the service stopped or busy, blocks and the kill switch become questions | Open |
+| CP-46 | Medium | The kill switch does not turn on when the disk is full | Open |
+| CP-47 | Medium | Several payments at once pass one spending limit | Open |
+| CP-48 | Medium | Damaged settings files silently drop protection after a restart | Open |
+| CP-49 | Low | A full disk or power cut can stop the service from starting until someone repairs the log | Open |
 
 Details, reproduction and fixes: [VULNERABILITY_REGISTER.md](VULNERABILITY_REGISTER.md).
 Where data can leave: [DATA_LEAKAGE_ASSESSMENT.md](DATA_LEAKAGE_ASSESSMENT.md).
@@ -85,7 +99,7 @@ How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MOD
 
 ## How to read the severities
 
-- **Who can use them.** CP-01 to CP-06 and CP-18 need an agent that has been misled, a hostile repository or a hostile MCP server.
+- **Who can use them.** CP-01 to CP-06, CP-18 and CP-43 need an agent that has been misled, a hostile repository or a hostile MCP server.
   That is the main adversary in `docs/THREAT_MODEL.md`. The only one that a stranger can
   use over the network is CP-35, which blocks people but gives no access. CP-27 and CP-28 need control of the server first. CP-27 is still High because it
   breaks a protection the threat model promises for exactly that case, and it lasts after the server is cleaned up.
@@ -96,21 +110,24 @@ How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MOD
 
 ## Release blockers
 
-1. Decide whether setup should offer managed settings. They close the rest of CP-02 and also stopped CP-18 in testing.
-2. Release the fixes for CP-01 to CP-06, CP-18 and CP-27.
-3. Decide CP-11 before the first public release, because the key is hard to change afterwards.
+1. Fix CP-43, or do not offer Cursor, Gemini CLI, Codex and OpenCode in the beta until it is fixed.
+2. Decide whether setup should offer managed settings. They close the rest of CP-02 and also stopped CP-18 in testing.
+3. Release the fixes for CP-01 to CP-06, CP-18 and CP-27.
+4. Decide CP-11 before the first public release, because the key is hard to change afterwards.
 
 Not strict blockers, but advised before people outside are invited: CP-34, CP-35 and CP-36. They decide whether a tester
 can recover from a stolen device, and whether one person can stop the beta for the rest.
 
 ## Suggested order for the open findings
 
-1. CP-34 to CP-37 and CP-39 on the server.
-2. CP-11, then CP-29, CP-30 and CP-31, which are small changes.
-3. CP-20, CP-19 and CP-23: the leak routes.
-4. CP-21 and CP-25 in the hard lock, and CP-26.
-5. CP-08 and CP-10 in the MCP proxy, and CP-07 in the config guard.
-6. CP-32, CP-12 and CP-09, then CP-28 and the Low findings.
+1. CP-43, then CP-46 and CP-45, so that the kill switch and the blocks hold when something fails.
+2. CP-34 to CP-37 and CP-39 on the server.
+3. CP-44, CP-47 and CP-48.
+4. CP-11, then CP-29, CP-30 and CP-31, which are small changes.
+5. CP-20, CP-19 and CP-23: the leak routes.
+6. CP-21 and CP-25 in the hard lock, and CP-26.
+7. CP-08 and CP-10 in the MCP proxy, and CP-07 in the config guard.
+8. CP-32, CP-12 and CP-09, then CP-28 and the Low findings.
 
 Several of these change enforcement behaviour, so each needs the owner's approval first.
 
@@ -124,8 +141,8 @@ Several of these change enforcement behaviour, so each needs the owner's approva
 | 4. OS enforcement and bypass | Done |
 | 5. Identity, signing, policy engine | Done |
 | 6. API, database, infrastructure | Done |
-| 7. Failure, resilience, regression | Not started |
+| 7. Failure, resilience, regression | Done |
 | 8. Final report | Not started |
 
 No readiness percentage is
-given yet, because most areas are untested.
+given yet, because it belongs in the final report.
