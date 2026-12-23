@@ -124,6 +124,10 @@ jobs:
           if [ "$RUNNER_OS" != Windows ]; then strip "$out" || true; fi
           # stripping drops the linker's ad-hoc signature, and Apple silicon refuses to run an unsigned binary
           if [ "$RUNNER_OS" = macOS ]; then codesign --force --sign - "$out"; fi
+          # a fresh Windows PC has no Visual C++ runtime, so the .exe must not need it (.cargo/config.toml: crt-static)
+          if [ "$RUNNER_OS" = Windows ] && grep -aqi 'vcruntime140\.dll' "$out"; then
+            echo "the Windows build still needs VCRUNTIME140.dll; it would not start on a fresh PC" >&2; exit 1
+          fi
           # the built binary must run here (the cross-built Intel one runs under Rosetta when it is installed)
           "$out" version || [ "${{ matrix.test }}" = false ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

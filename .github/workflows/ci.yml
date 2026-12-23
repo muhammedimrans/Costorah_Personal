@@ -40,6 +40,14 @@ jobs:
         run: cargo test --workspace --exclude costorah-cloud
         env:
           COSTORAH_KEYSTORE: file
+      - name: Windows .exe needs no Visual C++ runtime (a fresh PC has none; .cargo/config.toml links it statically)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if grep -aqi 'vcruntime140\.dll' target/debug/aineb-agent.exe; then
+            echo "aineb-agent.exe still needs VCRUNTIME140.dll; it would not start on a fresh Windows PC" >&2; exit 1
+          fi
+          echo "aineb-agent.exe does not need VCRUNTIME140.dll"
       - name: aineb-agent with the macOS extensions feature
         if: runner.os != 'Windows'
         run: cargo test -p aineb-agent --features macos-extensions macext
