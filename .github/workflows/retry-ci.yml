@@ -1,0 +1,45 @@
+name: Retry CI without a runner
+# GitHub sometimes has no free Mac: the job waits 15 minutes and is cancelled before its first step, and CI shows red.
+# This starts such jobs again. A job that got a machine and failed is a real failure and is never retried.
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] no checkout, no text from the run is used
+    workflows: [CI]
+    types: [completed]
+  # in case the end of a retried run does not start this workflow again
+  schedule:
+    - cron: "7,37 * * * *"
+permissions:
+  actions: write
+concurrency:
+  group: retry-ci
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # no checkout: nothing from a pull request runs here, and only numbers are read from the runs
+      - name: Start jobs again that never got a machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/runs
+          CI: repos/${{ github.repository }}/actions/workflows/ci.yml/runs
+          MAX_ATTEMPTS: "8"
+        run: |
+          since=$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
+          # the newest run of each branch, if it failed; a run stopped by a newer push is "cancelled", not "failure"
+          gh api "$CI?per_page=50&created=>$since" --jq '
+            .workflow_runs | group_by([.event, .head_branch, .head_repository.id]) | map(max_by(.run_number))[]
+            | select(.status == "completed" and .conclusion == "failure") | "\(.id) \(.run_attempt)"' > runs.txt
+          while read -r id attempt; do
+            verdict=$(gh api "$RUNS/$id/jobs?per_page=100" --jq '
+              [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+              | if length > 0 and all(.conclusion == "cancelled" and (.runner_id // 0) == 0) then "no-runner" else "real" end')
+            if [ "$verdict" != no-runner ]; then
+              echo "run $id: a real failure, left alone"
+            elif [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+              echo "::warning::run $id: still no runner after $attempt attempts, giving up"
+            else
+              echo "run $id: no runner on attempt $attempt, starting it again"
+              gh api -X POST "$RUNS/$id/rerun-failed-jobs" || echo "::warning::run $id could not be started again"
+            fi
+          done < runs.txt
