@@ -379,13 +379,15 @@ fn cp21_cp25_cp26_stores_private_hosts_and_new_settings() {
         std::fs::write(h.home.join(f), "fake-secret").unwrap();
     }
     std::fs::write(h.proj.join("probe.py"), LEFT_OPEN_BEFORE).unwrap();
-    // this computer's own name, when it stands for a private address (as in a container)
+    // this computer's own name, when it stands for a private address and port 80 is free to take (the proxy connects to
+    // 80 and 443 only). To make it so: unshare -nm, `ip addr add 10.9.9.9/32 dev lo`, and 10.9.9.9 for it in /etc/hosts
     let name = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
-    let private = std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), 0)).ok().and_then(|mut a| a.next()).filter(|a| matches!(a.ip(), std::net::IpAddr::V4(i) if i.is_private()));
+    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), 80)).ok().and_then(|mut a| a.next());
+    let private = addr.filter(|a| matches!(a.ip(), std::net::IpAddr::V4(i) if i.is_private())).and_then(|a| TcpListener::bind(a).ok());
+    let with_private = private.is_some();
     let (mut url, mut args) = ("none".to_string(), vec!["run".to_string()]);
-    if private.is_some() {
-        let l = TcpListener::bind("0.0.0.0:0").unwrap();
-        url = format!("http://{name}:{}/", l.local_addr().unwrap().port());
+    if let Some(l) = private {
+        url = format!("http://{name}/");
         args.extend(["--allow-host".into(), name.clone()]);
         std::thread::spawn(move || {
             for mut c in l.incoming().flatten() {
@@ -420,10 +422,10 @@ fn cp21_cp25_cp26_stores_private_hosts_and_new_settings() {
     let mut open = vec!["--show", ".npmrc", "--pass-env", "KEEP_ME"];
     let npmrc = h.home.join(".npmrc");
     open[1] = npmrc.to_str().unwrap();
-    if private.is_some() {
+    if with_private {
         open.extend(["--allow-private-host", &name]);
     }
     let t = run(&open);
     assert!(t.contains(".npmrc OPEN") && t.contains("KEEP_ME seen") && t.contains("GITHUB_TOKEN hidden") && !t.contains(".git-credentials OPEN"), "{t}");
-    assert!(private.is_none() || t.contains("private reached"), "{t}");
+    assert!(!with_private || t.contains("private reached"), "{t}");
 }
