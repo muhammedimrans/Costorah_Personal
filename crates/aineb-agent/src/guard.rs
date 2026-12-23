@@ -691,11 +691,12 @@ mod tests {
     #[test]
     fn cp07_changed_hooks_are_put_back() {
         let (h, dir, files) = setup();
-        let exe = h.path().join("prog/aineb-agent");
+        let name = if cfg!(windows) { "aineb-agent.exe" } else { "aineb-agent" };
+        let exe = h.path().join("prog").join(name);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, "x").unwrap();
         let exe = exe.to_string_lossy().into_owned();
-        let fake = h.path().join("fake/aineb-agent");
+        let fake = h.path().join("fake").join(name);
         std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
         std::fs::write(&fake, "y").unwrap();
         save(&dir, &Expect { claude_code: true, cursor: true, agents: ["codex", "gemini", "opencode"].map(String::from).into(), mcp_files: [files.mcp[1].to_string_lossy().into_owned()].into(), ..Expect::default() }).unwrap();
@@ -710,9 +711,13 @@ mod tests {
         let watched = [&files.claude_settings, &files.cursor_hooks, &files.agents.codex_hooks, &files.agents.gemini_settings, &files.agents.opencode_plugin, &files.mcp[1]];
         for f in watched {
             let good = std::fs::read_to_string(f).unwrap();
-            std::fs::write(f, good.replace(&exe, &fake.to_string_lossy())).unwrap();
+            // in the files a Windows path has its backslashes doubled
+            let esc = |p: &str| p.replace('\\', "\\\\");
+            let bad = good.replace(&esc(&exe), &esc(&fake.to_string_lossy()));
+            assert_ne!(good, bad, "{}", f.display());
+            std::fs::write(f, bad).unwrap();
             assert_eq!(check(&dir, &files, &exe).len(), 1, "another program in {}", f.display());
-            assert!(!std::fs::read_to_string(f).unwrap().contains("/fake/"), "{}", f.display());
+            assert_eq!(std::fs::read_to_string(f).unwrap(), good, "{}", f.display());
             assert!(check(&dir, &files, &exe).is_empty());
         }
         // a filter, or the setting that blocks when the hook fails
