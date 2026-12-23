@@ -1,6 +1,6 @@
 # Security test results
 
-Stages 2 (`3fb54c7`), 3 (`53c6286`) and 4 (`798691e`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`) and 5 (`f202aaa`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
 
 ## Tools
 
@@ -156,6 +156,37 @@ read in the code. Full results in [OS_ENFORCEMENT_ASSESSMENT.md](OS_ENFORCEMENT_
 
 The product code did not change in this stage, so the test suite was not run again.
 
+## Stage 5: identity, signing and the policy engine
+
+Linux, throwaway folders, test keys. "Browser" means the unchanged web app in Chromium with a virtual passkey, against a
+stand-in for a breached server on this computer; the laptop's own code then checked the signatures. "Service" means calls
+through the real service code. No live server was contacted.
+
+| Test | Level | Expected | Actual | Finding |
+|---|---|---|---|---|
+| Server offers its own passkey, no vouch (control) | laptop code | Not trusted | Not trusted | |
+| Server uses a sign-in as the vouch for its passkey | browser | Not trusted | Trusted | CP-27 |
+| Server shows "git status" with the hash of another waiting call | browser | Refused or visible | Approved | CP-28 |
+| The same signature for a hash that was not presented (control) | browser | Refused | Refused | |
+| Payment of 5,000, no limits (control) | service | Ask | Ask | |
+| The same with only a very high web limit | service | Ask | No objection | CP-29 |
+| The same with a local limit of 20 as well | service | Ask | Ask | |
+| Payment within a limit, person's own "ask" rule | service | Ask | No objection | CP-30 |
+| Payment with `amount` 1 and `total` 5,000, limit 20 | service | Ask | No objection | CP-09 |
+| Web rule "allow everything", then a force push | service | Ask | Ask | |
+| Allow rule for `npm publish`, second command chained | service | Ask | No objection | CP-31 |
+| The same, chained with `rm -rf ~` | service | Blocked | Blocked | |
+| Log rewritten, checkpoints kept | service | Detected | Detected | |
+| Log rewritten, checkpoints deleted | service | Detected | Accepted, then signed | CP-32 |
+| Newest 9 records cut, checkpoints kept | service | Detected | Accepted | CP-32 |
+| Log deleted, checkpoints kept | service | Detected | Detected | |
+| Log and checkpoints deleted | service | Detected | Accepted as empty | CP-32 |
+| Harmful second line after a long comment | service | Visible | Cut; the reasons named it | CP-33 |
+
+Existing tests chosen by name for passkeys, approvals, policy, limits, rules, kill switch and audit: 63 passed, 0 failed. They
+cover replayed approvals and requests, older policies, tampered requests and use across accounts. The product code did
+not change, so the full suite was not run again.
+
 ## Not tested, and why
 
 | Item | Reason |
@@ -172,6 +203,9 @@ The product code did not change in this stage, so the test suite was not run aga
 | A real model deciding to follow planted text | Not used: a scripted stand-in made the calls, so results do not depend on a model noticing the attack |
 | Real web pages, PDFs, Slack or GitHub as sources | Their results were supplied as test data; no outside service was used |
 | Phone approval text on a real server | Function tested only |
+| Real phones and passkey providers | A virtual passkey was used; a real one signs whatever value the page gives it in the same way |
+| Device key in the macOS Keychain, Windows DPAPI, Linux Secret Service | Source read only; tests use the file store |
+| The dashboard's Always allow button itself | The rule it writes was tested, not the button |
 | macOS and Windows hard lock, live | No Mac or Windows machine; read in code, CI runs the unit tests |
 | CP-25 end to end | This cloud container's network refuses private addresses before Costorah's proxy; confirmed from the address function |
 | Live servers | Out of bounds for this audit |
