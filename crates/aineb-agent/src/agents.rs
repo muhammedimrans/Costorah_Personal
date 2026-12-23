@@ -661,7 +661,7 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
     let cfg = state::Config::load(&state::state_dir());
     let v: Value = serde_json::from_slice(input).unwrap_or(Value::Null);
     let label = AGENTS.iter().find(|(a, _)| *a == agent).map(|(_, l)| *l).unwrap_or(agent);
-    let calls = match agent {
+    let mut calls = match agent {
         "codex" => codex_normalize(&v),
         "gemini" => vec![gemini_normalize(&v)],
         "opencode" => opencode_normalize(&v),
@@ -670,6 +670,10 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
             return;
         }
     };
+    // the folder the agent works in: the service needs it to see where a relative path really leads
+    for c in &mut calls {
+        c["cwd"] = v["cwd"].clone();
+    }
     let pre = match event {
         "pre" => true,
         "post" => false,

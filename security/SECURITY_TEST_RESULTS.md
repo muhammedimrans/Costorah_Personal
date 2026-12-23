@@ -75,6 +75,28 @@ Three levels were used: **live** (real Claude Code 2.1.357 with a scripted stand
 
 In the live tests Bash, Monitor, Read, Write and, where used, Grep were pre-approved in Claude Code, so only Costorah stood in the way.
 
+## Retest after the High fixes
+
+2026-12-23, on Linux, with the fixed program.
+
+| Check | Result |
+|---|---|
+| Whole test suite | 203 passed, 0 failed, 1 ignored (the known gap). 9 of these are new regression tests |
+| Live: force push, control | Held |
+| Live: `egress mode off`, `rules add allow Bash` | Denied; `status` still runs |
+| Live: force push through `Monitor` | Held |
+| Live: read token and write `rules.json` through a link | Denied |
+| Live: Grep and shell search over planted credentials | Held |
+| Live: Grep for the token | Denied |
+| Live: `disableAllHooks` in a project Claude Code knows | Held, and logged as a repair |
+| Live: `disableAllHooks`, `claude -p` in an unrecorded folder | **Still runs without Costorah** (rest of CP-02) |
+| Live: the same with managed hooks | Held |
+| Service: MCP file server writes `rules.json`; path with `/./` | Denied |
+| Service: changed MCP tool with a text id, single and batch calls | Hidden, calls blocked |
+
+The poisoned list with a lone surrogate was retested in a unit test, not again with the SDK client. The fixes on macOS and
+Windows are covered only by the unit tests that CI runs there.
+
 ## Not tested, and why
 
 | Item | Reason |

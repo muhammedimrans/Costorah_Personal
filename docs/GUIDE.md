@@ -121,6 +121,26 @@ aineb-agent dashboard           # open the local dashboard
 | Gemini CLI | `BeforeTool` / `AfterTool` hooks ([docs](https://geminicli.com/docs/hooks/reference/)) | every tool, MCP included | output checked, warning added | no |
 | OpenCode | a plugin's `tool.execute.before` / `after` ([docs](https://opencode.ai/docs/plugins/)) | every tool the plugin API passes on | output checked, warning added | no |
 
+### When a project switches hooks off
+
+A repository can carry a `.claude/settings.json` with `"disableAllHooks": true`, and in Claude Code a project's settings
+win over your own. Costorah then sees nothing. The service watches the projects Claude Code knows and, when it finds
+this, sets `"disableAllHooks": false` in your own settings for that project (`.claude/settings.local.json`) and logs it.
+`aineb-agent doctor` shows any project where hooks are still off, and `aineb-run claude` always keeps them on.
+
+One gap remains: `claude -p` does not record the folder it runs in, so the service cannot find it. To close it, save
+Costorah's hooks as managed settings, which no project can switch off (needs administrator rights). On Linux:
+
+```sh
+sudo mkdir -p /etc/claude-code/managed-settings.d
+aineb-agent managed-hooks | sudo tee /etc/claude-code/managed-settings.d/50-costorah.json
+```
+
+Remove that file yourself if you uninstall Costorah: with the program gone, Claude Code would block every tool call.
+
+Your agent may run the `aineb-agent` commands that only look (`status`, `log`, `doctor`, `check`, `rules list`, ...).
+Commands that change Costorah are refused to it; run those in your own terminal.
+
 Codex, Gemini CLI and OpenCode cannot show "this needs your OK" in their own window. For them a call Costorah would
 ask about waits for your phone or the local dashboard, like any question, and is refused when nobody answers in time;
 the refusal tells the agent (and you) how to let it through. If the service is not running, their calls are refused.

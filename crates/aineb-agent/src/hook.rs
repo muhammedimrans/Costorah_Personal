@@ -125,10 +125,11 @@ pub fn cursor_output(event: &str, decision: &str, reason: &str) -> Value {
 fn run_cursor(event: &str, input: &[u8]) {
     let cfg = Config::load(&state::state_dir());
     let v: Value = serde_json::from_slice(input).unwrap_or(Value::Null);
-    let Some((pre, norm)) = cursor_normalize(event, &v) else {
+    let Some((pre, mut norm)) = cursor_normalize(event, &v) else {
         eprintln!("unknown cursor hook {event}");
         return;
     };
+    norm["cwd"] = v.get("cwd").or_else(|| v["workspace_roots"].get(0)).cloned().unwrap_or(Value::Null);
     let path = if pre { "/v1/cursor/pre-tool-use" } else { "/v1/cursor/post-tool-use" };
     let body = serde_json::to_vec(&norm).unwrap();
     // long enough for the wait for your phone or the dashboard (config, at most 120 s) and the round trips around it

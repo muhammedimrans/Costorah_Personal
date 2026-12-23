@@ -1,7 +1,8 @@
 # Threat model: audit notes
 
 The product's threat model is [docs/THREAT_MODEL.md](../docs/THREAT_MODEL.md). This page lists only where stage 2 found that
-the code or practice differs from it. It will be extended in later stages.
+the code or practice differed from it at `3fb54c7`. CP-01 and CP-03 to CP-06 have since been fixed on this branch and
+CP-02 partly. It will be extended in later stages.
 
 | What the model relies on | What was found |
 |---|---|
@@ -18,6 +19,7 @@ the code or practice differs from it. It will be extended in later stages.
 
 ## Questions for later stages
 
+- Can a project's settings change the environment of Costorah's own hook (its `env` block)? (stage 3)
 - Could a breached server show one action on the phone and have another one approved? (stage 5)
 - Can two payments at once both fit under one limit? (stage 7)
 - What does the hook decide when the service crashes in the middle of a check? (stage 7)

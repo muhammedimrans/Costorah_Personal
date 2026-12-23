@@ -279,6 +279,12 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     let cursor_dir = c.cursor_hooks.parent().map(|p| p.exists()).unwrap_or(false);
     let claude_dir = c.claude_settings.parent().map(|p| p.exists()).unwrap_or(false);
     out.push(agent_hooks("Claude Code", &c.claude_settings, " hook claude-code ", "claude-code", &c.exe, claude_dir));
+    if claude_dir {
+        let files = crate::guard::Files { claude_settings: c.claude_settings.clone(), cursor_hooks: c.cursor_hooks.clone(), mcp: vec![], agents: c.agents.clone() };
+        for (project, by) in crate::guard::projects_without_hooks(&files) {
+            out.push(fail(format!("Claude Code runs without Costorah in {}: {} switches hooks off", project.display(), by.display()), "take \"disableAllHooks\" out of that file, or start Claude Code there with aineb-run"));
+        }
+    }
     out.push(agent_hooks("Cursor", &c.cursor_hooks, " hook cursor ", "cursor", &c.exe, cursor_dir));
     for (agent, label) in crate::agents::AGENTS {
         out.push(other_agent(agent, label, &c.agents, &c.exe));

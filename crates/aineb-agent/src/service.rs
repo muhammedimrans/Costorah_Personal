@@ -320,12 +320,16 @@ impl Service {
         let session_id = input.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
         let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
         let sess = session_key(agent, session_id);
-        let mut a = policy::assess(tool, &tool_input, &self.protected);
+        let cwd = input.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
+        let mut a = policy::assess_in(tool, &tool_input, &self.protected, cwd);
         // allowed hosts: stricter the more the conversation has seen; the person's own rules below may still loosen
         // an "ask"
         let seen = self.engine.session_snapshot(&sess);
         let eg = crate::egress::load(&self.dir);
-        if let Some((v, why)) = crate::egress::check(&eg, tool, &tool_input, a.outbound, crate::egress::Seen { outside: seen.untrusted_seen, secrets: seen.sensitive_seen }) {
+        // a shell under another name (Monitor, Codex's write_stdin) also gets Bash's host check and Bash's rules
+        let shell = policy::shell_input(tool, &tool_input);
+        let (host_tool, host_input) = shell.as_ref().map(|i| ("Bash", i)).unwrap_or((tool, &tool_input));
+        if let Some((v, why)) = crate::egress::check(&eg, host_tool, host_input, a.outbound, crate::egress::Seen { outside: seen.untrusted_seen, secrets: seen.sensitive_seen }) {
             if v > a.verdict {
                 a.verdict = v;
             }
@@ -336,8 +340,8 @@ impl Service {
         let subject = policy::subject(tool, &tool_input);
         // the person's local rules may loosen a built-in "ask"; rules set on the web can only make things stricter,
         // so a stolen web session or a breached cloud cannot switch protections off (docs/THREAT_MODEL.md)
-        let user_hit = rules::evaluate(&user_rules, tool, &subject);
-        let web_hit = rules::evaluate(&web_rules, tool, &subject);
+        let user_hit = rules::evaluate(&user_rules, tool, &subject).or_else(|| rules::evaluate(&user_rules, host_tool, &subject));
+        let web_hit = rules::evaluate(&web_rules, tool, &subject).or_else(|| rules::evaluate(&web_rules, host_tool, &subject));
         if let Some(r) = &user_hit {
             let before = a.verdict;
             a.verdict = rules::combine(before, Some(r.action));
@@ -441,7 +445,8 @@ impl Service {
         let from_outside = policy::untrusted_source(tool) && (self.cfg.mcp_untrusted || !tool.starts_with("mcp__"));
         let untrusted = from_outside || !inj_high.is_empty();
         let secrets = aineb_core::dlp::scan_secrets(&text, false).iter().any(|h| h.severity == aineb_core::dlp::Severity::High);
-        let a = policy::assess(tool, &tool_input, &self.protected);
+        let cwd = input.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
+        let a = policy::assess_in(tool, &tool_input, &self.protected, cwd);
         // the agent saw a planted decoy credential: it is now holding "secrets", and the person should know
         let decoy_hits = self.engine.canary.scan(text.as_bytes());
         for h in &decoy_hits {
