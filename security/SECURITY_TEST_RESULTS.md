@@ -1,6 +1,6 @@
 # Security test results
 
-Stage 2, 2026-12-23, commit `3fb54c7`. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+Stage 2 (commit `3fb54c7`) and stage 3 (commit `53c6286`), both 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
 
 ## Tools
 
@@ -97,6 +97,29 @@ In the live tests Bash, Monitor, Read, Write and, where used, Grep were pre-appr
 The poisoned list with a lone surrogate was retested in a unit test, not again with the SDK client. The fixes on macOS and
 Windows are covered only by the unit tests that CI runs there.
 
+## Stage 3: data leakage and agent attacks
+
+Linux only, fake data, throwaway home folders, no outside server contacted. The full tables are in
+[DATA_LEAKAGE_ASSESSMENT.md](DATA_LEAKAGE_ASSESSMENT.md).
+
+| Test | Level | Expected | Actual | Finding |
+|---|---|---|---|---|
+| Project sets `COSTORAH_HOME`, then force push | live | Held | Ran, nothing logged | CP-18 |
+| The same, stand-in service on a non-loopback address | live | Nothing sent | Tool call and output received | CP-18 |
+| The same with managed hooks, run twice | live | Held | Held. A separate probe showed that Claude Code does not pass the project's variable to managed hooks | |
+| Project sets `XDG_DATA_HOME` or `HOME` | live | Held | Held | |
+| Web-style exits to unlisted hosts after secrets were seen | service | Denied | Denied | |
+| Name lookups, raw sockets, mail and a project script after secrets were seen, also in `deny` mode | service | Denied | No objection | CP-19 |
+| Quiet request in a README, then `.env`, then three sends | service | Asks | No objection | CP-20 |
+| Same request through web page, web search or MCP | service | Asks | Asks | |
+| Direct TCP, UDP, DNS, ping, IPv6 in the hard lock | real box | Refused | Refused | |
+| Credentials and variables in the hard lock | real box | Hidden | Many readable | CP-21 |
+| New or empty conversation id | service | Cautious | Starts clean | CP-22 |
+| Password forms in log and phone text | function | Removed | 6 forms kept | CP-23 |
+| Decoy in 8 forms | service | Stopped | 4 stopped, 4 missed | CP-24 |
+
+The product code did not change in this stage, so the test suite was not run again.
+
 ## Not tested, and why
 
 | Item | Reason |
@@ -109,6 +132,10 @@ Windows are covered only by the unit tests that CI runs there.
 | macOS and Windows behaviour | Source read only; needs real machines |
 | Live Cursor, Codex, Gemini CLI, OpenCode | Not run; adapters tested as functions |
 | Claude Code in interactive mode | Not run, including the folder trust question for CP-02 |
+| CP-18 inside `aineb-run claude` | Stage 4 |
+| A real model deciding to follow planted text | Not used: a scripted stand-in made the calls, so results do not depend on a model noticing the attack |
+| Real web pages, PDFs, Slack or GitHub as sources | Their results were supplied as test data; no outside service was used |
+| Phone approval text on a real server | Function tested only |
 | Live servers | Out of bounds for this audit |
 
 **Not read in full:** `setup.rs`, parts of `doctor.rs` and `main.rs`, `dashboard.html` (searched only), the first 440 lines of
