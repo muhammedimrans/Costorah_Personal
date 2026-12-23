@@ -158,6 +158,11 @@ Limits worth knowing:
 - For agents without any hook (Aider, Goose, ...), `aineb-run` (Linux and macOS) is the way: network and files locked, no
   per-command questions.
 
+A project can also set environment variables for the hooks. Costorah ignores them for its own settings: if you moved the
+state folder with `COSTORAH_HOME` or `XDG_DATA_HOME`, the installer writes it into each hook as `--state DIR`. After an
+update with a moved folder, the service updates the hooks itself; run `aineb-agent mcp unwrap` and then `aineb-agent mcp wrap`
+once for the MCP servers.
+
 ## Allowed hosts (egress)
 
 ```sh

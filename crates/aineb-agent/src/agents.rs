@@ -28,7 +28,7 @@
 //! Costorah would ask about waits for your phone or the local dashboard as usual (the shared wait), and is refused
 //! when nobody answers, with a reason that says how to let it through.
 
-use crate::install::{read_settings, shell_quote, write_settings, PRE_HOOK_TIMEOUT};
+use crate::install::{launch, launch_args, launch_current, read_settings, shell_quote, write_settings, PRE_HOOK_TIMEOUT};
 use crate::state;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -135,7 +135,7 @@ pub fn with_codex_hooks(mut v: Value, exe: &str) -> Value {
         v = json!({});
     }
     strip_event_hooks(&mut v, "codex", CODEX_EVENTS);
-    let cmd = |ev: &str| format!("{} hook codex {ev}", shell_quote(exe));
+    let cmd = |ev: &str| format!("{} hook codex {ev}", launch(exe));
     push_group(&mut v, "PreToolUse", json!({ "hooks": [{ "type": "command", "command": cmd("pre"), "timeout": CODEX_PRE_TIMEOUT, "statusMessage": "Costorah is checking this" }] }));
     push_group(&mut v, "PostToolUse", json!({ "hooks": [{ "type": "command", "command": cmd("post"), "timeout": 30 }] }));
     v
@@ -152,7 +152,7 @@ pub fn with_gemini_hooks(mut v: Value, exe: &str) -> Value {
         v = json!({});
     }
     strip_event_hooks(&mut v, "gemini", GEMINI_EVENTS);
-    let cmd = |ev: &str| format!("{} hook gemini {ev}", shell_quote(exe));
+    let cmd = |ev: &str| format!("{} hook gemini {ev}", launch(exe));
     push_group(&mut v, "BeforeTool", json!({ "matcher": ".*", "hooks": [{ "name": "costorah-check", "type": "command", "command": cmd("pre"), "timeout": PRE_HOOK_TIMEOUT * 1000, "description": "Costorah checks this tool call" }] }));
     push_group(&mut v, "AfterTool", json!({ "matcher": ".*", "hooks": [{ "name": "costorah-record", "type": "command", "command": cmd("post"), "timeout": 30_000, "description": "Costorah records what the tool returned" }] }));
     v
@@ -169,12 +169,18 @@ fn group_present(v: &Value, ev: &str, agent: &str, which: &str) -> Option<u64> {
     })
 }
 
+/// Every command of ours in this file names the state folder this version would write.
+fn launches_current(v: &Value, agent: &str) -> bool {
+    let Some(events) = v["hooks"].as_object() else { return false };
+    events.values().filter_map(|g| g.as_array()).flatten().filter_map(|g| g["hooks"].as_array()).flatten().filter_map(|h| h["command"].as_str()).filter(|c| is_ours(c, agent)).all(launch_current)
+}
+
 /// Our Codex hooks are in this hooks.json, with the time limit this version sets.
 pub fn has_codex_hooks(v: &Value) -> bool {
     group_present(v, "PreToolUse", "codex", "pre").is_some() && group_present(v, "PostToolUse", "codex", "post").is_some()
 }
 pub fn codex_hooks_current(v: &Value) -> bool {
-    has_codex_hooks(v) && group_present(v, "PreToolUse", "codex", "pre").unwrap_or(0) >= CODEX_PRE_TIMEOUT
+    has_codex_hooks(v) && launches_current(v, "codex") && group_present(v, "PreToolUse", "codex", "pre").unwrap_or(0) >= CODEX_PRE_TIMEOUT
 }
 
 /// Our Gemini hooks are in this settings.json.
@@ -182,7 +188,7 @@ pub fn has_gemini_hooks(v: &Value) -> bool {
     group_present(v, "BeforeTool", "gemini", "pre").is_some() && group_present(v, "AfterTool", "gemini", "post").is_some()
 }
 pub fn gemini_hooks_current(v: &Value) -> bool {
-    has_gemini_hooks(v) && group_present(v, "BeforeTool", "gemini", "pre").unwrap_or(0) >= PRE_HOOK_TIMEOUT * 1000
+    has_gemini_hooks(v) && launches_current(v, "gemini") && group_present(v, "BeforeTool", "gemini", "pre").unwrap_or(0) >= PRE_HOOK_TIMEOUT * 1000
 }
 
 /// Codex's `[features]` switch that turns every hook off (`hooks = false`, or the older `codex_hooks = false`).
@@ -223,7 +229,7 @@ function costorah(event, payload, timeoutMs) {{
     const refuse = (why) => finish({{ decision: "deny", reason: `Costorah ${{why}}, so this tool call was refused. Check it with: aineb-agent doctor` }});
     let child;
     try {{
-      child = spawn(EXE, ["hook", "opencode", event], {{ stdio: ["pipe", "pipe", "ignore"] }});
+      child = spawn(EXE, [{state}"hook", "opencode", event], {{ stdio: ["pipe", "pipe", "ignore"] }});
     }} catch (e) {{
       return refuse(`could not start (${{e}})`);
     }}
@@ -252,6 +258,7 @@ export const Costorah = async ({{ directory }}) => ({{
   }},
 }});
 "#,
+        state = launch_args().iter().map(|a| serde_json::to_string(a).unwrap() + ", ").collect::<String>(),
         pre_ms = OPENCODE_PRE_TIMEOUT_MS
     )
 }
@@ -382,6 +389,7 @@ pub fn hook_programs(agent: &str, p: &Paths) -> Option<Vec<String>> {
             Value::Object(o) => {
                 if let Some(c) = o.get("command").and_then(|c| c.as_str()) {
                     if let Some(i) = c.find(m) {
+                        let i = c[..i].find(" --state ").unwrap_or(i);
                         out.push(crate::doctor::unquote(&c[..i]));
                     }
                 }
@@ -752,11 +760,14 @@ pub fn codex_mcp_rewrite(text: &str, exe: &str, wrap: bool) -> Result<(String, V
         let Some(t) = item.as_table_like_mut() else { continue };
         let Some(cmd) = t.get("command").and_then(|c| c.as_str()).map(String::from) else { continue };
         let args: Vec<String> = t.get("args").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-        let wrapped = cmd.ends_with("aineb-agent") && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
+        let full = args;
+        let args = crate::mcpproxy::own_args(&full).to_vec();
+        let wrapped = crate::mcpproxy::runs_costorah(&cmd) && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
         let (new_cmd, new_args) = match (wrap, wrapped) {
             (true, false) if cmd != exe => {
-                let mut a = vec!["mcp".to_string(), "run".into(), "--name".into(), name.get().to_string(), "--".into(), cmd];
-                a.extend(args);
+                let mut a = launch_args();
+                a.extend(["mcp".to_string(), "run".into(), "--name".into(), name.get().to_string(), "--".into(), cmd]);
+                a.extend(full);
                 (exe.to_string(), a)
             }
             (false, true) => (args[5].clone(), args[6..].to_vec()),
@@ -790,10 +801,11 @@ pub fn opencode_mcp_rewrite(v: &mut Value, exe: &str, wrap: bool) -> Vec<String>
         if cmd.is_empty() {
             continue;
         }
-        let wrapped = cmd[0].ends_with("aineb-agent") && cmd.len() >= 7 && cmd[1] == "mcp" && cmd[2] == "run" && cmd[3] == "--name" && cmd[5] == "--";
+        let args = crate::mcpproxy::own_args(&cmd[1..]);
+        let wrapped = crate::mcpproxy::runs_costorah(&cmd[0]) && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
         let new: Vec<String> = match (wrap, wrapped) {
-            (true, false) if cmd[0] != exe => [exe.to_string(), "mcp".into(), "run".into(), "--name".into(), name.clone(), "--".into()].into_iter().chain(cmd).collect(),
-            (false, true) => cmd[6..].to_vec(),
+            (true, false) if cmd[0] != exe => [exe.to_string()].into_iter().chain(launch_args()).chain(["mcp".into(), "run".into(), "--name".into(), name.clone(), "--".into()]).chain(cmd).collect(),
+            (false, true) => args[5..].to_vec(),
             _ => continue,
         };
         s["command"] = json!(new);

@@ -21,8 +21,8 @@ cat > "$T/state/config.json" <<'R'
 R
 cat > "$T/settings.json" <<S
 {"hooks":{
- "PreToolUse":[{"hooks":[{"type":"command","command":"$B hook claude-code pre","timeout":30,"onFailure":"block"}]}],
- "PostToolUse":[{"hooks":[{"type":"command","command":"$B hook claude-code post","timeout":30}]}]
+ "PreToolUse":[{"hooks":[{"type":"command","command":"$B --state $T/state hook claude-code pre","timeout":30,"onFailure":"block"}]}],
+ "PostToolUse":[{"hooks":[{"type":"command","command":"$B --state $T/state hook claude-code post","timeout":30}]}]
 }}
 S
 "$B" serve > "$T/serve.log" 2>&1 &

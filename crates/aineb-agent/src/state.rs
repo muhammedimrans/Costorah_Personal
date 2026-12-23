@@ -3,7 +3,7 @@
 //!   macOS: ~/Library/Application Support/Costorah
 //!   Linux: $XDG_DATA_HOME/costorah, else ~/.local/share/costorah
 //!   Windows: %LOCALAPPDATA%\Costorah
-//!   override: COSTORAH_HOME
+//!   override: COSTORAH_HOME (the hooks and the MCP proxy ignore it, see `for_agents`)
 //!
 //! Directory mode 0700, files 0600 (Windows: an access list on the folder that lets only its owner and SYSTEM in,
 //! inherited by the files). Files:
@@ -51,20 +51,42 @@ pub fn plain_path(p: PathBuf) -> PathBuf {
     p
 }
 
+static FIXED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Called first by the programs an AI agent starts (the hooks, the MCP proxy). A project's own settings can set
+/// environment variables for them, so where Costorah keeps its state must not come from `COSTORAH_HOME` or
+/// `XDG_DATA_HOME`: it is the folder the installer wrote into the command (`--state DIR`), or the usual one.
+pub fn for_agents(dir: Option<&str>) {
+    let _ = FIXED.set(dir.map(PathBuf::from).unwrap_or_else(usual_dir));
+}
+
 pub fn state_dir() -> PathBuf {
+    if let Some(d) = FIXED.get() {
+        return d.clone();
+    }
     if let Some(d) = std::env::var_os("COSTORAH_HOME") {
         return PathBuf::from(d);
     }
+    match std::env::var_os("XDG_DATA_HOME") {
+        Some(x) if !x.is_empty() && !cfg!(target_os = "macos") && !cfg!(windows) => PathBuf::from(x).join("costorah"),
+        _ => usual_dir(),
+    }
+}
+
+/// The state folder when it is not the usual one, for the commands the installer writes.
+pub fn moved() -> Option<String> {
+    let d = state_dir();
+    (d != usual_dir()).then(|| plain_path(std::path::absolute(&d).unwrap_or(d)).to_string_lossy().into_owned())
+}
+
+fn usual_dir() -> PathBuf {
     if cfg!(target_os = "macos") {
         return home().join("Library/Application Support/Costorah");
     }
     if cfg!(windows) {
         return std::env::var_os("LOCALAPPDATA").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join("AppData").join("Local")).join("Costorah");
     }
-    match std::env::var_os("XDG_DATA_HOME") {
-        Some(x) if !x.is_empty() => PathBuf::from(x).join("costorah"),
-        _ => home().join(".local/share/costorah"),
-    }
+    home().join(".local/share/costorah")
 }
 
 #[cfg(unix)]
@@ -235,8 +257,9 @@ impl Default for Config {
 impl Config {
     pub fn load(dir: &Path) -> Config {
         let mut c: Config = fs::read(dir.join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        // inside the Windows hard lock the box reaches the service only through its proxy (aineb-run sets this)
-        if std::env::var_os("COSTORAH_SANDBOX").is_some() {
+        // inside the Windows hard lock the box reaches the service only through its proxy (aineb-run sets this).
+        // Only there: a project's settings can set these variables too
+        if cfg!(windows) && std::env::var_os("COSTORAH_SANDBOX").is_some() {
             if let Some(a) = std::env::var("COSTORAH_SERVICE_ADDR").ok().filter(|a| a.parse::<std::net::SocketAddr>().map(|s| s.ip().is_loopback()).unwrap_or(false)) {
                 c.listen = a;
             }

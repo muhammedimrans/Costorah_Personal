@@ -22,6 +22,29 @@ pub(crate) fn shell_quote(s: &str) -> String {
     }
 }
 
+/// The start of a shell command that runs Costorah for an AI agent: the program and, when the state folder was moved,
+/// where it is. The environment cannot say that, because a project's settings can change it.
+pub(crate) fn launch(exe: &str) -> String {
+    let mut c = shell_quote(exe);
+    if let Some(d) = state::moved() {
+        c.push_str(&format!(" --state {}", shell_quote(&d)));
+    }
+    c
+}
+
+/// The same as separate arguments, to go before the subcommand.
+pub(crate) fn launch_args() -> Vec<String> {
+    state::moved().map(|d| vec!["--state".to_string(), d]).unwrap_or_default()
+}
+
+/// Does this hook command name the state folder this version would write?
+pub(crate) fn launch_current(line: &str) -> bool {
+    match state::moved() {
+        Some(d) => line.contains(&format!(" --state {} hook ", shell_quote(&d))) || line.contains(&format!(" --state {d} hook ")),
+        None => !line.contains(" --state "),
+    }
+}
+
 /// The longest a question may wait for the person (phone or local dashboard), in seconds.
 pub const MAX_WAIT_SECS: u64 = 120;
 /// Claude Code's time limit for the PreToolUse hook: the longest wait plus room for the round trips. A hook that
@@ -52,9 +75,9 @@ fn ours(h: &Value) -> bool {
 /// PowerShell, whichever Claude Code would pick). Elsewhere: the shell form, as before.
 fn claude_hook(exe: &str, ev: &str, windows: bool) -> Value {
     if windows {
-        json!({ "type": "command", "command": exe, "args": ["hook", "claude-code", ev] })
+        json!({ "type": "command", "command": exe, "args": launch_args().into_iter().chain(["hook", "claude-code", ev].map(String::from)).collect::<Vec<_>>() })
     } else {
-        json!({ "type": "command", "command": format!("{} hook claude-code {ev}", shell_quote(exe)) })
+        json!({ "type": "command", "command": format!("{} hook claude-code {ev}", launch(exe)) })
     }
 }
 
@@ -163,7 +186,7 @@ pub fn with_cursor_hooks(mut v: Value, exe: &str) -> Value {
     o.entry("version").or_insert(json!(1));
     let hooks = o.entry("hooks").or_insert_with(|| json!({}));
     for (ev, arg, before) in CURSOR_EVENTS {
-        let mut h = json!({ "command": format!("{} hook cursor {arg}", shell_quote(exe)) });
+        let mut h = json!({ "command": format!("{} hook cursor {arg}", launch(exe)) });
         if *before {
             h["failClosed"] = json!(true);
         }
