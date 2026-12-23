@@ -13,7 +13,7 @@ since been fixed and merged, and CP-02 partly. It will be extended in later stag
 | The hook talks only to Costorah on this computer | A project's settings could point it elsewhere (CP-18, fixed in PR 46) |
 | A conversation that read outside content is treated more strictly | Only for web and MCP tools; files and shell output count only if the scanner recognises an attack (CP-20) |
 | Data goes only to allowed hosts | Name lookups, raw sockets and similar are not recognised by the hooks (CP-19). The hard lock blocks them, but allowed hosts accept uploads (CP-21) |
-| Hooks are cooperative; the hard lock is the strong control | Agrees with the code. The hard lock is tested in stage 4 |
+| Hooks are cooperative; the hard lock is the strong control | Agrees with the code. Stage 4 confirmed the Linux hard lock is strong; its proxy reaches private addresses (CP-25) |
 
 ## Adversaries to add
 
@@ -23,5 +23,6 @@ since been fixed and merged, and CP-02 partly. It will be extended in later stag
 ## Questions for later stages
 
 - Could a breached server show one action on the phone and have another one approved? (stage 5)
+- Should the hard lock's proxy refuse private and internal addresses, not only loopback and metadata? (CP-25)
 - Can two payments at once both fit under one limit? (stage 7)
 - What does the hook decide when the service crashes in the middle of a check? (stage 7)

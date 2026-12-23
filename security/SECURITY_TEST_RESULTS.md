@@ -1,6 +1,6 @@
 # Security test results
 
-Stage 2 (commit `3fb54c7`) and stage 3 (commit `53c6286`), both 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+Stages 2 (`3fb54c7`), 3 (`53c6286`) and 4 (`798691e`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
 
 ## Tools
 
@@ -136,6 +136,26 @@ The product code did not change during these tests.
 
 Before the fix, project values for `HOME`, `XDG_DATA_HOME` and `LD_PRELOAD` did not change the result in Claude Code. Other agents and Windows were not tested live.
 
+## Stage 4: the hard lock and ways around it
+
+Linux only, live, kernel 6.18 with Landlock fully enforced, fake secrets in throwaway folders. macOS and Windows were
+read in the code. Full results in [OS_ENFORCEMENT_ASSESSMENT.md](OS_ENFORCEMENT_ASSESSMENT.md).
+
+| Test | Level | Expected | Actual | Finding |
+|---|---|---|---|---|
+| Read credential folders, token, secrets inside the box | live | Hidden | Hidden | |
+| Direct TCP / UDP / DNS / metadata out of the box | live | Refused | Unreachable | |
+| Proxy to an unlisted host | live | Refused | Refused | |
+| Proxy address filter on private/internal ranges | unit probe | Refused | No objection | CP-25 |
+| Write a protected settings file that exists; state folder; program | live | Read-only | Read-only | |
+| Write a protected settings file that does not exist yet (Linux) | live | Refused | Written | CP-26 |
+| `unshare`, `mount`, `ptrace`, `TIOCSTI` | live | Refused | Refused (seccomp) | |
+| Private `/proc`, Landlock read scope (`/root`, `/home`) | live | Hidden/denied | Hidden/denied | |
+| Kill switch / add rule / read log via the service (box token) | live | Refused | Refused (403) | |
+| Hard lock asked to run where it cannot enforce | code | Refuses to run | Refuses (exits) | |
+
+The product code did not change in this stage, so the test suite was not run again.
+
 ## Not tested, and why
 
 | Item | Reason |
@@ -152,6 +172,8 @@ Before the fix, project values for `HOME`, `XDG_DATA_HOME` and `LD_PRELOAD` did 
 | A real model deciding to follow planted text | Not used: a scripted stand-in made the calls, so results do not depend on a model noticing the attack |
 | Real web pages, PDFs, Slack or GitHub as sources | Their results were supplied as test data; no outside service was used |
 | Phone approval text on a real server | Function tested only |
+| macOS and Windows hard lock, live | No Mac or Windows machine; read in code, CI runs the unit tests |
+| CP-25 end to end | This cloud container's network refuses private addresses before Costorah's proxy; confirmed from the address function |
 | Live servers | Out of bounds for this audit |
 
 **Not read in full:** `setup.rs`, parts of `doctor.rs` and `main.rs`, `dashboard.html` (searched only), the first 440 lines of
