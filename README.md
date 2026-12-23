@@ -14,12 +14,17 @@
   <a href="#-install"><b>Install</b></a> ·
   <a href="#-how-it-works"><b>How it works</b></a> ·
   <a href="#-what-it-protects-you-from"><b>What it catches</b></a> ·
+  <a href="#-security"><b>Security</b></a> ·
   <a href="docs/GUIDE.md"><b>Full guide</b></a> ·
   <a href="https://personal.costorah.com"><b>Website</b></a>
 </p>
 
+> [!IMPORTANT]
+> **The current version is v0.1.1, a security update.** Version 0.1.0 has none of its fixes. If `aineb-agent version`
+> says 0.1.0, [update now](#-update).
+
 > [!NOTE]
-> **Early release (v0.1.1).** It is tested end to end on Linux with Claude Code. The macOS and Windows builds pass
+> **Early release.** It is tested end to end on Linux with Claude Code. The macOS and Windows builds pass
 > every test in CI but have not yet been tried on real Macs and Windows PCs. See [Platform status](#-platform-status).
 
 ## 🤔 What is Costorah Personal?
@@ -38,7 +43,7 @@ tool, Costorah looks at what it is about to do and gives one of three answers:
 | 🔴 | **Block** | Dangerous steps never run, and the agent is told why | `rm -rf ~` |
 
 Every answer is written to a signed, tamper-evident log, so you can always see what your agents did while you were
-away. And it all happens **on your own laptop**: your code, prompts and files never leave your computer.
+away. The decision is made **on your own laptop**, and Costorah never uploads your code, prompts or files.
 
 ## 🔍 How it works
 
@@ -51,7 +56,8 @@ away. And it all happens **on your own laptop**: your code, prompts and files ne
    - **Kill switch:** if you pressed it, nothing runs at all.
    - **Rules:** built-in rules for deletes, force pushes, secrets, payments and unknown web hosts, plus your own rules.
    - **What the session has read:** once an agent has read a web page or an MCP tool result (which could hide
-     planted instructions), or seen a secret, Costorah gets stricter for the rest of that session.
+     planted instructions), or seen a secret, Costorah gets stricter for the rest of that session. Files and command
+     output count only when the text looks like a known attack.
 3. **It answers Allow, Ask or Block**, and writes the answer to the log.
 
 <p align="center">
@@ -74,9 +80,9 @@ When Costorah has no objection, your agent's own permission prompts stay in char
 | The worry | What Costorah does |
 |---|---|
 | 💥 The agent runs something destructive (`rm -rf ~`, a force push, dropping a database) | Blocks the worst outright and asks you about the rest |
-| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files leaving the machine |
+| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files in web requests and uploads ([some other ways out are missed](#-security)) |
 | 🕵️ A web page or tool output hijacks it (prompt injection) | Marks the session; from then on risky actions need your OK |
-| 💳 It spends money | Payment APIs and money-moving MCP tools need your OK, or stay inside the limits you set |
+| 💳 It spends money | Payment APIs and money-moving MCP tools need your OK. You can set limits, but don't rely on them as a safety control yet |
 | 🔌 An MCP server changes a tool after you trusted it | The changed tool is held back until you approve it |
 | 🌐 It sends data to a site you never use | Once it has read outside content, hosts not on your allowed list need your OK; once it has seen secrets, they are refused |
 | 🪤 Something goes after your credentials | Optional decoy keys ("canaries"): if an agent sends one anywhere, that conversation is stopped |
@@ -94,7 +100,8 @@ beta, sign-up may ask for an invite code). You sign in with a **passkey**, so th
 
 - 🔔 **Instant alerts.** When an agent needs your OK, your phone gets a notification.
 - 🔏 **Signed answers.** Approving asks for your passkey. Your laptop checks that signature itself, and it only trusts
-  passkeys you have confirmed on that laptop, so a broken-into cloud cannot approve anything for you.
+  passkeys you have confirmed on that laptop, so a broken-into cloud cannot sign for you. It could still show you a
+  different action from the one you sign, so approve the riskiest steps on the laptop.
 - 🛑 **Remote kill switch.** One tap stops every agent on all your connected laptops. Turning them back on needs your
   passkey.
 - 💻 **No phone? No problem.** The local dashboard (`aineb-agent dashboard`) shows the same questions, with Approve,
@@ -108,7 +115,8 @@ beta, sign-up may ask for an invite code). You sign in with a **passkey**, so th
 
 Costorah is **local-first**. The decision is made by the `aineb-agent` service on your own machine, which only
 listens on your own computer (127.0.0.1). Everything works without an account. Rules you set on the web are signed by
-the cloud, checked on the laptop, and can only make Costorah stricter, never looser.
+the cloud, checked on the laptop, and can never lift a block or a question. Spending limits set on the web are the
+exception: a payment inside a limit goes through without a question.
 
 ## 🚀 Install
 
@@ -144,6 +152,19 @@ npx costorah
 > `aineb-agent setup` explains each step and asks before doing it, with the safe answer as the default. Pressing
 > Enter all the way through gives a working install. It connects your agents, starts the background service and can
 > link your phone.
+
+### 🔄 Update
+
+```sh
+aineb-agent update                              # Homebrew: brew upgrade costorah · .deb: install the new file
+systemctl --user restart costorah-agent         # Linux
+launchctl kickstart -k gui/$(id -u)/com.costorah.agent   # macOS
+aineb-agent version                             # should say 0.1.1 or later
+```
+
+**Restart the service, or the old version keeps deciding.** On Windows, or if you are not sure, restart the computer. If
+you use `aineb-agent hardlock enable`, run it again. Your rules, log and settings are kept. What changed is in the
+[v0.1.1 release notes](docs/releases/v0.1.1.md).
 
 Prefer to build it yourself? With Rust installed: `cargo build --release`, then `./target/release/aineb-agent setup`.
 The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
@@ -188,10 +209,43 @@ by the operating system itself:
 | **Built on** | namespaces + Landlock | Seatbelt (the sandbox agent vendors use) | Microsoft Execution Container |
 | **Network** | only through Costorah's proxy, to allowed hosts | only through Costorah's proxy | only through Costorah's proxy |
 | **Secrets** (`~/.ssh`, `~/.aws`, ...) | hidden | unreadable | unreadable |
+| **Tested** | attacked live; every escape tried was refused | CI only | CI only |
 | **Agent and Costorah settings** | read-only | read-only | read-only |
 
 On Ubuntu 23.10 and later, run `aineb-agent hardlock enable` once (setup offers it). See the
 [full guide](docs/GUIDE.md#hard-lock-aineb-run-linux-and-macos) for exactly what each box does and does not cover.
+
+## 🔐 Security
+
+In December 2026 we audited Costorah ourselves, in eight stages, and published every finding. Nobody outside the project
+has reviewed it yet.
+
+| | High | Medium | Low | Note | Total |
+|---|---|---|---|---|---|
+| Found (none critical) | 9 | 26 | 13 | 1 | **49** |
+| Fixed in v0.1.1 | 8 | 5 | 0 | 0 | **13** |
+| Partly fixed | 1 | 0 | 0 | 0 | **1** |
+| Still open | 0 | 21 | 13 | 1 | **35** |
+
+| What we tested | Result |
+|---|---|
+| **Hard-coded secrets** (Gitleaks, all branches and history) | No real one. 2 alerts, both made-up examples |
+| **Vulnerable dependencies** (Trivy, cargo-audit, cargo-deny) | Trivy found none; 3 cargo-audit notices reviewed and accepted |
+| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and uploads to allowed hosts are not |
+| **Misled agents and hostile projects** | 8 high findings: 7 fixed, 1 partly |
+| **Hard lock** (Linux) | Every escape tried was refused. Some logins stay readable inside |
+| **Approvals and signatures** | Forged, changed and replayed ones were refused |
+| **Server** (a local copy, with OWASP ZAP) | No way into another account and no SQL injection found |
+| **The published v0.1.1 for Linux** | Stops the 7 attacks that v0.1.0 let through |
+
+**The gaps that matter most:** `claude -p` in a folder Claude Code does not know can run without Costorah if the project
+switches hooks off ([managed hooks](docs/GUIDE.md#when-a-project-switches-hooks-off) close this), spending limits can be
+passed, some password forms stay in the log and in phone questions, and quiet instructions in files are not noticed. For
+work that matters, use `aineb-run`, and keep production keys and real payment tools away.
+
+More: [security page](https://personal.costorah.com/security) · [final report](security/PRE_BETA_SECURITY_AUDIT.md) ·
+[all findings](security/VULNERABILITY_REGISTER.md) · [every test](security/SECURITY_TEST_RESULTS.md). To report a
+problem, see [CONTRIBUTING.md](CONTRIBUTING.md#security-problems).
 
 ## 💻 Platform status
 
@@ -210,8 +264,8 @@ Better to know the limits up front:
   is not stopped by the rules, unless the agent was started in the hard lock (`aineb-run`).
 - **HTTPS traffic is not inspected.**
 - **System-wide protection on macOS** (Costorah Guard) needs Apple entitlements and is not released yet.
-- **Codex CLI, Gemini CLI and OpenCode** have not yet been tried in live sessions, and their hooks are untested on
-  Windows.
+- **Cursor, Codex CLI and OpenCode** have not been tested in live sessions, and Gemini CLI only for one attack. Their hooks
+  are untested on Windows.
 
 ## 📚 Learn more
 
@@ -221,7 +275,8 @@ Better to know the limits up front:
 | 🏗️ [**Architecture**](docs/ARCHITECTURE.md) | How the pieces fit together |
 | 🎯 [**Threat model**](docs/THREAT_MODEL.md) | What Costorah defends against, and what it doesn't |
 | 🌐 [**Website**](https://personal.costorah.com) | How it works, the technology and a walk-through of a session |
-| 🔐 [**Privacy**](docs/legal/PRIVACY.md) · [**Terms**](docs/legal/TERMS.md) | For the optional cloud account |
+| 🔐 [**Security audit**](security/PRE_BETA_SECURITY_AUDIT.md) | What was tested, fixed and is still open |
+| 📄 [**Privacy**](docs/legal/PRIVACY.md) · [**Terms**](docs/legal/TERMS.md) | Drafts for the optional cloud account, not final yet |
 
 ## 🗂️ What's in this repository
 
@@ -233,6 +288,7 @@ Better to know the limits up front:
 | [`packaging`](packaging) | Installers and packages: npm, Homebrew, `.deb`, Linux AppArmor profile, macOS extensions |
 | [`site`](site) | The public website, [personal.costorah.com](https://personal.costorah.com) |
 | [`docs`](docs) | The full guide, architecture, threat model and release steps |
+| [`security`](security) | The security audit: reports, findings and test results |
 
 ## 💬 Help shape the beta
 

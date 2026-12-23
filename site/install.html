@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install · Costorah Personal</title>
-  <meta name="description" content="Install Costorah Personal on macOS or Linux, connect Claude Code, Cursor, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
+  <meta name="description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
   <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Install · Costorah Personal">
-  <meta property="og:description" content="Install Costorah Personal on macOS or Linux, connect Claude Code, Cursor, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
+  <meta property="og:description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -28,6 +28,7 @@
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/install" aria-current="page">Install</a>
       <a href="/docs">Docs</a>
     </nav>
@@ -68,7 +69,7 @@
 
   <section class="wrap block-title" id="laptop">
     <h2 class="section-title">On your laptop</h2>
-    <p class="muted">macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything.</p>
+    <p class="muted">macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything. It has been tested live on Linux; the macOS and Windows versions pass the automatic tests but have not been tried on real machines yet.</p>
   </section>
   <section class="wrap grid g-wide">
     <div class="card">
@@ -79,9 +80,11 @@
 <pre class="code" tabindex="0"><code>brew install muhammedimrans/costorah/costorah</code></pre>
           On Windows, in PowerShell:
 <pre class="code" tabindex="0"><code>irm https://personal.costorah.com/install.ps1 | iex</code></pre>
-          Or anywhere, if you have Node.js (Claude Code users do):
+          Or anywhere, if you have Node.js 18 or later:
 <pre class="code" tabindex="0"><code>npx costorah</code></pre>
           Setup finds Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
+        <li><strong>Check the version.</strong> It should say 0.1.1 or later. Version 0.1.0 misses important security fixes; if you have it, <a href="/security#update">update it</a>.
+<pre class="code" tabindex="0"><code>aineb-agent version</code></pre></li>
         <li><strong>Using Codex CLI?</strong> Codex runs a new hook only after you trust it: open Codex, type <code>/hooks</code> and trust Costorah's two hooks. Gemini CLI needs version 0.26 or later; OpenCode loads Costorah's plugin when it starts. Codex, Gemini CLI and OpenCode can't ask you in their own window, so a call Costorah would ask about waits for your phone or the dashboard and is refused if nobody answers.
 <pre class="code" tabindex="0"><code>aineb-agent install codex      # or: gemini, opencode</code></pre></li>
         <li><strong>Your rules, from the terminal.</strong> <code>aineb-agent rules</code> lists them and where the file is; <code>aineb-agent check</code> shows how Costorah would answer a command without running it.
@@ -89,7 +92,7 @@
 aineb-agent check 'git push --force origin main'</code></pre></li>
         <li><strong>Check the install any time.</strong> It says how to fix what it finds.
 <pre class="code" tabindex="0"><code>aineb-agent doctor</code></pre></li>
-        <li><strong>Before the first release is out,</strong> build it with Rust instead (a recent stable toolchain from rustup), then run the same setup:
+        <li><strong>Rather build it yourself?</strong> Use Rust (a recent stable toolchain from rustup), then run the same setup:
 <pre class="code" tabindex="0"><code>git clone https://github.com/muhammedimrans/Costorah_Personal
 cd Costorah_Personal
 cargo build --release
@@ -129,7 +132,9 @@ cargo build --release
       <h3>Good to know</h3>
       <ul class="list on-dark">
         <li>On an iPhone, add the page to your Home Screen first (Share, then Add to Home Screen), then open it from there.</li>
-        <li>Add a second passkey. There is no account recovery yet.</li>
+        <li>Save the ten recovery codes you get at sign-up. With one of them and a code sent to your e-mail, you can get back in after losing every passkey.</li>
+        <li>Lost a device? Remove its passkey under Account and plan. That signs out your other browsers too.</li>
+        <li>A passkey you add later can approve on a laptop only after you confirm it there: <code>aineb-agent approvers</code>.</li>
         <li>If neither your phone nor the local dashboard answers in 60 seconds, your agent's own prompt asks (Codex, Gemini CLI and OpenCode refuse the step instead). Change that with <code>phone_wait_secs</code> in <code>config.json</code>.</li>
         <li><code>aineb-agent logout</code> disconnects the laptop. Local protection stays on.</li>
       </ul>
@@ -147,11 +152,11 @@ cargo build --release
 <pre class="code" tabindex="0"><code>COSTORAH_CLOUD_ORIGIN=https://cloud.example.com \
 COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
   cargo run --release -p costorah-cloud</code></pre>
-      <p class="small muted">It listens on <code>127.0.0.1:8787</code>. Sign-up is open unless you set <code>COSTORAH_SIGNUP=invite</code> or <code>closed</code>. All settings are in the <a href="https://github.com/muhammedimrans/Costorah_Personal#readme">README</a>.</p>
+      <p class="small muted">It listens on <code>127.0.0.1:8787</code>. Sign-up is open unless you set <code>COSTORAH_SIGNUP=invite</code> or <code>closed</code>. All settings are in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#costorah-cloud-optional">full guide</a>.</p>
     </div>
     <div class="card">
       <h3>On Google Cloud</h3>
-      <p class="muted">A script for Google Cloud Shell sets up one small VM with nginx, a Let's Encrypt certificate and mail for sign-up codes. It's meant for testing and the private beta, not production.</p>
+      <p class="muted">A script for Google Cloud Shell sets up one small VM with nginx, a Let's Encrypt certificate and mail for sign-up codes. It's meant for testing and a small beta, not production.</p>
 <pre class="code" tabindex="0"><code>deploy/gcp/deploy.sh</code></pre>
       <p class="small muted">It asks before creating anything Google bills for. <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/deploy/gcp/README.md">Read the guide</a></p>
     </div>
@@ -166,8 +171,13 @@ COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
     <div class="card"><h3>Check the record</h3><p class="muted"><code>aineb-agent audit verify</code> checks every entry and signature in the log.</p></div>
     <div class="card"><h3>It asked for nothing</h3><p class="muted"><code>aineb-agent false-alarm last</code> marks the last question as not needed. It stays on your laptop.</p></div>
     <div class="card"><h3>A tool changed</h3><p class="muted"><code>aineb-agent mcp pins</code> shows changed MCP tools; <code>mcp approve SERVER TOOL</code> accepts the change.</p></div>
-    <div class="card"><h3>Updates</h3><p class="muted"><code>aineb-agent update --check</code> looks for a newer signed release once releases start.</p></div>
+    <div class="card"><h3>Updates</h3><p class="muted"><code>aineb-agent update</code> installs the newest signed release; add <code>--check</code> to only look. Then <a href="/security#update">restart the service</a>, or the old version keeps deciding.</p></div>
   </section>
+  <section class="wrap grid g2">
+    <div class="card lime"><h3>For work that matters, use the hard lock</h3><p><code>aineb-run claude</code> starts the agent in a box made by the operating system. Its only way out is Costorah's proxy to your allowed hosts. Linux and macOS; on Windows it needs Windows 11 24H2 or later. On Ubuntu 23.10 and later, run <code>aineb-agent hardlock enable</code> once.</p></div>
+    <div class="card"><h3>Windows may warn you</h3><p class="muted">The Windows program is not code-signed yet, so SmartScreen or Defender may warn when you download it in a browser. The install command checks our own signature on it.</p></div>
+  </section>
+
   <section class="wrap block">
     <div class="card dark cta-row">
       <div>
@@ -183,13 +193,14 @@ COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
   <div class="card foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
-      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta for macOS and Linux.</p>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
     </div>
     <div>
       <p class="foot-h">Product</p>
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/login">Log in</a>
     </div>
     <div>

@@ -28,6 +28,7 @@
       <a href="/how-it-works" aria-current="page">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/install">Install</a>
       <a href="/docs">Docs</a>
     </nav>
@@ -92,14 +93,14 @@
         <ul class="subs">
           <li><p>Built-in blocks</p><p>Deleting your home folder, formatting a disk, sending a credential file or an API key over the network.</p></li>
           <li><p>Built-in asks</p><p>Force pushes, <code>git reset --hard</code>, <code>sudo</code>, publishing a package, running a script straight from the internet, payments.</p></li>
-          <li><p>Your own rules</p><p><code>rules.json</code> and the rules you set on the web. Rules from the web can only make things stricter.</p></li>
-          <li><p>Spending limits</p><p><code>limits.json</code> sets a limit per payment and per day for payment tools.</p></li>
+          <li><p>Your own rules</p><p><code>rules.json</code> and the rules you set on the web. Rules from the web can never lift a block or a question.</p></li>
+          <li><p>Spending limits</p><p><code>limits.json</code> sets a limit per payment and per day for payment tools. Payments inside a limit go through without a question. <a href="/security#open">Known gaps</a> mean you should not rely on limits alone yet.</p></li>
         </ul>
       </div>
       <div class="card">
         <div class="stepcard-head"><span class="badge">3</span><div><h3>What has this session read?</h3><p>Could something it read be steering it?</p></div></div>
         <ul class="subs">
-          <li><p>Outside content</p><p>After a web page or an MCP tool result, deletes, payments and other actions that can't be undone need your OK.</p></li>
+          <li><p>Outside content</p><p>After a web page or an MCP tool result, deletes, payments and other actions that can't be undone need your OK. Files and command output count only when the text looks like a known attack.</p></li>
           <li><p>Outside content and secrets</p><p>If the session has also seen secrets, anything that can send data out needs your OK.</p></li>
           <li><p>It never goes down</p><p>The mark stays for the whole session and survives a restart of the service.</p></li>
           <li><p>Planted instructions</p><p>Text that looks like instructions for an AI gets a security note attached, so the agent is warned too.</p></li>
@@ -111,7 +112,7 @@
           <li><p>Your phone first</p><p>If you have an account, your phone asks you to approve with your passkey. The laptop checks the signature.</p></li>
           <li><p>Then the agent's prompt</p><p>No answer in a minute, or no account? Your agent's own permission prompt asks, as before.</p></li>
           <li><p>The record</p><p>Every decision goes into a hash-chained log, with checkpoints signed by your laptop's own key.</p></li>
-          <li><p>Check it</p><p><code>aineb-agent audit verify</code> tells you if anything in the record was changed.</p></li>
+          <li><p>Check it</p><p><code>aineb-agent audit verify</code> tells you if a record was changed. It needs the signed checkpoints next to the log: with that file deleted, a change can go unnoticed.</p></li>
         </ul>
       </div>
   </section>
@@ -134,7 +135,7 @@
     </div>
     <div class="card">
       <h3>Costorah isn't running</h3>
-      <p class="muted">The hook doesn't wave things through. It asks you, and tells you to start the service. You can make it block instead.</p>
+      <p class="muted">What Costorah always blocks stays blocked, and so does everything while the kill switch is on. For the rest, Claude Code and Cursor ask you; Codex CLI, Gemini CLI and OpenCode refuse. You can make it always block.</p>
     </div>
     <div class="card">
       <h3>No internet, or the cloud is down</h3>
@@ -149,7 +150,7 @@
   <section class="wrap grid g4">
     <div class="card">
       <h3>Going around the hooks</h3>
-      <p class="muted">Costorah refuses an agent's attempts to stop it, edit its files or change the hook settings. A program that deliberately skips the hooks is not stopped, unless the agent runs in the Linux hard lock.</p>
+      <p class="muted">Costorah refuses an agent's attempts to stop it, edit its files or change the hook settings. A program that deliberately skips the hooks is not stopped, unless the agent runs in the hard lock.</p>
     </div>
     <div class="card">
       <h3>HTTPS traffic</h3>
@@ -157,23 +158,27 @@
     </div>
     <div class="card">
       <h3>A hard lock</h3>
-      <p class="muted">On Linux, <code>aineb-run</code> starts the agent in a box: its only way out is Costorah's proxy to your allowed hosts, and its settings are read-only. On macOS the same needs Apple's approval and isn't available yet.</p>
+      <p class="muted">On Linux, <code>aineb-run</code> starts the agent in a box: its only way out is Costorah's proxy to your allowed hosts, and its settings are read-only. It held against every escape we tried. macOS and Windows 11 24H2 have a hard lock too, but it hasn't been tried on real machines. It only covers agents you start with it.</p>
     </div>
     <div class="card">
-      <h3>Windows and account recovery</h3>
-      <p class="muted">Windows comes after the beta. There is no account recovery yet, so add a second passkey.</p>
+      <h3>Projects that switch hooks off</h3>
+      <p class="muted">Costorah switches them back on in projects Claude Code knows. <code>claude -p</code> in a folder it does not know can still run without Costorah. <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">Managed hooks</a> close that gap.</p>
     </div>
+  </section>
+
+  <section class="wrap block">
+    <p class="links"><a href="/security">What we tested, what we fixed and what is still open</a></p>
   </section>
 
   <section class="wrap grid g2">
     <div class="card dark">
-      <h2>A record you can prove</h2>
+      <h2>A record you can check</h2>
       <p class="muted-on-dark">Every decision, with the reason, in a log on your laptop. Each entry is chained to the one before, and checkpoints are signed with your laptop's key.</p>
       <div class="btns"><a class="btn btn-lime" href="/docs#commands">See the commands</a></div>
     </div>
     <div class="card lime">
       <h2>Try it on your laptop</h2>
-      <p>No account needed. Build it, connect your agent, and keep working as usual.</p>
+      <p>No account needed. Install it, connect your agent, and keep working as usual.</p>
       <div class="btns"><a class="btn btn-dark" href="/install">Install it</a></div>
     </div>
   </section>
@@ -183,13 +188,14 @@
   <div class="card foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
-      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta for macOS and Linux.</p>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
     </div>
     <div>
       <p class="foot-h">Product</p>
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/login">Log in</a>
     </div>
     <div>

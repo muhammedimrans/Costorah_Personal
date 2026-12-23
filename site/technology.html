@@ -28,6 +28,7 @@
       <a href="/how-it-works">How it works</a>
       <a href="/technology" aria-current="page">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/install">Install</a>
       <a href="/docs">Docs</a>
     </nav>
@@ -50,7 +51,7 @@
       <div>
         <h2>The cloud can't approve for you</h2>
         <p class="muted">When you approve from your phone, the answer is signed by your passkey over the exact action. Your laptop checks that signature itself.</p>
-        <p class="muted">The cloud only carries the request and the answer. It can't forge a yes, and it never sees your code or your files, only a short summary of the action with known secrets removed.</p>
+        <p class="muted">The cloud only carries the request and the answer. It can't sign a yes, and it never gets your files, only a short summary of the action with known key formats removed. One limit: a broken-into cloud could show you a different action from the one you sign, so approve the riskiest steps on the laptop.</p>
         <a class="more" href="/follow-a-session">See it in a session</a>
       </div>
       <svg viewBox="0 0 520 330" role="img" aria-labelledby="dg-t dg-d">
@@ -89,7 +90,7 @@
         <ul class="list">
           <li><code>aineb-agent serve</code> listens on <code>127.0.0.1:7460</code> only</li>
           <li>Hooks prove themselves with a token in a file only you can read (mode 0600), compared in constant time</li>
-          <li>Starts with your login through launchd on macOS or systemd on Linux</li>
+          <li>Starts with your login through launchd on macOS, systemd on Linux or Task Scheduler on Windows</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>bas_tests.rs</code> A4: a request without the local token is refused.</p>
       </div>
@@ -100,7 +101,7 @@
         <ul class="list">
           <li>Regular expressions over the command, including pipes and <code>sudo</code></li>
           <li>Three answers: no objection, ask, block. The strictest answer wins</li>
-          <li><code>rules.json</code> on the laptop, plus signed rules from the web that can only make things stricter</li>
+          <li><code>rules.json</code> on the laptop, plus signed rules from the web that can never lift a block or a question</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>corpus_tests.rs</code>: 132 real commands, 89 pass quietly, 27 ask, 16 are blocked.</p>
       </div>
@@ -110,6 +111,7 @@
         <h4>Under the hood</h4>
         <ul class="list">
           <li>A per-session mark that only goes up and is saved to disk, so a restart doesn't clear it</li>
+          <li>Web pages and MCP results always count as outside content; files and command output only when the scan finds something</li>
           <li>Outside content plus secrets: anything outbound needs your OK</li>
           <li>A scan for planted instructions, also in percent-encoded and base64 text</li>
           <li>Planted canary strings: if one leaves, the session is quarantined</li>
@@ -118,14 +120,14 @@
       </div>
       <div class="card">
         <h3>Secrets stay on the machine</h3>
-        <p class="muted">Known API key formats, <code>.env</code> files, SSH keys and cloud credentials are not allowed to leave through a command.</p>
+        <p class="muted">Known API key formats, <code>.env</code> files, SSH keys and cloud credentials are stopped when a command tries to send them to the web.</p>
         <h4>Under the hood</h4>
         <ul class="list">
-          <li>Outbound scan of commands that talk to the network</li>
+          <li>Outbound scan of web requests, uploads and similar commands. <a href="/security#open">Name lookups and raw connections are not recognised yet</a></li>
           <li>Sending a credential file or your environment variables is blocked; reading a credential file asks</li>
           <li>Known secret formats are replaced with <code>[REDACTED:…]</code> before an approval summary goes to your phone</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: secrets never reach the approval summary.</p>
+        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: known key formats never reach the approval summary. Some password forms still can.</p>
       </div>
       <div class="card">
         <h3>MCP tools are pinned</h3>
@@ -146,6 +148,7 @@
           <li>Reads the amount and currency from the tool call</li>
           <li>Daily totals kept on the laptop</li>
           <li>Limits from the web apply together with your local ones</li>
+          <li>Not a safety control yet: the audit found <a href="/security#open">ways past the limits</a></li>
         </ul>
         <p class="muted">An example <code>limits.json</code>. Stripe sends amounts in cents, so <code>minor_units</code> tells Costorah to divide by 100.</p>
         <pre class="code" tabindex="0"><code>{ "limits": [ { "tool": "mcp__stripe__*",
@@ -161,6 +164,7 @@
           <li>A WebAuthn passkey signs the laptop, the request and a hash of the exact action</li>
           <li>The laptop verifies that signature with P-256 before the call runs</li>
           <li>Web Push with no content in it: the phone fetches the details after you sign in</li>
+          <li>A passkey added later counts only after you confirm it on the laptop (<code>aineb-agent approvers</code>)</li>
           <li>No answer in a minute: your agent's own prompt asks (Codex, Gemini CLI and OpenCode refuse the step instead)</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/flow.rs</code>: phone approvals and the remote kill switch, end to end.</p>
@@ -171,6 +175,7 @@
         <h4>Under the hood</h4>
         <ul class="list">
           <li>Checked first, before any rule</li>
+          <li>Holds with the service stopped and with a full disk, since v0.1.1</li>
           <li>Remote kill signals are signed with the cloud's key, which the laptop pinned when you connected it</li>
           <li>Switching it back on from the phone needs your passkey</li>
         </ul>
@@ -178,11 +183,11 @@
       </div>
       <div class="card">
         <h3>A record you can check</h3>
-        <p class="muted">Every decision is written down with its reason. You can prove later that nobody changed it.</p>
+        <p class="muted">Every decision is written down with its reason. You can check later whether a record was changed.</p>
         <h4>Under the hood</h4>
         <ul class="list">
-          <li>SQLite log on your laptop, each entry chained to the last with HMAC-SHA256</li>
-          <li>Checkpoints signed with your laptop's Ed25519 key</li>
+          <li>SQLite log on your laptop, each entry chained to the last with SHA-256, and its text protected with HMAC-SHA256</li>
+          <li>Checkpoints every 32 entries, signed with your laptop's Ed25519 key. Changes to the newest entries, or with the checkpoint file deleted, can go unnoticed</li>
           <li><code>aineb-agent audit verify</code> checks the whole chain</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: every decision lands in a log that verifies.</p>
@@ -194,6 +199,7 @@
         <ul class="list">
           <li>E-mail codes are stored hashed, allow 5 guesses and expire in 15 minutes</li>
           <li>Device login is bound to the laptop's key, and the page shows its fingerprint so you can compare</li>
+          <li>Lost a device? Remove its passkey, which also signs out your other browsers. Ten recovery codes get you back in</li>
           <li>Rules and kill signals from the cloud are signed, and their version can only go up</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/bas.rs</code>: guessing codes, replayed and tampered requests, cross-account access, invite abuse.</p>
@@ -209,17 +215,29 @@
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>update.rs</code>: only the release key counts, and the release scripts make signatures the code accepts.</p>
       </div>
-      <div class="card dark">
-        <h3>Attacked by us first</h3>
-        <p class="muted">Before each release we attack our own build the way an agent or an outsider would. An outside test hasn't been done yet.</p>
+      <div class="card">
+        <h3>The hard lock</h3>
+        <p class="muted">Hooks only see what an agent reports. <code>aineb-run</code> starts the agent in a box made by the operating system.</p>
         <h4>Under the hood</h4>
         <ul class="list">
-          <li>Breach and attack simulation tests for the laptop and the cloud</li>
-          <li>Supply-chain checks on dependencies in every CI run</li>
-          <li>Known gap kept as an ignored test: a script written earlier and run later</li>
-          <li>Still to do: a live Claude Code run, a Cursor check, live Codex CLI, Gemini CLI and OpenCode runs, and an outside penetration test</li>
+          <li>Linux: namespaces, Landlock and a system-call filter. macOS: Seatbelt. Windows 11 24H2 or later: Microsoft Execution Container</li>
+          <li>The only way out is Costorah's proxy, to your allowed hosts</li>
+          <li>SSH and AWS keys are hidden, and Costorah's settings can't be changed from inside</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> Runs on Ubuntu and macOS for every change.</p>
+        <p class="tested"><strong>Tested.</strong> <code>tests/hard_lock.rs</code>, <code>seatbelt_box.rs</code> and <code>mxc_box.rs</code>. Attacked live on Linux only.</p>
+      </div>
+  </section>
+
+  <section class="wrap block">
+      <div class="card dark">
+        <h3>Attacked by us first</h3>
+        <p class="muted-on-dark">In December 2026 we attacked Costorah the way a misled agent, a hostile project or an outsider would. An outside review hasn't been done yet.</p>
+        <ul class="list on-dark">
+          <li>Attack tests for the laptop and the cloud, and supply-chain checks on dependencies, run on every change</li>
+          <li>Known gap kept as an ignored test: a script written earlier and run later</li>
+          <li>Still to do: real Macs and Windows PCs, live Cursor, Codex CLI and OpenCode sessions, and an outside penetration test</li>
+        </ul>
+        <div class="btns"><a class="btn btn-lime" href="/security">Results of the audit</a></div>
       </div>
   </section>
 
@@ -228,7 +246,7 @@
       <h2>Built on open standards</h2>
       <ul class="tags">
         <li>Rust</li><li>Ed25519</li><li>P-256</li><li>SHA-256</li><li>HMAC-SHA256</li><li>WebAuthn passkeys</li>
-        <li>Web Push</li><li>Model Context Protocol</li><li>Claude Code hooks</li><li>Cursor hooks</li><li>Codex CLI hooks</li><li>Gemini CLI hooks</li><li>OpenCode plugins</li><li>SQLite</li><li>launchd</li><li>systemd</li>
+        <li>Web Push</li><li>Model Context Protocol</li><li>Claude Code hooks</li><li>Cursor hooks</li><li>Codex CLI hooks</li><li>Gemini CLI hooks</li><li>OpenCode plugins</li><li>SQLite</li><li>launchd</li><li>systemd</li><li>Landlock</li><li>Seatbelt</li>
       </ul>
       <p class="links"><a href="https://github.com/muhammedimrans/Costorah_Personal">Read the source</a><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/LICENSE">Licence: PolyForm Strict</a><a href="/docs#tested">Everything that's tested</a></p>
     </div>
@@ -239,13 +257,14 @@
   <div class="card foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
-      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta for macOS and Linux.</p>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
     </div>
     <div>
       <p class="foot-h">Product</p>
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/login">Log in</a>
     </div>
     <div>

@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security · Costorah Personal</title>
+  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What we fixed in v0.1.1, and what is still open.">
+  <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Security · Costorah Personal">
+  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What we fixed in v0.1.1, and what is still open.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap">
+  <div class="bar">
+    <a class="brand" href="/" aria-label="Costorah Personal home">
+      <img src="/logo.svg" alt="" width="34" height="34">
+      <span>Costorah <span class="brand-sub">Personal</span></span>
+    </a>
+    <nav aria-label="Main">
+      <a href="/how-it-works">How it works</a>
+      <a href="/technology">Technology</a>
+      <a href="/follow-a-session">Follow a session</a>
+      <a href="/security" aria-current="page">Security</a>
+      <a href="/install">Install</a>
+      <a href="/docs">Docs</a>
+    </nav>
+    <div class="bar-actions">
+      <a class="btn btn-soft" href="/login">Log in</a>
+      <a class="btn btn-dark" href="https://app.costorah.com/">Join the beta</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="wrap page-hero">
+    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.1 · 23 December 2026</p>
+    <h1>We attacked it ourselves. Here is what we found.</h1>
+    <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, what we fixed in v0.1.1 and what is still open. It was our own audit; nobody outside the project has reviewed it yet.</p>
+  </section>
+
+  <section class="wrap grid g4" aria-label="The audit in numbers">
+    <div class="card stat-card"><h3>Weaknesses found</h3><p class="muted">None critical, 9 high, 26 medium, 13 low and 1 note.</p><p class="big">49</p></div>
+    <div class="card lime stat-card"><h3>Fixed in v0.1.1</h3><p>8 of the 9 high ones and 5 medium ones.</p><p class="big">13</p></div>
+    <div class="card stat-card"><h3>Partly fixed</h3><p class="muted">High: one case with <code>claude -p</code> remains. <a href="#open">See below</a>.</p><p class="big">1</p></div>
+    <div class="card stat-card"><h3>Still open</h3><p class="muted">21 medium, 13 low and 1 note. No other high one is open.</p><p class="big">35</p></div>
+  </section>
+
+  <section class="wrap block" id="update">
+    <div class="card dark">
+      <p class="eyebrow">If you have v0.1.0</p>
+      <h2>Update to v0.1.1 now</h2>
+      <p class="muted-on-dark">Version 0.1.0 came out before the audit and has none of these fixes.</p>
+      <ol class="list on-dark">
+        <li>Run <code>aineb-agent update</code>. If you used Homebrew, run <code>brew upgrade costorah</code>. If you used a <code>.deb</code> file, install <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest">the new one</a>.</li>
+        <li><strong>Restart the service.</strong> Until you do, the old version keeps deciding. Restart the computer, or run:
+<pre class="code" tabindex="0"><code># Linux
+systemctl --user restart costorah-agent
+# macOS
+launchctl kickstart -k gui/$(id -u)/com.costorah.agent</code></pre></li>
+        <li>If you use the hard lock on Ubuntu, run <code>aineb-agent hardlock enable</code> again.</li>
+        <li>Check with <code>aineb-agent version</code>, which should say 0.1.1 or later, and <code>aineb-agent doctor</code>. Your rules, log and settings are kept.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="wrap block-title" id="tested">
+    <h2 class="section-title">What we tested</h2>
+    <p class="muted">Everything ran on Linux with made-up secrets, against copies on our own machine. Most tests used the real program.</p>
+  </section>
+  <section class="wrap block">
+    <div class="card">
+      <div class="table-wrap" role="region" aria-label="What we tested" tabindex="0">
+        <table class="t3">
+          <thead><tr><th scope="col">Area</th><th scope="col">What we tried</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Hard-coded secrets</th><td>Gitleaks over every branch and the whole history of the code, run again for v0.1.1</td><td><span class="badge">Clean</span> 2 alerts, both made-up examples: a token in a test and a sample command in our own report. No real password or key.</td></tr>
+            <tr><th scope="row">Known vulnerabilities in dependencies</th><td>Trivy on 385 packages, plus cargo-audit and cargo-deny</td><td><span class="badge">Clean</span> Trivy found none. cargo-audit listed 3 notices; we reviewed them and accepted the risk of each.</td></tr>
+            <tr><th scope="row">Data leaks</th><td>Fake secrets, sent out every way we could think of, with a script in place of a fully misled agent</td><td><span class="badge warn">Gaps open</span> Uploads to hosts not on your list were refused after secrets were read. Other ways out still get through.</td></tr>
+            <tr><th scope="row">A misled or hostile agent</th><td>Real Claude Code and the real program: loosening the rules, links to protected files, search tools, project settings</td><td><span class="badge warn">Mostly fixed</span> 8 serious weaknesses. 7 are fixed and 1 is partly fixed.</td></tr>
+            <tr><th scope="row">MCP servers</th><td>Changed tools, broken messages and batches from a hostile server</td><td><span class="badge warn">Gaps open</span> Changed and hidden tools are caught. Other server text, such as instructions, is not inspected yet.</td></tr>
+            <tr><th scope="row">Hard lock (Linux)</th><td>Reading hidden keys, direct network access, breaking out, changing Costorah from inside</td><td><span class="badge warn">Gaps open</span> Every escape we tried was refused. Some logins stay readable inside.</td></tr>
+            <tr><th scope="row">Phone approvals and signatures</th><td>Forged, changed and replayed approvals, and a stand-in for a broken-into server</td><td><span class="badge warn">Gaps open</span> Every forged, changed or replayed approval was refused. A serious weakness with new passkeys is fixed. A broken-into server can still show you the wrong action.</td></tr>
+            <tr><th scope="row">Accounts and server</th><td>A local copy of the server: other people's accounts, SQL injection, cross-site requests, and an OWASP ZAP scan</td><td><span class="badge warn">Gaps open</span> No way into another account and no SQL injection found. Three ways to lock people out are fixed; some ways to slow the server down remain.</td></tr>
+            <tr><th scope="row">When things break</th><td>Service stopped, frozen or crashed, disk full, damaged files</td><td><span class="badge warn">Gaps open</span> Blocks and the kill switch now hold with the service stopped, and the kill switch works on a full disk. Damaged settings files can still drop protection.</td></tr>
+            <tr><th scope="row">Odd input</th><td>13.5 million automatic fuzzing runs</td><td><span class="badge">Clean</span> No crash. It was a short run, not proof.</td></tr>
+            <tr><th scope="row">This website</th><td>Page source and links, checked on every change</td><td><span class="badge">Clean</span> No scripts, no trackers, no forms and no secrets in the pages.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap block-title">
+    <h2 class="section-title">The same attacks on both downloads</h2>
+    <p class="muted">We ran these against the published Linux programs, the files people really download.</p>
+  </section>
+  <section class="wrap block">
+    <div class="card">
+      <div class="table-wrap" role="region" aria-label="Attacks on v0.1.0 and v0.1.1" tabindex="0">
+        <table class="versions">
+          <thead><tr><th scope="col">Attack</th><th scope="col">v0.1.0</th><th scope="col" class="hl">v0.1.1</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">The agent switches off host checks <span class="small muted">CP-01</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+            <tr><th scope="row">An MCP tool rewrites your rules <span class="small muted">CP-03</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+            <tr><th scope="row">Costorah's own key is read through a link <span class="small muted">CP-04</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+            <tr><th scope="row">A search tool returns saved cloud keys <span class="small muted">CP-06</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
+            <tr><th scope="row">A project redirects the checks to another program <span class="small muted">CP-18</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+            <tr><th scope="row">A broken message carries a blocked command (Cursor) <span class="small muted">CP-43</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+            <tr><th scope="row">The same with Gemini CLI <span class="small muted">CP-43</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap block-title" id="fixed">
+    <h2 class="section-title">Fixed in v0.1.1</h2>
+  </section>
+  <section class="wrap grid g3">
+    <div class="card">
+      <h3>On your laptop</h3>
+      <ul class="list">
+        <li>An agent could loosen protection with Costorah's own commands (<span class="nb">CP-01</span>)</li>
+        <li>MCP tools and unknown tools skipped the checks for protected files and dangerous commands (<span class="nb">CP-03</span>)</li>
+        <li>Links and <code>..</code> could hide a protected file (<span class="nb">CP-04</span>)</li>
+        <li>A hostile MCP server could slip changed tools past inspection (<span class="nb">CP-05</span>)</li>
+        <li>Search tools could return saved keys without a question (<span class="nb">CP-06</span>)</li>
+        <li>A project could send Costorah's checks to another program or computer (<span class="nb">CP-18</span>)</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>When something breaks</h3>
+      <ul class="list">
+        <li>Cursor, Gemini CLI, Codex and OpenCode went ahead when a tool call could not be read (<span class="nb">CP-43</span>)</li>
+        <li>With the service stopped or busy, blocks and the kill switch turned into questions (<span class="nb">CP-45</span>)</li>
+        <li>The kill switch did not turn on with a full disk (<span class="nb">CP-46</span>)</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Accounts and server</h3>
+      <ul class="list">
+        <li>A broken-into server could make a laptop trust a stranger's passkey (<span class="nb">CP-27</span>)</li>
+        <li>A lost passkey or a copied sign-in could not be taken away (<span class="nb">CP-34</span>)</li>
+        <li>One stranger could keep others from signing up, signing in or recovering (<span class="nb">CP-35</span>)</li>
+        <li>A slow mail provider could freeze the server (<span class="nb">CP-36</span>)</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="wrap block-title" id="open">
+    <h2 class="section-title">What is still open</h2>
+    <p class="muted">These are the ones that matter most to you. The <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/VULNERABILITY_REGISTER.md">full list</a> has all 49, with details.</p>
+  </section>
+  <section class="wrap grid g3">
+    <div class="card"><h3>Projects that switch hooks off</h3><p class="muted">Costorah turns them back on in projects Claude Code knows. <code>claude -p</code> in a folder it does not know can still run without Costorah. <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">Managed hooks</a> close this. (<span class="nb">CP-02</span>)</p></div>
+    <div class="card"><h3>Other ways out for data</h3><p class="muted">The hooks recognise web requests and uploads. They miss name lookups, raw connections, mail and scripts the agent wrote. The hard lock stops direct connections, but not an upload to a host you allow. (<span class="nb">CP-19</span>, <span class="nb">CP-21</span>)</p></div>
+    <div class="card"><h3>Quiet instructions in files</h3><p class="muted">Web pages and MCP results always make Costorah stricter. A README or command output does so only when the text looks like a known attack. (<span class="nb">CP-20</span>)</p></div>
+    <div class="card"><h3>Spending limits</h3><p class="muted">Some payments can get past a limit, and a limit can cancel your own "ask me" rule. Don't treat limits as a safety control yet. (<span class="nb">CP-09</span>, <span class="nb">CP-29</span>, <span class="nb">CP-30</span>, <span class="nb">CP-47</span>)</p></div>
+    <div class="card"><h3>Passwords in commands</h3><p class="muted">Known key formats are removed from the log and from phone questions. A password typed as <code>curl -u name:password</code> can stay in both. (<span class="nb">CP-23</span>)</p></div>
+    <div class="card"><h3>If the server is broken into</h3><p class="muted">It can't sign for you, but it could show you one action and have you sign another. Approve the riskiest steps on the laptop. (<span class="nb">CP-28</span>)</p></div>
+    <div class="card"><h3>"Always allow"</h3><p class="muted">Allowing one command also allows what is chained after it, except what Costorah always blocks. Use it only for commands you would let run in any combination. (<span class="nb">CP-31</span>)</p></div>
+    <div class="card"><h3>The activity log</h3><p class="muted">A changed record is noticed while the signed checkpoint file is there. With that file deleted, or among the newest entries, a change can go unnoticed. (<span class="nb">CP-32</span>)</p></div>
+    <div class="card"><h3>Damaged settings</h3><p class="muted">If the files with your rules or settings are damaged, Costorah can start without them, often without telling you. Run <code>aineb-agent rules</code> to check yours. (<span class="nb">CP-48</span>)</p></div>
+  </section>
+
+  <section class="wrap grid g2">
+    <div class="card lime">
+      <h2>How to stay safer today</h2>
+      <ul class="list">
+        <li>Start your agent with <code>aineb-run claude</code> for work that matters</li>
+        <li>Keep production passwords and keys off the computer you test on</li>
+        <li>Don't connect real payment tools yet</li>
+        <li>Install <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">managed hooks</a> if you use <code>claude -p</code></li>
+      </ul>
+    </div>
+    <div class="card">
+      <h2>What we have not tested</h2>
+      <ul class="list">
+        <li>Real Macs and Windows PCs: only automatic tests run there</li>
+        <li>Live sessions with Cursor, Codex CLI and OpenCode</li>
+        <li>The live server at app.costorah.com; we attacked a local copy</li>
+        <li>Real phones, real payments through Stripe, and heavy load</li>
+        <li>A review by someone outside the project</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="wrap grid g2">
+    <div class="card">
+      <h2>Read the full reports</h2>
+      <p class="links"><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/PRE_BETA_SECURITY_AUDIT.md">Final report</a><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/SECURITY_TEST_RESULTS.md">Every test and result</a><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/DATA_LEAKAGE_ASSESSMENT.md">Data leaks</a><a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/OS_ENFORCEMENT_ASSESSMENT.md">Hard lock</a></p>
+      <p class="muted">No test can show that a program is secure. Costorah lowers the risk; it does not remove it.</p>
+    </div>
+    <div class="card dark">
+      <h2>Found a weakness?</h2>
+      <p class="muted-on-dark">Please don't put the details in a public issue. Open one titled "Security contact" without details, and we will reply with a private way to send them.</p>
+      <div class="btns"><a class="btn btn-lime" href="https://github.com/muhammedimrans/Costorah_Personal/issues">Contact us</a></div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <div class="card foot">
+    <div class="foot-brand">
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
+    </div>
+    <div>
+      <p class="foot-h">Product</p>
+      <a href="/how-it-works">How it works</a>
+      <a href="/technology">Technology</a>
+      <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
+      <a href="/login">Log in</a>
+    </div>
+    <div>
+      <p class="foot-h">Use it</p>
+      <a href="/install">Install</a>
+      <a href="/docs">Docs</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal">Source on GitHub</a>
+    </div>
+    <div>
+      <p class="foot-h">Talk to us</p>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Report a problem</a>
+      <a href="https://github.com/muhammedimrans/Costorah_Personal/issues">Suggest a feature</a>
+      <a href="https://costorah.com/">Costorah for companies</a>
+    </div>
+    <p class="small muted copy">© 2026 Costorah.</p>
+  </div>
+</footer>
+</body>
+</html>
