@@ -86,8 +86,7 @@ USAGE:
   aineb-agent cloud status|sync           the connection, and fetch rules set on the web now
   aineb-agent approvers [confirm|remove FINGERPRINT]
                                           passkeys that may approve from your phone: a passkey added on the web
-                                          counts here only after you confirm it on this laptop (or another trusted
-                                          passkey vouched for it)
+                                          counts here only after you confirm it on this laptop
   aineb-agent update [--check]            install the newest signed release (or only say whether there is one)
   aineb-agent version                     this version
   aineb-agent doctor                      check the install and say how to fix what is wrong
@@ -820,7 +819,7 @@ pub(crate) fn login(server: &str, name: &str, server_key: Option<&str>, open_bro
         for x in &t {
             println!("  {}  {}", x.key.fingerprint(), x.key.name);
         }
-        println!("A passkey added later counts here only once you confirm it (`aineb-agent approvers`) or one of these vouches for it.");
+        println!("A passkey added later counts here only once you confirm it on this laptop (`aineb-agent approvers`).");
     }
     Ok(())
 }

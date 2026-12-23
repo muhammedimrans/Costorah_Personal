@@ -5,7 +5,7 @@
 //! passkey. Recovery signs out every other web session and e-mails the owner.
 //!
 //! A recovered passkey does not weaken the laptop side: laptops trust a passkey added after they were connected only
-//! once the person confirms it on the laptop or a passkey the laptop already trusts vouches for it. Someone who steals
+//! once the person confirms it on the laptop. Someone who steals
 //! a recovery code and the mailbox can get into the web account, but cannot approve agent steps on a laptop.
 //!
 //! | Method | Path | Who | What |

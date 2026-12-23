@@ -1,7 +1,7 @@
 # Threat model: audit notes
 
 The product's threat model is [docs/THREAT_MODEL.md](../docs/THREAT_MODEL.md). This page lists only where the audit found
-that the code or practice differed from it, at `3fb54c7` (stage 2) and `53c6286` (stage 3). CP-01 and CP-03 to CP-06 have
+that the code or practice differed from it, at `3fb54c7` (stage 2), `53c6286` (stage 3), `798691e` (stage 4) and `f202aaa` (stage 5). CP-01 and CP-03 to CP-06 have
 since been fixed and merged, and CP-02 partly. It will be extended in later stages.
 
 | What the model relies on | What was found |
@@ -14,6 +14,10 @@ since been fixed and merged, and CP-02 partly. It will be extended in later stag
 | A conversation that read outside content is treated more strictly | Only for web and MCP tools; files and shell output count only if the scanner recognises an attack (CP-20) |
 | Data goes only to allowed hosts | Name lookups, raw sockets and similar are not recognised by the hooks (CP-19). The hard lock blocks them, but allowed hosts accept uploads (CP-21) |
 | Hooks are cooperative; the hard lock is the strong control | Agrees with the code. Stage 4 confirmed the Linux hard lock is strong; its proxy reaches private addresses (CP-25) |
+| A breached server cannot add its own approver | It could, once the person signed in or used their passkey on it (CP-27, fixed in PR 48) |
+| A breached server cannot approve calls | It cannot sign, but it can show the person a different action from the one they approve (CP-28) |
+| Settings from the web can only tighten protection | True for rules, not for spending limits (CP-29) |
+| Checkpoints show a changed activity log | Only while the checkpoint file is there, and not for the newest records (up to 31) (CP-32) |
 
 ## Adversaries to add
 
@@ -22,7 +26,7 @@ since been fixed and merged, and CP-02 partly. It will be extended in later stag
 
 ## Questions for later stages
 
-- Could a breached server show one action on the phone and have another one approved? (stage 5)
+- Answered in stage 5: a breached server can show one action on the phone and have another approved (CP-28).
 - Should the hard lock's proxy refuse private and internal addresses, not only loopback and metadata? (CP-25)
 - Can two payments at once both fit under one limit? (stage 7)
 - What does the hook decide when the service crashes in the middle of a check? (stage 7)

@@ -18,9 +18,9 @@
 //!   approvers-trusted.json the passkeys this laptop itself trusts to approve. The cloud cannot add to it: a passkey
 //!                       the cloud offers counts only once it is in this file, which happens when (a) the laptop is
 //!                       connected (`aineb-agent login`: the passkeys on the account at that moment, while the person
-//!                       is at the laptop approving it), (b) the person confirms it on this laptop (`aineb-agent
-//!                       approvers confirm FINGERPRINT` or the dashboard), or (c) a passkey this laptop already trusts
-//!                       signed a vouch for it (`passkey::endorse_challenge`). So someone who takes over the cloud
+//!                       is at the laptop approving it), or (b) the person confirms it on this laptop (`aineb-agent
+//!                       approvers confirm FINGERPRINT` or the dashboard). A signature from a trusted passkey is not
+//!                       enough: the server chooses what a passkey signs at sign-in (audit finding CP-27). So someone who takes over the cloud
 //!                       server, its database and its signing key still cannot add an approver of their own.
 //!
 //! Nothing about prompts, files, tool calls or the audit log is ever sent.
@@ -283,8 +283,6 @@ pub fn apply_policy(dir: &Path, e: &mut Enrollment, sp: &Signed) -> Result<Synce
         // so the account's passkeys now are the ones they use (trust on first use, once, at login)
         pin(dir, &p.approvers, "when this laptop was connected")?;
         e.approvers_pinned = true;
-    } else {
-        accept_endorsed(dir, &e.account_id)?;
     }
     e.policy_version = p.version;
     save(dir, e)?;
@@ -354,15 +352,14 @@ fn is_trusted(t: &[Trusted], k: &ApproverKey) -> bool {
     t.iter().any(|x| x.key.same_key(k))
 }
 
-/// Add keys to the trusted set (those not there yet). Endorsements are not kept: trust is the laptop's own record.
+/// Add keys to the trusted set (those not there yet).
 fn pin(dir: &Path, keys: &[ApproverKey], how: &str) -> Result<Vec<ApproverKey>, String> {
     let mut t = trusted(dir);
     let mut added = vec![];
     for k in keys {
         if !is_trusted(&t, k) {
-            let key = ApproverKey { endorsement: None, ..k.clone() };
-            t.push(Trusted { key: key.clone(), since: crate::service::now(), how: how.into() });
-            added.push(key);
+            t.push(Trusted { key: k.clone(), since: crate::service::now(), how: how.into() });
+            added.push(k.clone());
         }
     }
     // written even when empty, so "nothing trusted yet" is recorded and not mistaken for an older install
@@ -388,36 +385,11 @@ pub fn ensure_pinned(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Trust offered passkeys that an already trusted (and still offered) passkey vouched for. Repeats, so a chain of
-/// vouches in one policy is followed. Returns the newly trusted keys.
-fn accept_endorsed(dir: &Path, account: &str) -> Result<Vec<ApproverKey>, String> {
-    let Some(e) = load(dir) else { return Ok(vec![]) };
-    let (rp_id, origin) = rp(&e);
-    let mut added = vec![];
-    loop {
-        let current = approvers(dir);
-        let t = trusted(dir);
-        let mut got = None;
-        for k in offered(dir).iter().filter(|k| !is_trusted(&t, k)) {
-            let Some(a) = &k.endorsement else { continue };
-            if let Ok(by) = passkey::verify(&current, &rp_id, &origin, &passkey::endorse_challenge(account, k), a) {
-                let name = current.iter().find(|c| c.cred_id == by).map(|c| c.name.clone()).unwrap_or_default();
-                got = Some((k.clone(), format!("vouched for by your passkey \"{name}\"")));
-                break;
-            }
-        }
-        match got {
-            Some((k, how)) => added.extend(pin(dir, &[k], &how)?),
-            None => return Ok(added),
-        }
-    }
-}
-
 /// The passkeys whose signatures this laptop accepts: offered by the cloud (so removing one on the web takes it away
 /// here too) and trusted by this laptop (so adding one on the web alone is not enough).
 pub fn approvers(dir: &Path) -> Vec<ApproverKey> {
     let t = trusted(dir);
-    offered(dir).into_iter().filter(|k| is_trusted(&t, k)).map(|k| ApproverKey { endorsement: None, ..k }).collect()
+    offered(dir).into_iter().filter(|k| is_trusted(&t, k)).collect()
 }
 
 /// Passkeys on the account that this laptop does not trust yet: the person confirms them here, after checking that
@@ -443,7 +415,7 @@ pub fn confirm_approver(dir: &Path, fingerprint: &str) -> Result<ApproverKey, St
         return Err("two waiting passkeys share this fingerprint; not choosing between them".into());
     }
     pin(dir, std::slice::from_ref(k), "confirmed on this laptop")?;
-    Ok(ApproverKey { endorsement: None, ..k.clone() })
+    Ok(k.clone())
 }
 
 /// Stop trusting a passkey here (it can still sign in on the web; approvals from it are refused on this laptop).
@@ -858,11 +830,11 @@ mod tests {
     }
 
     /// The cloud (or someone who took it over, signing key and all) adds a passkey: it is offered, never trusted on
-    /// its own, and an approval or a kill "off" signed with it does not count. The person confirms it here, or a
-    /// passkey this laptop already trusts vouches for it.
+    /// its own, and an approval or a kill "off" signed with it does not count. Only the person confirming it here
+    /// adds it: a signature from a trusted passkey does not (CP-27: a breached server can obtain one from a sign-in).
     #[test]
-    fn a_passkey_added_in_the_cloud_needs_the_laptop_or_a_trusted_vouch() {
-        use aineb_core::passkey::{endorse_challenge, TestPasskey};
+    fn a_passkey_added_in_the_cloud_needs_the_laptop() {
+        use aineb_core::passkey::TestPasskey;
         let d = tempfile::tempdir().unwrap();
         let k = SigningKey::from_bytes(&[3u8; 32]);
         let mut e = enr(&k);
@@ -884,30 +856,20 @@ mod tests {
         assert!(passkey::verify(&approvers(d.path()), rp, origin, &aineb_core::passkey::kill_off_challenge("acc_1", 1), &kill_off).is_err());
         assert!(untrusted_signer(d.path(), &evil.cred_id).unwrap().contains("has not confirmed"));
 
-        // it vouches for itself, or swaps its key under the trusted passkey's credential id: still not trusted
-        let mut selfie = evil.key();
-        selfie.endorsement = Some(evil.sign(rp, origin, &endorse_challenge("acc_1", &evil.key()), 0x05));
+        // it swaps its key under the trusted passkey's credential id: still not trusted
         let mut swapped = evil.key();
         swapped.cred_id = phone.cred_id.clone();
-        apply_policy(d.path(), &mut e, &policy_with(&k, 3, vec![phone.key(), selfie, swapped.clone()])).unwrap();
+        apply_policy(d.path(), &mut e, &policy_with(&k, 3, vec![phone.key(), evil.key(), swapped])).unwrap();
         assert_eq!(approvers(d.path()), vec![phone.key()]);
         assert_eq!(waiting_approvers(d.path()).len(), 2);
-        // a vouch the trusted passkey made for another account does not carry over either
-        let mut wrong_acc = evil.key();
-        wrong_acc.endorsement = Some(phone.sign(rp, origin, &endorse_challenge("acc_2", &evil.key()), 0x05));
-        apply_policy(d.path(), &mut e, &policy_with(&k, 4, vec![phone.key(), wrong_acc])).unwrap();
-        assert_eq!(approvers(d.path()), vec![phone.key()]);
 
-        // the person's own new passkey, vouched for by the trusted one, and a third vouched for by that new one
-        let laptop_key = TestPasskey::new(3);
-        let third = TestPasskey::new(4);
-        let mut lk = laptop_key.key();
-        lk.endorsement = Some(phone.sign(rp, origin, &endorse_challenge("acc_1", &laptop_key.key()), 0x05));
-        let mut tk = third.key();
-        tk.endorsement = Some(laptop_key.sign(rp, origin, &endorse_challenge("acc_1", &third.key()), 0x05));
-        apply_policy(d.path(), &mut e, &policy_with(&k, 5, vec![phone.key(), tk, lk, evil.key()])).unwrap();
-        assert_eq!(approvers(d.path()).len(), 3, "the chain of vouches is followed");
-        assert!(trusted(d.path()).iter().any(|t| t.how.contains("vouched for")));
+        // CP-27: the server got the trusted passkey to sign the vouch older versions accepted (as a sign-in challenge)
+        // and sends it along: the new passkey still waits for the person
+        let ch: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(["costorah-add-approver-v1", "acc_1", &evil.key().cred_id, "ES256", &evil.key().key].join("\n").as_bytes()).into();
+        let mut p: Value = serde_json::to_value(PolicyPayload { v: 1, account: "acc_1".into(), device: "dev_1".into(), version: 4, issued_at: 0, rules: vec![], limits: vec![], approvers: vec![phone.key(), evil.key()] }).unwrap();
+        p["approvers"][1]["endorsement"] = serde_json::to_value(phone.sign(rp, origin, &ch, 0x05)).unwrap();
+        apply_policy(d.path(), &mut e, &Signed::new(&k, "policy", p.to_string().as_bytes())).unwrap();
+        assert_eq!(approvers(d.path()), vec![phone.key()], "a vouch is not enough");
         assert_eq!(waiting_approvers(d.path()), vec![evil.key()]);
 
         // removing a passkey on the web takes it away here too; confirming the intruder's needs the person
