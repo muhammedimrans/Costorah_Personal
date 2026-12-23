@@ -4,6 +4,9 @@ Stage 4, 2026-12-23, commit `798691e`. The hard lock (`aineb-run`) was tested li
 fully enforced) with fake secrets in throwaway folders. macOS (Seatbelt) and Windows (Microsoft Execution Containers)
 were read in the code and are covered by CI unit tests only; no Mac or Windows machine was available.
 
+> **Update, 2026-12-23:** the findings on this page are fixed in PR 55, except for the limits the
+> [final report](PRE_BETA_SECURITY_AUDIT.md) names. The page keeps the results from before the fixes.
+
 ## Conclusion
 
 **The hard lock is the strong control the threat model says it is, on Linux.** Every escape tried was refused. Two

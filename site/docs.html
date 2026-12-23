@@ -72,7 +72,7 @@
           <dt><code>check [--tool T] TEXT</code></dt><dd>How Costorah would answer a command, path or URL. Nothing is run or recorded.</dd>
           <dt><code>serve</code></dt><dd>Run the local service on 127.0.0.1:7460.</dd>
           <dt><code>install claude-code | cursor | codex | gemini | opencode</code></dt><dd>Add Costorah's hooks (for OpenCode, a plugin) to the agent. <code>uninstall</code> removes them. Codex runs the hooks once you trust them with <code>/hooks</code> in Codex.</dd>
-          <dt><code>service install</code></dt><dd>Start Costorah with your login (launchd on macOS, systemd on Linux, Task Scheduler on Windows). Prints the command that starts it now.</dd>
+          <dt><code>service install</code></dt><dd>Start Costorah with your login (launchd on macOS, systemd on Linux, Task Scheduler on Windows). It also starts it now, or restarts it when it is running (since version 0.1.2).</dd>
           <dt><code>status</code></dt><dd>Is it running, is the kill switch on, how big is the log.</dd>
           <dt><code>version</code></dt><dd>The version you have. It should be 0.1.1 or later.</dd>
           <dt><code>doctor</code></dt><dd>Check the install and say how to fix what's wrong.</dd>

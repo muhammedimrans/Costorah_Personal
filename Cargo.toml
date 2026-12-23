@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/aineb-core", "crates/aineb-agent", "crates/costorah-cloud"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 # PolyForm Strict 1.0.0 is not on the SPDX list, so Cargo points at the file; never published to crates.io
 license-file = "LICENSE"
