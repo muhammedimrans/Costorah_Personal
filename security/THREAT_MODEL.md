@@ -2,7 +2,7 @@
 
 The product's threat model is [docs/THREAT_MODEL.md](../docs/THREAT_MODEL.md). This page lists only where the audit found
 that the code or practice differed from it, at `3fb54c7` (stage 2), `53c6286` (stage 3), `798691e` (stage 4), `f202aaa` (stage 5) and `b7ac764` (stages 6 and 7). CP-01 and CP-03 to CP-06 have
-since been fixed and merged, and CP-02 partly. Stage 8 will complete it.
+since been fixed and merged, and CP-02 partly.
 
 | What the model relies on | What was found |
 |---|---|

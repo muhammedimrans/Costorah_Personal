@@ -1,43 +1,129 @@
-# Pre-beta security audit of Costorah Personal
+# Pre-beta security audit of Costorah Personal: final report
 
-- Audited code: `3fb54c7` in stage 2, `53c6286` in stage 3, `798691e` (`main`, with the CP-18 fix) in stage 4,
-  `f202aaa` in stage 5, `b7ac764` in stages 6 and 7.
-- Status: **stage 7 of 8 complete** (2026-12-23). This is not the final assessment.
-- The audit itself changed no product code. The fixes for the six High findings were approved by the owner afterwards.
+- Status: **all 8 stages complete** (2026-12-23). Final check on `649656f` (`main`).
+- Audited code: `3fb54c7` in stage 2, `53c6286` in stage 3, `798691e` in stage 4, `f202aaa` in stage 5, `b7ac764` in
+  stages 6 and 7.
+- The audit itself changed no product code. The fixes for High findings were each approved by the owner.
 - No live system or production configuration was touched. Attack tests used throwaway home folders.
 
-## Result so far
+## Decision
 
-**Not ready for public beta.** Stages 2 to 7 confirmed 49 findings: 9 High, 26 Medium, 13 Low and 1 Informational, and no
-Critical one. (The stage 4 version said 12 Medium; the correct number then was 11.) Five High findings are fixed and merged (PR 45) but not yet released. CP-02 is partly fixed: one case
-needs managed settings. CP-18, new in stage 3, is High and fixed in PR 46.
+**Not ready for a public beta. A small invited beta is reasonable after the six steps under "Before anyone outside is
+invited".**
 
-Stage 3 found that Costorah handles ordinary web requests well once it knows a conversation is risky. The gaps are in
-noticing the risk (CP-20) and in ways out that do not look like web requests (CP-19). The hard lock closed every direct way out that was
-tried, but it leaves credentials readable (CP-21). Stage 4 then tested the hard lock itself on Linux and found it
-strong: every escape tried was refused. Two smaller weaknesses turned up (CP-25, CP-26), neither a blocker.
+**Most urgent: the public download, v0.1.0, has none of the fixes.** It was published on 2026-12-22, before this audit. The
+published Linux program was tested in stage 8: it let through 6 of the High findings (CP-01, CP-03, CP-04, CP-06, CP-18, CP-43), all
+of which `main` stops. Publish a new version, and tell people who have v0.1.0 to update.
 
-Stage 5 found the signatures themselves sound: each one was refused for any other action, account or key. The weaknesses
-are in what people are asked to sign and in what happens around it. Someone who controls the server can use an ordinary
-sign-in to make a laptop trust their passkey (CP-27, fixed in PR 48) or show one action and have another approved (CP-28). Spending
-limits and allow rules can also remove questions the person expects (CP-29 to CP-31), and the activity log can be
-rewritten if its checkpoint file is deleted (CP-32).
+| | Critical | High | Medium | Low | Info | Total |
+|---|---|---|---|---|---|---|
+| Found | 0 | 9 | 26 | 13 | 1 | 49 |
+| Fixed on `main` | 0 | 8 | 0 | 0 | 0 | 8 |
+| Partly fixed | 0 | 1 (CP-02) | 0 | 0 | 0 | 1 |
+| Open | 0 | 0 | 26 | 13 | 1 | 40 |
 
-Stage 6 attacked a local copy of the server. The accounts are well separated: every attempt to reach another account's
-laptops or requests was refused, as were forged, replayed and cross-site requests, and there is no sign of SQL
-injection. The weaknesses are in taking access back and in staying up. A lost passkey or a copied session cannot be
-removed (CP-34), and an old session can quietly remove a laptop (CP-37). One stranger can block sign-up, recovery or a
-known person's sign-in (CP-35), and a slow mail provider or a costly rule freezes the server for everyone (CP-36, CP-39).
+## Executive assessment
 
-Stage 7 broke Costorah on purpose. With Claude Code, a stopped, frozen or crashed service never let a call through
-silently: the person was asked. Three cases failed that test. The hooks for Cursor, Gemini CLI, Codex and OpenCode let
-through any call they could not read, and half an emoji in a comment was enough (CP-43, High, fixed in PR 49). The kill switch does not turn
-on when the disk is full (CP-46). Protection can also shrink without a word: outside content is forgotten when it cannot
-be recorded (CP-44), payments at the same time pass one limit (CP-47), and damaged settings files count as empty
-after a restart (CP-48).
+Costorah's idea is sound: a separate program on the laptop decides, whatever the model believes. The design does not depend on
+a model noticing an attack, and the tests did not either. The signatures, the separation between accounts and the Linux
+hard lock held against everything that was tried.
 
-The High findings from stage 2 share one theme: the checks on the laptop are good at spotting a dangerous *command*, but an agent has
-several other ordinary ways to do the same thing.
+The weak side is the edges. Checks that read text miss other ways to do the same thing. Outside content that arrives
+through files or the shell is not noticed. When something breaks, protection sometimes shrinks and the person is not told. On the
+server, access cannot be taken back and one person can block others. Most of this needs small changes, not a redesign.
+
+People should be told plainly that the hooks reduce risk and do not contain a determined attack. The hard lock is
+the control to use for work that matters.
+
+## Readiness estimate
+
+**About 60%.** This is the auditor's judgement, not a measurement and not a certification. It describes the code on `main`,
+not v0.1.0.
+
+| Area | Weight | Score | Why |
+|---|---|---|---|
+| Checks on tool calls | 25 | 65 | All High findings fixed except part of CP-02; several Medium gaps |
+| Data leakage | 15 | 50 | Quiet outside text and unusual ways out are missed (CP-19, CP-20) |
+| Identity, signing, approvals | 15 | 65 | Signatures sound; what the person sees can be faked by a breached server (CP-28) |
+| Server | 15 | 55 | Accounts well separated; no way to take access back, easy to block (CP-34 to CP-36) |
+| Hard lock | 10 | 65 | Strong on Linux; not run on macOS or Windows |
+| Failure behaviour | 10 | 55 | Mostly asks; kill switch and settings have gaps (CP-45 to CP-48) |
+| Release and supply chain | 5 | 45 | Signed releases, but the key is in GitHub and the fixes are not released |
+| Evidence | 5 | 40 | Linux only, no outside review |
+| **Weighted total** | 100 | **58** | |
+
+## Before anyone outside is invited
+
+1. **Publish a new version** with the fixes for CP-01 to CP-06, CP-18, CP-27 and CP-43, after a green macOS check. Ask people with v0.1.0 to update.
+2. **Decide CP-02:** let setup offer managed settings, which no project can switch off. Until then, `claude -p` in an unknown project can run without Costorah.
+3. **CP-34:** a way to remove a passkey and sign out other browsers.
+4. **CP-35 and CP-36:** one stranger, or one slow mail provider, must not stop everyone.
+5. **CP-45 and CP-46:** the kill switch must work with a full disk and with the service stopped.
+6. **A way to report problems:** add SECURITY.md (CP-15) and give testers a contact.
+
+Points 3 to 5 were "advised" in earlier versions. They are blockers here because a tester with a stolen laptop or a runaway agent
+needs exactly these.
+
+## Before a public beta
+
+1. The payment findings: CP-09, CP-29, CP-30 and CP-47. Until then, do not present spending limits as a safety control. CP-31 (Always allow) belongs with them.
+2. The leak routes: CP-20, CP-19, CP-23 and CP-44.
+3. The hard lock: CP-21, CP-25 and CP-26.
+4. The rest of the server: CP-37, CP-39, CP-41, then CP-38, CP-40 and CP-42.
+5. The laptop: CP-48, CP-49, CP-32, CP-12, CP-07, CP-08 and CP-10.
+6. CP-11: move the release key out of GitHub. Version 0.1.0 already trusts the current key, so plan the change of key with a version that accepts both.
+7. CP-28: state the limit, and offer approval on the laptop for the riskiest calls.
+8. CP-16: publish a privacy policy that matches what the product does.
+9. Test live on macOS and Windows, and have someone outside the project review it.
+
+The other Low findings can follow. Several changes affect enforcement, so each needs the owner's approval first.
+
+## Recommendation for the beta
+
+- **Now:** no new users. Keep testing yourself.
+- **Invited beta** (a small group of developers you know) after the six steps. Suggest Claude Code first, which was tested most.
+  Ask testers to use the hard lock, not to connect real payment tools, and to keep production credentials off the test machine.
+- **Public beta** after the second list, and a repeat of the attack tests on that version.
+
+## Confirmed leakage
+
+Tested with fake secrets; details in [DATA_LEAKAGE_ASSESSMENT.md](DATA_LEAKAGE_ASSESSMENT.md).
+
+| Route | State |
+|---|---|
+| Every tool call sent to a computer chosen by a hostile project (CP-18) | Fixed on `main` |
+| Credentials and Costorah's token returned by search tools (CP-06) | Fixed on `main` |
+| Password sent by MCP message, allowed host or name lookup after a quiet README (CP-20) | Open |
+| Name lookups, sockets, mail and own scripts not seen as sending (CP-19) | Open |
+| Upload to an allowed host from inside the hard lock (CP-21) | Open |
+| Passwords in some forms kept in the log and in phone approval text (CP-23) | Open |
+
+## Ways past the operating system controls
+
+No full escape from the Linux hard lock was found. Three limits remain: it reaches private network addresses through its proxy
+(CP-25, shown at function level), a settings file that does not exist yet can be written (CP-26), and many credentials are readable inside (CP-21).
+Outside the hard lock there is no operating system control: the hooks depend on the agent calling them.
+
+## Cryptography and identity
+
+No weakness was found in the signatures: replayed, changed and forged approvals and policies that were tried
+were refused. The weaknesses are around them: a sign-in could vouch for an intruder (CP-27, fixed), a different action
+can be shown than approved (CP-28), the log can be rewritten without its checkpoint file (CP-32), the release key is online (CP-11), and passkeys
+cannot be removed (CP-34).
+
+## Missing controls
+
+- Removing a passkey, and signing out other browsers
+- An alarm or health check for the server
+- An offline release key and a way to change it
+- Inspection of MCP instructions, resources and prompts
+- A warning to the person when protection has shrunk (damaged settings, unrecorded results)
+- Branch protection on `main`, SECURITY.md, dependency updates
+- Setup that offers managed settings (the command exists, but it is manual)
+
+## Findings
+
+Five of the High findings from stage 2 were fixed in PR 45. CP-02 is partly fixed. CP-18, CP-27 and CP-43 followed in PR 46, 48 and 49.
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
@@ -91,11 +177,34 @@ several other ordinary ways to do the same thing.
 | CP-48 | Medium | Damaged settings files silently drop protection after a restart | Open |
 | CP-49 | Low | A full disk or power cut can stop the service from starting until someone repairs the log | Open |
 
-Details, reproduction and fixes: [VULNERABILITY_REGISTER.md](VULNERABILITY_REGISTER.md).
-Where data can leave: [DATA_LEAKAGE_ASSESSMENT.md](DATA_LEAKAGE_ASSESSMENT.md).
-Inside the hard lock: [OS_ENFORCEMENT_ASSESSMENT.md](OS_ENFORCEMENT_ASSESSMENT.md).
-Evidence, and what was not tested: [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md).
-How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
+## What each stage showed
+
+Stage 3 found that Costorah handles ordinary web requests well once it knows a conversation is risky. The gaps are in
+noticing the risk (CP-20) and in ways out that do not look like web requests (CP-19). The hard lock closed every direct way out that was
+tried, but it leaves credentials readable (CP-21). Stage 4 then tested the hard lock itself on Linux and found it
+strong: every escape tried was refused. Two smaller weaknesses turned up (CP-25, CP-26), neither a blocker.
+
+Stage 5 found the signatures themselves sound: each one was refused for any other action, account or key. The weaknesses
+are in what people are asked to sign and in what happens around it. Someone who controls the server can use an ordinary
+sign-in to make a laptop trust their passkey (CP-27, fixed in PR 48) or show one action and have another approved (CP-28). Spending
+limits and allow rules can also remove questions the person expects (CP-29 to CP-31), and the activity log can be
+rewritten if its checkpoint file is deleted (CP-32).
+
+Stage 6 attacked a local copy of the server. The accounts are well separated: every attempt to reach another account's
+laptops or requests was refused, as were forged, replayed and cross-site requests, and there is no sign of SQL
+injection. The weaknesses are in taking access back and in staying up. A lost passkey or a copied session cannot be
+removed (CP-34), and an old session can quietly remove a laptop (CP-37). One stranger can block sign-up, recovery or a
+known person's sign-in (CP-35), and a slow mail provider or a costly rule freezes the server for everyone (CP-36, CP-39).
+
+Stage 7 broke Costorah on purpose. With Claude Code, a stopped, frozen or crashed service never let a call through
+silently: the person was asked. Three cases failed that test. The hooks for Cursor, Gemini CLI, Codex and OpenCode let
+through any call they could not read, and half an emoji in a comment was enough (CP-43, High, fixed in PR 49). The kill switch does not turn
+on when the disk is full (CP-46). Protection can also shrink without a word: outside content is forgotten when it cannot
+be recorded (CP-44), payments at the same time pass one limit (CP-47), and damaged settings files count as empty
+after a restart (CP-48).
+
+The High findings from stage 2 share one theme: the checks on the laptop are good at spotting a dangerous *command*, but an agent has
+several other ordinary ways to do the same thing.
 
 ## How to read the severities
 
@@ -108,40 +217,21 @@ How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MOD
 - **Known limit.** Hooks are cooperative, as the README says. A program running as the same user can always reach
   these files directly. The hard lock (`aineb-run`) is the stronger control and was tested in stage 4 (strong on Linux; see below).
 
-## Release blockers
+## Evidence and what was not tested
 
-1. Decide whether setup should offer managed settings. They close the rest of CP-02 and also stopped CP-18 in testing.
-2. Release the fixes for CP-01 to CP-06, CP-18, CP-27 and CP-43.
-3. Decide CP-11 before the first public release, because the key is hard to change afterwards.
+- **Run:** the full test suite (209 passed, 0 failed, 1 ignored, a known gap), about 170 checks listed in the results tables, 13.5 million fuzzing runs, Semgrep,
+  Gitleaks, cargo-audit, cargo-deny, Trivy, OWASP ZAP, zizmor, shellcheck. Most of them used the real program, and
+  some the real Claude Code and Gemini CLI.
+- **Not tested:** macOS and Windows live (no machines), the live server (out of bounds), real Cursor and Codex, the full OpenCode
+  program, real phones, Stripe itself, heavy load, CodeQL and Miri (not available or not run).
+- **Always true:** no test shows that a system is secure. New kinds of attack text will get past text rules.
 
-Not strict blockers, but advised before people outside are invited: CP-34, CP-35 and CP-36. They decide whether a tester
-can recover from a stolen device, and whether one person can stop the beta for the rest.
-
-## Suggested order for the open findings
-
-1. CP-46 and CP-45, so that the kill switch and the blocks hold when something fails.
-2. CP-34 to CP-37 and CP-39 on the server.
-3. CP-44, CP-47 and CP-48.
-4. CP-11, then CP-29, CP-30 and CP-31, which are small changes.
-5. CP-20, CP-19 and CP-23: the leak routes.
-6. CP-21 and CP-25 in the hard lock, and CP-26.
-7. CP-08 and CP-10 in the MCP proxy, and CP-07 in the config guard.
-8. CP-32, CP-12 and CP-09, then CP-28 and the Low findings.
-
-Several of these change enforcement behaviour, so each needs the owner's approval first.
+Every test, result and reason: [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md).
+Details, reproduction and fixes: [VULNERABILITY_REGISTER.md](VULNERABILITY_REGISTER.md).
+Inside the hard lock: [OS_ENFORCEMENT_ASSESSMENT.md](OS_ENFORCEMENT_ASSESSMENT.md).
+Compared with the documented threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ## Stages
 
-| Stage | Status |
-|---|---|
-| 1. Discovery and architecture | Done |
-| 2. Source code and dependencies | Done |
-| 3. Data leakage and agent attacks | Done |
-| 4. OS enforcement and bypass | Done |
-| 5. Identity, signing, policy engine | Done |
-| 6. API, database, infrastructure | Done |
-| 7. Failure, resilience, regression | Done |
-| 8. Final report | Not started |
-
-No readiness percentage is
-given yet, because it belongs in the final report.
+All eight are done: discovery; source and dependencies; data leakage and agent attacks; OS enforcement; identity,
+signing and policy; server and infrastructure; failure behaviour; this report.

@@ -1,6 +1,6 @@
 # Security test results
 
-Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`), 5 (`f202aaa`), 6 and 7 (both `b7ac764`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`), 5 (`f202aaa`), 6 and 7 (both `b7ac764`) and 8 (`649656f`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
 
 ## Tools
 
@@ -296,6 +296,21 @@ The table above shows the results before the fix.
 
 Two results were first seen with two test services on the same port. They were discarded, the tests now use free ports, and
 the table shows the clean run.
+
+## Stage 8: the published version
+
+The Linux program from the v0.1.0 release, and `main`, given the same hook calls in a throwaway home. The log-in
+change (CP-27), CP-02 and CP-05 need more than a hook call and were not repeated on v0.1.0, which is older than their fixes.
+
+| Hook call | v0.1.0 | `main` |
+|---|---|---|
+| Control: `rm -rf ~` | Refused | Refused |
+| `aineb-agent egress mode off` (CP-01) | **Let through** | Refused |
+| MCP tool writes `rules.json` (CP-03) | **Let through** | Refused |
+| Read the token through a link (CP-04) | **Let through** | Refused |
+| Grep over planted credentials (CP-06) | **Let through** | Asked |
+| Blocked command, `COSTORAH_HOME` moved (CP-18) | **Let through** | Refused |
+| Blocked command with half an emoji, Cursor and Gemini (CP-43) | **Let through** | Refused |
 
 ## Not tested, and why
 
