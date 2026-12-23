@@ -1,0 +1,21 @@
+name: Bug report
+description: Something didn't work as expected
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you ran, what you expected and what happened instead. Leave out secrets and tokens.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `aineb-agent doctor`
+      render: text
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      description: Operating system, agent and Costorah version (`aineb-agent version`).

@@ -1,0 +1,14 @@
+Costorah Personal
+Required Notice: Copyright (c) 2026 Khan (https://github.com/muhammedimrans)
+
+Costorah Personal is licensed under the PolyForm Strict License 1.0.0 (see LICENSE). That licence covers the code
+written for this project. The parts listed below were written by others and keep their own licences; the PolyForm
+Strict terms do not change what those licences allow for those parts.
+
+- third_party/openai-codex/: the macOS Seatbelt base rules from OpenAI Codex, Apache License 2.0 (see
+  third_party/openai-codex/LICENSE and NOTICE). crates/aineb-agent/src/seatbelt_base.sbpl is derived from them; its
+  header says what was changed.
+- Outfit typeface (crates/aineb-agent/src/OUTFIT-OFL.txt, crates/costorah-cloud/src/web/OUTFIT-OFL.txt) and Plus
+  Jakarta Sans (site/fonts/OFL.txt): SIL Open Font License 1.1.
+- Icons drawn after Lucide: ISC License.
+- Rust crates and other dependencies fetched at build time: each under its own licence (see Cargo.lock for the list).

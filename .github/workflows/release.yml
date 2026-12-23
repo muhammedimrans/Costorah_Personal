@@ -174,13 +174,13 @@ jobs:
           sed "s|@RELEASE_PUBKEY@|${RELEASE_PUBKEY}|" scripts/install.sh > dist/install.sh
           sed "s|@RELEASE_PUBKEY@|${RELEASE_PUBKEY}|" scripts/install.ps1 > dist/install.ps1
           sha() { sha256sum "dist/aineb-agent-$1" | cut -d' ' -f1; }
-          sed -e "s|@VERSION@|${TAG#v}|" -e "s|@BASE_URL@|$base|" -e "s|@LICENSE@|:cannot_represent|" \
+          sed -e "s|@VERSION@|${TAG#v}|" -e "s|@BASE_URL@|$base|" \
               -e "s|@SHA_MACOS_AARCH64@|$(sha macos-aarch64)|" -e "s|@SHA_MACOS_X86_64@|$(sha macos-x86_64)|" \
               -e "s|@SHA_LINUX_X86_64@|$(sha linux-x86_64)|" -e "s|@SHA_LINUX_AARCH64@|$(sha linux-aarch64)|" \
               packaging/homebrew/costorah.rb > dist/costorah.rb
           # npm package (npx costorah; Node and npm come with the runner): fetches this release's binaries; the maintainer
           # publishes it (docs/RELEASING.md)
-          cp -R packaging/npm "$RUNNER_TEMP/npm"
+          cp -R packaging/npm "$RUNNER_TEMP/npm" && cp LICENSE "$RUNNER_TEMP/npm/LICENSE"
           (cd "$RUNNER_TEMP/npm" && npm version --no-git-tag-version "${TAG#v}" >/dev/null \
             && sed -i "s|@RELEASE_PUBKEY@|${RELEASE_PUBKEY}|" bin/costorah.js && npm pack --pack-destination "$GITHUB_WORKSPACE/dist")
           (cd dist && sha256sum aineb-agent-* *.deb install.sh install.ps1 costorah-*.tgz > SHA256SUMS)

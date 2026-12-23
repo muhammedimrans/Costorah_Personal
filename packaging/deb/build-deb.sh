@@ -55,5 +55,6 @@ PR
 chmod 755 "$root/DEBIAN/postrm"
 chmod 755 "$root/DEBIAN/postinst"
 printf 'Costorah: see https://github.com/muhammedimrans/Costorah_Personal\n' > "$root/usr/share/doc/costorah/README"
+install -m644 "$here/../LICENSE" "$root/usr/share/doc/costorah/copyright"
 mkdir -p "$out"
 dpkg-deb --root-owner-group --build "$root" "$out/costorah_${ver}_${arch}.deb"

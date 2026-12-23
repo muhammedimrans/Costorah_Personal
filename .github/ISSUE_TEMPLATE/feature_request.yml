@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest something Costorah Personal should do or do better
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe what you were trying to do and what got in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to happen?
+      description: Your idea, in plain words. No code needed.
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      description: Operating system and agent (for example macOS 15, Claude Code).

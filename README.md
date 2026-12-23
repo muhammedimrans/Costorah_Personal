@@ -239,6 +239,18 @@ Better to know the limits up front:
 Costorah Personal is new, and your feedback makes it better. When it asks about something it didn't need to, run
 `aineb-agent false-alarm last`. `aineb-agent report` prints counts you can paste into feedback (it is printed, never
 sent). Bugs and ideas are welcome as [GitHub issues](https://github.com/muhammedimrans/Costorah_Personal/issues).
+Outside pull requests aren't accepted; [CONTRIBUTING.md](CONTRIBUTING.md) says why and how to suggest a change instead.
+
+## 📜 Licence
+
+Costorah Personal is **source-available, not open source**. It is licensed under the
+[PolyForm Strict License 1.0.0](LICENSE):
+
+- ✅ You can read the code and use the app for personal, non-commercial purposes.
+- ❌ You can't copy the code into other work, change it, build on it or redistribute it.
+- 💼 Using it for a business or at work needs written permission first (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+A few parts written by others keep their own licences; [NOTICE](NOTICE) lists them.
 
 ---
 
