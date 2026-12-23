@@ -208,6 +208,7 @@ pub fn explain() -> String {
 pub(crate) fn is_root() -> bool {
     #[cfg(unix)]
     {
+        // SAFETY: geteuid takes nothing and cannot fail.
         unsafe { libc::geteuid() == 0 }
     }
     #[cfg(not(unix))]

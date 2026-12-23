@@ -6,10 +6,10 @@
 # (npx costorah) and the Homebrew formula.
 #
 # Needs (set by the maintainer; see docs/RELEASING.md):
-#   variable RELEASE_PUBKEY        the release public key, built into the binaries, install.sh, install.ps1 and the npm package so
-#                                  they can check downloads and updates
-#   secret   RELEASE_SIGNING_KEY   the release private key (PEM); without it the manifest is not signed and the
-#                                  draft says so
+#   variable RELEASE_PUBKEY           the release public key, built into the binaries, install.sh, install.ps1 and the
+#                                     npm package so they can check downloads and updates
+#   variable RELEASE_RECOVERY_PUBKEY  the public half of the offline recovery key, built into the binaries
+#   secret   RELEASE_SIGNING_KEY      the release private key (PEM), in the environment "release"
 # macOS signing and notarization are not done here (they need the maintainer's Apple Developer ID), and neither is
 # Windows code signing (it needs a code-signing certificate), so SmartScreen may warn about the .exe.
 name: Release
@@ -25,17 +25,37 @@ on:
 permissions:
   contents: read
 jobs:
-  # checks the release key settings before twenty minutes of builds: the key must be a repository variable (not a
-  # secret) named RELEASE_PUBKEY, set together with the secret RELEASE_SIGNING_KEY, or neither for an unsigned draft
+  # checks the settings before twenty minutes of builds. Every release is signed: the public key is the repository
+  # variable RELEASE_PUBKEY, the private one the secret RELEASE_SIGNING_KEY of the environment "release", which only
+  # the last job can read, after the maintainer approved it (docs/RELEASING.md).
   preflight:
     runs-on: ubuntu-22.04
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+      - name: The tag is on main and matches the version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$TAG is not on main. Only reviewed code that was merged into main is released."
+            exit 1
+          fi
+          v=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          if [ "$TAG" != "v$v" ]; then
+            echo "::error::the tag is $TAG but Cargo.toml says version $v."
+            exit 1
+          fi
       - name: Release key settings
         env:
           RELEASE_PUBKEY: ${{ vars.RELEASE_PUBKEY }}
-          HAS_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY != '' }}
+          RECOVERY_PUBKEY: ${{ vars.RELEASE_RECOVERY_PUBKEY }}
           HAS_PUBKEY_SECRET: ${{ secrets.RELEASE_PUBKEY != '' }}
         run: |
           set -euo pipefail
@@ -43,22 +63,25 @@ jobs:
           if [ -z "$RELEASE_PUBKEY" ]; then
             if [ "$HAS_PUBKEY_SECRET" = true ]; then
               echo "::error::RELEASE_PUBKEY is saved as a secret; it must be a variable. In $where, open the Variables tab, add RELEASE_PUBKEY there (the public key, one line of 44 characters) and delete the RELEASE_PUBKEY secret."
-              exit 1
+            else
+              echo "::error::no release key. Releases are always signed: set the variable RELEASE_PUBKEY in $where (docs/RELEASING.md)."
             fi
-            if [ "$HAS_SIGNING_KEY" = true ]; then
-              echo "::error::the secret RELEASE_SIGNING_KEY is set but the variable RELEASE_PUBKEY is not. In $where, open the Variables tab and add RELEASE_PUBKEY (the public key that release-keygen.sh printed, one line of 44 characters)."
-              exit 1
-            fi
-            echo "::warning::no release key: this draft will be unsigned (docs/RELEASING.md)."
-            exit 0
-          fi
-          n=$(printf '%s' "$RELEASE_PUBKEY" | base64 -d 2>/dev/null | wc -c | tr -d ' ') || n=0
-          if [ "$n" != 32 ]; then
-            echo "::error::the variable RELEASE_PUBKEY is not an Ed25519 public key (expected one line of base64 that decodes to 32 bytes, got $n bytes). Copy the last line that scripts/release-keygen.sh printed."
             exit 1
           fi
-          if [ "$HAS_SIGNING_KEY" != true ]; then
-            echo "::error::the variable RELEASE_PUBKEY is set but the secret RELEASE_SIGNING_KEY is not, so the installers would refuse this release. In $where, add the whole release-key.pem file (with its BEGIN and END lines) as the secret RELEASE_SIGNING_KEY."
+          for name in RELEASE_PUBKEY RECOVERY_PUBKEY; do
+            key="${!name}"
+            if [ -z "$key" ]; then continue; fi
+            n=$(printf '%s' "$key" | base64 -d 2>/dev/null | wc -c | tr -d ' ') || n=0
+            if [ "$n" != 32 ]; then
+              echo "::error::the variable for $name is not an Ed25519 public key (expected one line of base64 that decodes to 32 bytes, got $n bytes). Copy the last line that scripts/release-keygen.sh printed."
+              exit 1
+            fi
+          done
+          if [ -z "$RECOVERY_PUBKEY" ]; then
+            echo "::warning::no recovery key (variable RELEASE_RECOVERY_PUBKEY): if the release key is ever lost or stolen, people must reinstall by hand. See docs/RELEASING.md."
+          fi
+          if [ "$RECOVERY_PUBKEY" = "$RELEASE_PUBKEY" ]; then
+            echo "::error::the recovery key must be another key than the release key."
             exit 1
           fi
           echo "Release key settings look right."
@@ -99,6 +122,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           ref: ${{ inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -108,12 +132,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       # the cloud server needs OpenSSL, which the Windows runner lacks (it is tested on Linux and macOS)
       - if: matrix.test
-        run: cargo test --workspace ${{ runner.os == 'Windows' && '--exclude costorah-cloud' || '' }}
+        run: cargo test --locked --workspace ${{ runner.os == 'Windows' && '--exclude costorah-cloud' || '' }}
         env:
           COSTORAH_KEYSTORE: file
-      - run: cargo build --release -p aineb-agent --target ${{ matrix.rust }}
+      - run: cargo build --locked --release -p aineb-agent --target ${{ matrix.rust }}
         env:
           COSTORAH_RELEASE_PUBKEY: ${{ vars.RELEASE_PUBKEY }}
+          COSTORAH_RECOVERY_PUBKEY: ${{ vars.RELEASE_RECOVERY_PUBKEY }}
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
       - run: |
@@ -137,11 +162,14 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-22.04
+    # GitHub waits here for the maintainer's approval when the environment asks for it (Settings > Environments)
+    environment: release
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           ref: ${{ inputs.tag || github.ref }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -156,23 +184,22 @@ jobs:
           set -euo pipefail
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           scripts/make-manifest.sh "$TAG" "$base" dist > dist/manifest.json
-          if [ -n "$RELEASE_SIGNING_KEY" ]; then
-            # owner-only key file; in a subshell, so the rest of the step keeps the normal umask (dpkg-deb refuses a
-            # package folder that only its owner can read)
-            (umask 077 && printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release-key.pem")
-            # the private key must belong to the public key built into the binaries and the installers
-            got=$(openssl pkey -in "$RUNNER_TEMP/release-key.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 | tr -d '\n') || got=""
-            if [ "$got" != "$RELEASE_PUBKEY" ]; then
-              rm -f "$RUNNER_TEMP/release-key.pem"
-              echo "::error::the secret RELEASE_SIGNING_KEY is not the private key for the variable RELEASE_PUBKEY (or is not a whole PEM file with its BEGIN and END lines)."
-              exit 1
-            fi
-            scripts/release-sign.sh dist/manifest.json "$RUNNER_TEMP/release-key.pem"
-            rm -f "$RUNNER_TEMP/release-key.pem"
-            echo "SIGNED=yes" >> "$GITHUB_ENV"
-          else
-            echo "SIGNED=no" >> "$GITHUB_ENV"
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::error::no signing key. Add the whole release-key.pem file (with its BEGIN and END lines) as the secret RELEASE_SIGNING_KEY of the environment 'release' (Settings > Environments), then re-run this job."
+            exit 1
           fi
+          # owner-only key file; in a subshell, so the rest of the step keeps the normal umask (dpkg-deb refuses a
+          # package folder that only its owner can read)
+          (umask 077 && printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release-key.pem")
+          trap 'rm -f "$RUNNER_TEMP/release-key.pem"' EXIT
+          # the private key must belong to the public key built into the binaries and the installers
+          got=$(openssl pkey -in "$RUNNER_TEMP/release-key.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 | tr -d '\n') || got=""
+          if [ "$got" != "$RELEASE_PUBKEY" ]; then
+            echo "::error::the secret RELEASE_SIGNING_KEY is not the private key for the variable RELEASE_PUBKEY (or is not a whole PEM file with its BEGIN and END lines)."
+            exit 1
+          fi
+          scripts/release-sign.sh dist/manifest.json "$RUNNER_TEMP/release-key.pem"
+          rm -f "$RUNNER_TEMP/release-key.pem"
           packaging/deb/build-deb.sh "$TAG" dist/aineb-agent-linux-x86_64 dist amd64
           packaging/deb/build-deb.sh "$TAG" dist/aineb-agent-linux-aarch64 dist arm64
           sed "s|@RELEASE_PUBKEY@|${RELEASE_PUBKEY}|" scripts/install.sh > dist/install.sh
@@ -194,7 +221,6 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           note="Draft built by the Release workflow. Check it, then publish."
-          [ "$SIGNED" = yes ] || note="$note WARNING: the manifest is NOT signed (no RELEASE_SIGNING_KEY secret), so built-in updates will refuse it, and install.sh, install.ps1 and npx costorah install it without a signature check (SHA-256 only)."
           note="$note macOS binaries are not notarized yet: downloaded in a browser, Gatekeeper stops them (install.sh, Homebrew and npx costorah are not affected; docs/RELEASING.md)."
           note="$note The Windows .exe is not code-signed yet, so SmartScreen or Defender may warn when it is downloaded in a browser (docs/RELEASING.md)."
           note="$note Install: Linux and macOS: curl -fsSL https://personal.costorah.com/install.sh | sh ; macOS with Homebrew: brew install muhammedimrans/costorah/costorah ; Windows (PowerShell): irm https://personal.costorah.com/install.ps1 | iex ; anywhere with Node.js 18+: npx costorah"

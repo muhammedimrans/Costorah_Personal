@@ -153,18 +153,38 @@ README and `docs/LAUNCH.md`.
 - **Automatic:** the data disk is snapshotted every day and each snapshot is kept 7 days
   (Compute Engine > Snapshots). To restore: create a disk from a snapshot, stop the VM, swap it in for
   `costorah-data` (same device name), start the VM.
-- **A copy you download:** SQLite can be copied safely while the server runs with its own backup command.
+- **A copy you download.** The snapshots live in the same Google project as the server, so they do not help when the
+  project itself is lost. Once a week, and before every update, take a copy out. It is encrypted on the way with a
+  passphrase you choose (keep that in your password manager), and never lies readable outside the server's own folder:
 
   ```sh
-  gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID -- \
-    'sudo -u costorah sqlite3 /var/lib/costorah/costorah-cloud.db ".backup /tmp/costorah-backup.db"'
-  gcloud compute scp --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID costorah-vm:/tmp/costorah-backup.db .
-  gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID -- 'sudo rm -f /tmp/costorah-backup.db'
+  vm() { gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID -- "$@"; }
+  vm 'sudo -u costorah sh -c "umask 077; sqlite3 /var/lib/costorah/costorah-cloud.db \".backup /var/lib/costorah/copy.db\""'
+  vm 'sudo cat /var/lib/costorah/copy.db' | gpg --symmetric --cipher-algo AES256 -o costorah-$(date +%F).db.gpg
+  vm 'sudo rm /var/lib/costorah/copy.db'
   ```
 
 - **The signing key** `/var/lib/costorah/costorah-cloud.key` signs the rules the laptops check. If it is lost, every
-  laptop has to log in again. The disk snapshots include it; if you copy it anywhere else, keep it as secret as a
-  password.
+  laptop has to log in again; if it is stolen, someone could sign rules in your name. Take one encrypted copy, once:
+
+  ```sh
+  vm 'sudo cat /var/lib/costorah/costorah-cloud.key' | gpg --symmetric --cipher-algo AES256 -o costorah-cloud.key.gpg
+  ```
+
+  Download both `.gpg` files from Cloud Shell and keep them outside Google Cloud (for example on a USB drive). To
+  restore: `gpg -d` the file, put it back at the same path, owned by `costorah` with mode 0600, and start the server.
+- **A missing key stops the server.** If accounts exist but the key file is gone, the server does not start, instead of
+  making a new key unnoticed. Put the copy back. Only when there is no copy, start once with
+  `COSTORAH_CLOUD_NEW_KEY=yes` in `/etc/costorah/cloud.env`, remove that line again, and tell people to run
+  `aineb-agent login` again.
+- **Try a restore** before you invite people, and once every few months: a backup that was never restored is a guess.
+
+## Know when it is down
+
+systemd restarts the server when it crashes, and also when it stops answering (its watchdog, one minute). To hear about
+an outage yourself, add an uptime check: Google Cloud console > **Monitoring** > **Uptime checks** > **Create**, protocol
+HTTPS, host `app.costorah.com`, path `/healthz`, every 5 minutes, with an e-mail notification channel. `/healthz`
+answers `ok` only while the server can read its database.
 
 ## Remove it all
 
@@ -182,4 +202,5 @@ Cloudflare too.
 - nginx limits `/v1/signup/*`, `/v1/login/*` and `/v1/device/code` to about 30 requests a minute per client IP
   (burst 10), answering 429 above that, as `docs/LAUNCH.md` asks. The cloud's own caps (`COSTORAH_MAX_*`) still apply.
 - Requests to any other host name, or to the bare IP, are dropped.
-- HSTS is sent with a one-day lifetime while this is a test; raise it once the name is settled.
+- The server sends HSTS with a one-year lifetime, so browsers only ever use HTTPS for this name.
+- nginx's log leaves out everything after `?` in an address, because invite and laptop codes travel there.

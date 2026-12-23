@@ -68,10 +68,14 @@ grep -q "the service is not reachable" <<< "$out" || { echo "$out"; fail "setup 
 [ -x "$h/bin/aineb-agent" ] || fail "binary not installed"
 "$h/bin/aineb-agent" version >/dev/null
 
-echo "== install.sh, unsigned script (no key yet)"
+echo "== install.sh without a release key: refused, unless asked for"
 h="$work/h2"; mkdir -p "$h"
-out=$(run_env "$h" COSTORAH_NO_SETUP=1 sh "$here/scripts/install.sh" 2>&1 < /dev/null) || { echo "$out"; fail "unsigned install failed"; }
-grep -q "not signed yet" <<< "$out" || { echo "$out"; fail "no unsigned notice"; }
+out=$(run_env "$h" COSTORAH_NO_SETUP=1 sh "$here/scripts/install.sh" 2>&1 < /dev/null) && { echo "$out"; fail "an unsigned install went ahead"; }
+grep -q "has no release key" <<< "$out" || { echo "$out"; fail "no reason given"; }
+[ ! -e "$h/bin/aineb-agent" ] || fail "an unsigned binary was installed"
+if run_env "$h" node "$here/packaging/npm/bin/costorah.js" --install-only >/dev/null 2>&1; then fail "npm installed without a release key"; fi
+out=$(run_env "$h" COSTORAH_ALLOW_UNSIGNED=1 COSTORAH_NO_SETUP=1 sh "$here/scripts/install.sh" 2>&1 < /dev/null) || { echo "$out"; fail "unsigned install failed"; }
+grep -q "skipping the signature check" <<< "$out" || { echo "$out"; fail "no unsigned notice"; }
 [ -x "$h/bin/aineb-agent" ] || fail "binary not installed (unsigned)"
 
 echo "== install.sh, signed, checked with bc (as on a Mac without Homebrew's OpenSSL); PATH added once"
@@ -105,6 +109,9 @@ cp "$bin" "$work/rel/aineb-agent-$target"
 "$here/scripts/release-keygen.sh" "$work/other.pem" >/dev/null
 "$here/scripts/release-sign.sh" "$work/rel/manifest.json" "$work/other.pem" >/dev/null
 if run_env "$h" sh "$work/install.sh" "${SETUP[@]}" >/dev/null 2>&1 < /dev/null; then fail "install.sh took a manifest signed by another key"; fi
+# a released script keeps to its own key, whatever the environment says
+other=$(openssl pkey -in "$work/other.pem" -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')
+if run_env "$h" COSTORAH_RELEASE_PUBKEY="$other" sh "$work/install.sh" "${SETUP[@]}" >/dev/null 2>&1 < /dev/null; then fail "install.sh took its key from the environment"; fi
 out=$(run_env "$h" COSTORAH_VERIFIER=bc sh "$work/install.sh" "${SETUP[@]}" 2>&1 < /dev/null) && fail "install.sh (bc) took a manifest signed by another key"
 grep -q "signature does not match" <<< "$out" || { echo "$out"; fail "install.sh (bc): no signature error"; }
 if run_env "$h" COSTORAH_RELEASE_PUBKEY="$pub" node "$here/packaging/npm/bin/costorah.js" --install-only >/dev/null 2>&1; then fail "npm took a manifest signed by another key"; fi

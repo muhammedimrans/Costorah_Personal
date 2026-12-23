@@ -121,8 +121,10 @@ compromised phone or passkey provider.
 | Downgrade to an old, vulnerable version | only newer versions are installed | `versions` |
 | Plain-http redirect | refused (also after redirects) | `update.rs` |
 | Old signed manifest replayed to hold a laptop on an old version | the manifest has a signed expiry (`expires_at`, 90 days by default); past it the agent and `install.sh` refuse it and the agent's log says so. Plain http to localhost works in development builds only | `manifests_expire`, `update_from_a_local_server`, `localhost_only_in_development_builds` |
-| Release key stolen | **open**: no key rotation in the manifest yet. Keep the key offline; a stolen key means shipping a new build with a new key |
-| `install.sh` run without the key | the signature check needs OpenSSL 1.1.1+ (Homebrew's openssl@3 is used on a Mac); without it the installer stops unless `COSTORAH_ALLOW_UNSIGNED=1` |
+| Release key stolen or lost | agents also accept a release signed with a recovery key whose private half is kept offline, which brings them the new release key (`docs/RELEASING.md`). The release key itself sits in a GitHub environment that only an approved release can read. **Partly open**: a thief can sign for agents that have not updated yet |
+| Release from code nobody reviewed | the workflow refuses a tag that is not on `main` or does not match the version, and never makes an unsigned release. Branch and tag protection are repository settings |
+| An installer without a release key, or given another key | a released installer or npm package uses only the key built into it; one without a key stops unless `COSTORAH_ALLOW_UNSIGNED=1`. The npm package also refuses a release of another version than its own |
+| `install.sh` run without OpenSSL | the signature check needs OpenSSL 1.1.1+ (Homebrew's openssl@3 is used on a Mac); without it the installer stops unless `COSTORAH_ALLOW_UNSIGNED=1` |
 
 ## For the penetration testers
 

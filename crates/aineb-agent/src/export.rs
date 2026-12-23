@@ -9,7 +9,8 @@
 //!   run as a formula (starting with = + - @, a tab or a carriage return) get a leading apostrophe.
 
 use crate::auditstore::{CpLine, Line};
-use aineb_core::audit::SignedCheckpoint;
+use aineb_core::audit::{record_hash, Log, SignedCheckpoint};
+use aineb_core::canary::hex;
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +78,8 @@ fn complete_checkpoints(text: &str) -> Result<Vec<CpLine>, String> {
 
 /// The signed JSON Lines export of `audit.jsonl` and `checkpoints.jsonl` (their text). Checkpoints that cover more
 /// records than the export holds (written after the records were read) are left out.
-pub fn jsonl(audit: &str, checkpoints: &str, device_key: &str, now: u64) -> Result<(String, usize), String> {
+/// The header's `seal` is keyed with this laptop's secret (`log`) and says where the file ends.
+pub fn jsonl(audit: &str, checkpoints: &str, device_key: &str, now: u64, log: &Log) -> Result<(String, usize), String> {
     let lines = complete_lines(audit)?;
     let cps: Vec<CpLine> = complete_checkpoints(checkpoints)?.into_iter().filter(|c| c.size as usize <= lines.len()).collect();
     let header = json!({
@@ -86,6 +88,7 @@ pub fn jsonl(audit: &str, checkpoints: &str, device_key: &str, now: u64) -> Resu
         "records": lines.len(),
         "checkpoints": cps.len(),
         "device_key": device_key,
+        "seal": seal(log, lines.len(), &iso_utc(now), lines.last().map(|(_, l)| l))?,
         "check": "aineb-agent audit verify FILE, on the laptop that wrote it",
     });
     let mut out = String::with_capacity(audit.len() + checkpoints.len() + 512);
@@ -100,6 +103,16 @@ pub fn jsonl(audit: &str, checkpoints: &str, device_key: &str, now: u64) -> Resu
         out.push('\n');
     }
     Ok((out, lines.len()))
+}
+
+/// The number of records, the time of the export and the last record, keyed with this laptop's secret: cutting records
+/// (and the checkpoints that cover them) off the end of the file no longer goes unnoticed.
+pub fn seal(log: &Log, records: usize, exported_at: &str, last: Option<&Line>) -> Result<String, String> {
+    let last = match last {
+        Some(l) => hex(&record_hash(&l.record().ok_or_else(|| format!("record {}: malformed", l.seq))?)),
+        None => String::new(),
+    };
+    Ok(hex(&log.keyed("export", format!("{records} {exported_at} {last}").as_bytes())))
 }
 
 /// What a JSON Lines export holds: (header, records, checkpoints).

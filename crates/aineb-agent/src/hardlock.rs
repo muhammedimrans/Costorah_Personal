@@ -730,14 +730,18 @@ mod linux {
 
     /// Whether this computer allows the hard lock. Ok(note) or Err(why not).
     pub fn check() -> Result<String, String> {
+        // SAFETY: getuid and getgid take nothing and cannot fail.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             return Err(format!("fork: {}", errno()));
         }
         if pid == 0 {
+            // SAFETY: unshare takes only flags; it changes this child alone.
             let ok = unsafe { libc::unshare(NS_FLAGS) } == 0 && map_ids(uid, gid).is_ok();
             if !ok {
+                // SAFETY: _exit ends this forked child at once, without running the parent's exit handlers.
                 unsafe { libc::_exit(1) }
             }
             // what the kernel enforces of the Landlock rules (an empty rule set: this child can read nothing after)
@@ -747,9 +751,11 @@ mod linux {
                 Ok(landlock::RulesetStatus::NotEnforced) => 12,
                 Err(_) => 13,
             };
+            // SAFETY: _exit ends this forked child at once, without running the parent's exit handlers.
             unsafe { libc::_exit(code) }
         }
         let mut st = 0;
+        // SAFETY: `st` is a live, writable int for the whole call.
         unsafe { libc::waitpid(pid, &mut st, 0) };
         let code = if libc::WIFEXITED(st) { libc::WEXITSTATUS(st) } else { 1 };
         let landlock = match code {
@@ -813,6 +819,7 @@ mod linux {
 
     fn mount(src: Option<&CStr>, target: &CStr, fstype: Option<&CStr>, flags: libc::c_ulong, data: Option<&CStr>) -> io::Result<()> {
         let p = |c: Option<&CStr>| c.map(|c| c.as_ptr()).unwrap_or(std::ptr::null());
+        // SAFETY: every pointer is null or comes from a CStr that lives through the call; the kernel only reads them.
         let r = unsafe { libc::mount(p(src), target.as_ptr(), p(fstype), flags, p(data).cast()) };
         if r == 0 {
             Ok(())
@@ -824,7 +831,9 @@ mod linux {
     /// Bind a path over itself and make that read-only, keeping the flags the kernel locks (nosuid, nodev, ...).
     fn bind_ro(p: &CStr) -> io::Result<()> {
         mount(Some(p), p, None, libc::MS_BIND | libc::MS_REC, None)?;
+        // SAFETY: statvfs is a plain C struct of numbers, for which all zeros is a valid value.
         let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `p` is a NUL-terminated string and `st` a live, writable statvfs.
         if unsafe { libc::statvfs(p.as_ptr(), &mut st) } != 0 {
             return Err(errno());
         }
@@ -840,6 +849,7 @@ mod linux {
     }
 
     fn loopback_up() -> io::Result<()> {
+        // SAFETY: the socket is ours and closed once; `ifr` is a zeroed plain C struct whose name (at most 16 bytes, NUL-terminated) and flags are set before the kernel reads it.
         unsafe {
             let s = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
             if s < 0 {
@@ -883,6 +893,7 @@ mod linux {
     fn drop_privileges() -> io::Result<()> {
         // root inside the box gets no capabilities back on exec, and none can be kept across a uid change
         const SECURE: libc::c_ulong = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7);
+        // SAFETY: prctl gets only numbers; capset gets a header and the two data blocks that version 3 of the call reads, both alive for the call.
         unsafe {
             if libc::prctl(libc::PR_SET_SECUREBITS, SECURE, 0, 0, 0) != 0 {
                 return Err(errno());
@@ -1049,6 +1060,7 @@ mod linux {
     fn install_seccomp() -> io::Result<()> {
         let prog = seccomp_program();
         let fprog = libc::sock_fprog { len: prog.len() as u16, filter: prog.as_ptr() as *mut _ };
+        // SAFETY: `fprog` and the filter it points to (`prog`) live through the call; the kernel copies them.
         if unsafe { libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER as libc::c_ulong, &fprog as *const _ as libc::c_ulong, 0, 0) } != 0 {
             return Err(errno());
         }
@@ -1094,6 +1106,7 @@ mod linux {
         let home = crate::state::home();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let (ro, hide) = protected_paths(&home, &cwd, &dir);
+        // SAFETY: getuid and getgid take nothing and cannot fail.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
         let mut tmpfs = vec![];
         for p in [PathBuf::from(format!("/run/user/{uid}")), PathBuf::from("/tmp/.X11-unix")] {
@@ -1159,6 +1172,7 @@ mod linux {
         };
         let missing = Missing::now(&home, &cwd);
         let parent = std::process::id() as libc::pid_t;
+        // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             eprintln!("aineb-run: fork: {}", errno());
@@ -1168,9 +1182,11 @@ mod linux {
             drop(svc_l);
             drop(proxy_l);
             let code = outer_child(&plan, parent);
+            // SAFETY: _exit ends this forked child at once, without running the parent's exit handlers.
             unsafe { libc::_exit(code) }
         }
         // outside: serve the proxy and the service socket, then wait
+        // SAFETY: SIG_IGN is a valid handler for both signals; no Rust code runs in a signal handler.
         unsafe {
             libc::signal(libc::SIGINT, libc::SIG_IGN);
             libc::signal(libc::SIGQUIT, libc::SIG_IGN);
@@ -1202,6 +1218,7 @@ mod linux {
             });
         }
         let mut st = 0;
+        // SAFETY: `st` is a live, writable int for the whole call.
         while unsafe { libc::waitpid(pid, &mut st, 0) } < 0 && errno().kind() == io::ErrorKind::Interrupted {}
         drop(watch);
         let _ = std::fs::remove_dir_all(&tmp);
@@ -1216,6 +1233,7 @@ mod linux {
 
     /// In the first child: make the namespaces, then become pid 1's parent and pass on its exit status.
     fn outer_child(plan: &Plan, parent: libc::pid_t) -> i32 {
+        // SAFETY: these calls take only numbers and act on this forked child.
         unsafe {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0);
             if libc::getppid() != parent {
@@ -1230,19 +1248,24 @@ mod linux {
             eprintln!("aineb-run: uid map: {e}");
             return 125;
         }
+        // SAFETY: getpid takes nothing and cannot fail.
         let me = unsafe { libc::getpid() };
+        // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             return 125;
         }
         if pid == 0 {
+            // SAFETY: this prctl takes only numbers.
             unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) };
+            // SAFETY: getppid takes nothing and cannot fail.
             if unsafe { libc::getppid() } != me && unsafe { libc::getppid() } != 0 {
                 return 125;
             }
             return init(plan);
         }
         let mut st = 0;
+        // SAFETY: `st` is a live, writable int for the whole call.
         while unsafe { libc::waitpid(pid, &mut st, 0) } < 0 && errno().kind() == io::ErrorKind::Interrupted {}
         if libc::WIFEXITED(st) {
             libc::WEXITSTATUS(st)
@@ -1319,11 +1342,13 @@ mod linux {
         }
         let mut argv: Vec<*const libc::c_char> = plan.argv.iter().map(|a| a.as_ptr()).collect();
         argv.push(std::ptr::null());
+        // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let child = unsafe { libc::fork() };
         if child < 0 {
             return 125;
         }
         if child == 0 {
+            // SAFETY: this is the forked child: the descriptors are its own copies, `argv` ends with a null pointer and points into `plan.argv`, `msg` lives through the write, and _exit never returns.
             unsafe {
                 if let Some(l) = &svc_l {
                     libc::close(l.as_raw_fd());
@@ -1358,6 +1383,7 @@ mod linux {
         }
         loop {
             let mut st = 0;
+            // SAFETY: `st` is a live, writable int for the whole call.
             let r = unsafe { libc::waitpid(-1, &mut st, 0) };
             if r < 0 {
                 if errno().kind() == io::ErrorKind::Interrupted {

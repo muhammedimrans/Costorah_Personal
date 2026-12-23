@@ -169,7 +169,9 @@ fn export_log(fmt: export::Format) -> Result<(String, Option<usize>, &'static st
     let (text, n) = match fmt {
         export::Format::Jsonl => {
             let k = state::Keys::load_or_create(&dir)?;
-            export::jsonl(&audit, &read("checkpoints.jsonl")?, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now())?
+            auditstore::verify(&dir, &k.device, k.mac_key).map_err(|e| format!("the log does not check out: {e}"))?;
+            let log = aineb_core::audit::Log::new(k.device.clone(), k.mac_key);
+            export::jsonl(&audit, &read("checkpoints.jsonl")?, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now(), &log)?
         }
         export::Format::Csv => export::csv(&audit)?,
     };
@@ -187,6 +189,19 @@ fn verify_export(text: &str, k: &state::Keys) -> Result<(usize, usize, String), 
         return Err(format!("the header says {} records but the file has {}", header["records"], lines.len()));
     }
     let (n, c) = auditstore::verify_parts(&lines, &cps, &k.device, k.mac_key)?;
+    match header["seal"].as_str() {
+        Some(s) => {
+            let log = aineb_core::audit::Log::new(k.device.clone(), k.mac_key);
+            if s != export::seal(&log, n, header["exported_at"].as_str().unwrap_or(""), lines.last())? {
+                return Err("records were cut off at the end, or the header was changed".into());
+            }
+        }
+        None => {
+            return Err(format!(
+                "the {n} records are unchanged, but the file does not say where it ends (made by a version before 0.1.2, or the seal was removed), so records may be missing at the end; export the log again"
+            ))
+        }
+    }
     Ok((n, c, header["exported_at"].as_str().unwrap_or("at an unknown time").to_string()))
 }
 
@@ -288,8 +303,10 @@ fn main() {
         ["version"] | ["--version"] => println!("aineb-agent {} ({})", env!("CARGO_PKG_VERSION"), update::target()),
         ["update"] | ["update", "--check"] => {
             let only_check = a.len() == 2;
-            let Some(k) = update::built_in_key() else { die("this build has no release key, so it cannot check updates; build it again or install a release") };
-            let key = update::parse_key(k).unwrap_or_else(|e| die(&e));
+            if update::built_in_key().is_none() {
+                die("this build has no release key, so it cannot check updates; build it again or install a release")
+            }
+            let key = update::trusted_keys().unwrap_or_else(|e| die(&e));
             let url = std::env::var("COSTORAH_UPDATE_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| state::Config::load(&state::state_dir()).update_url);
             match update::check(&url, &key, env!("CARGO_PKG_VERSION")).unwrap_or_else(|e| die(&e)) {
                 None => println!("aineb-agent {} is the newest version.", env!("CARGO_PKG_VERSION")),
@@ -636,7 +653,7 @@ fn main() {
                 let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
                 match cloud::heartbeat(&state::state_dir(), &k) {
                     Ok(v) => {
-                        println!("{}", "The cloud answers.");
+                        println!("The cloud answers.");
                         let manage = cloud::account_url(&e.server).map(|u| format!(" Make new ones on the web, after signing in with your passkey: {u}")).unwrap_or_default();
                         match cloud::recovery_count(&v) {
                             Some((0, _)) => println!("No account recovery codes left: if you lose every passkey you cannot get back in.{manage}"),
@@ -1113,8 +1130,17 @@ mod tests {
         let k = state::Keys::load_or_create(d.path()).unwrap();
         let audit = std::fs::read_to_string(d.path().join("audit.jsonl")).unwrap();
         let cps = std::fs::read_to_string(d.path().join("checkpoints.jsonl")).unwrap_or_default();
-        let (text, n) = export::jsonl(&audit, &cps, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now()).unwrap();
+        let (text, n) = export::jsonl(&audit, &cps, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now(), &aineb_core::audit::Log::new(k.device.clone(), k.mac_key)).unwrap();
         assert_eq!(verify_export(&text, &k).unwrap().0, n);
+        // the last record and its checkpoint cut off, the header made to fit: noticed
+        let (h, lines, _) = export::parse_bundle(&text).unwrap();
+        let mut h2 = h.clone();
+        h2["records"] = json!(lines.len() - 1);
+        let short: Vec<String> = std::iter::once(h2.to_string()).chain(audit.lines().take(lines.len() - 1).map(String::from)).collect();
+        assert!(verify_export(&short.join("\n"), &k).unwrap_err().contains("cut off"));
+        h2.as_object_mut().unwrap().remove("seal");
+        let bare: Vec<String> = std::iter::once(h2.to_string()).chain(short[1..].iter().cloned()).collect();
+        assert!(verify_export(&bare.join("\n"), &k).unwrap_err().contains("may be missing"));
         // a CSV row whose text would be a formula gets an apostrophe
         let line = r#"{"seq":1,"ts":0,"actor":"s","action":"note","decision":"ok","detail":"=HYPERLINK(\"http://x\")","detail_mac":"00","prev":"00"}"#;
         let (csv, _) = export::csv(&format!("{line}\n")).unwrap();

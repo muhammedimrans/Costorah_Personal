@@ -929,17 +929,18 @@ impl Service {
     /// signature over every record), then reads both files while no record is being written.
     pub fn export(&self, f: crate::export::Format) -> Result<(String, usize), String> {
         self.audit_plain("person", "audit.export", "ok", &format!("Activity log exported as {}", f.ext().to_uppercase()));
+        let mut st = self.store.lock().unwrap();
+        let log = self.engine.audit.lock().unwrap();
         let (audit, cps) = {
-            let mut st = self.store.lock().unwrap();
-            let log = self.engine.audit.lock().unwrap();
             st.checkpoint(&log).map_err(|e| format!("checkpoint: {e}"))?;
             let read = |n: &str| std::fs::read_to_string(self.dir.join(n)).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(String::new()) } else { Err(format!("{n}: {e}")) });
             (read("audit.jsonl")?, read("checkpoints.jsonl")?)
         };
         match f {
-            crate::export::Format::Jsonl => crate::export::jsonl(&audit, &cps, &self.device_key, now()),
+            crate::export::Format::Jsonl => crate::export::jsonl(&audit, &cps, &self.device_key, now(), &log),
             crate::export::Format::Csv => crate::export::csv(&audit),
         }
+        .and_then(|(text, n)| if n == log.len() { Ok((text, n)) } else { Err(format!("the log on the disk has {n} records but Costorah wrote {}; run `aineb-agent audit verify`", log.len())) })
     }
 
     /// `GET /v1/audit/export?format=jsonl|csv`: (status, headers, body). Only the full token: the box token inside
@@ -1347,11 +1348,10 @@ pub fn serve(svc: Arc<Service>, listener: TcpListener) {
 /// Phase 5: look for a signed update once a day. Notes it in the log; installs it only with `auto_update` on, then
 /// exits so the login service (launchd, systemd) starts the new binary.
 pub fn spawn_updates(svc: Arc<Service>) {
-    let Some(k) = crate::update::built_in_key() else { return };
-    if !svc.cfg.update_check {
+    if !svc.cfg.update_check || crate::update::built_in_key().is_none() {
         return;
     }
-    let Ok(key) = crate::update::parse_key(k) else { return };
+    let Ok(key) = crate::update::trusted_keys() else { return };
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(120));
         let mut noted = String::new();

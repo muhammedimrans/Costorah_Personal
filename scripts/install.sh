@@ -16,7 +16,9 @@ set -eu
 
 REPO_URL="${COSTORAH_RELEASES:-https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download}"
 # filled in by the release workflow; empty in a checkout
-RELEASE_PUBKEY="${COSTORAH_RELEASE_PUBKEY:-@RELEASE_PUBKEY@}"
+RELEASE_PUBKEY="@RELEASE_PUBKEY@"
+# only a checkout, which has no key of its own, takes one from outside
+case "$RELEASE_PUBKEY" in ""|@*) RELEASE_PUBKEY="${COSTORAH_RELEASE_PUBKEY:-}" ;; esac
 BIN_DIR="${COSTORAH_BIN_DIR:-$HOME/.local/bin}"
 
 say() { printf '%s\n' "$*"; }
@@ -108,7 +110,9 @@ trap 'rm -rf "$tmp"' EXIT
 curl -fsSL --proto '=https' --tlsv1.2 "$REPO_URL/manifest.json" -o "$tmp/manifest.json" || die "could not download the release manifest"
 
 case "$RELEASE_PUBKEY" in
-  ""|@*) say "This release is not signed yet (no release key in this script); skipping the signature check. The SHA-256 of the download is still checked." ;;
+  "")
+    [ "${COSTORAH_ALLOW_UNSIGNED:-}" = 1 ] || die "this copy of install.sh has no release key, so it cannot check the download. Use the one from https://personal.costorah.com/install.sh (for a test of your own, COSTORAH_ALLOW_UNSIGNED=1 installs without the check)"
+    say "No release key in this script; skipping the signature check because COSTORAH_ALLOW_UNSIGNED=1 (the SHA-256 is still checked)." ;;
   *)
     curl -fsSL --proto '=https' --tlsv1.2 "$REPO_URL/manifest.json.sig" -o "$tmp/manifest.json.sig" || die "could not download the manifest signature"
     b64d() { base64 -d 2>/dev/null || base64 -D; }
