@@ -1,6 +1,6 @@
 # Security test results
 
-Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`) and 5 (`f202aaa`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+Stages 2 (`3fb54c7`), 3 (`53c6286`), 4 (`798691e`), 5 (`f202aaa`) and 6 (`b7ac764`), all 2026-12-23. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
 
 ## Tools
 
@@ -187,13 +187,68 @@ Existing tests chosen by name for passkeys, approvals, policy, limits, rules, ki
 cover replayed approvals and requests, older policies, tampered requests and use across accounts. After the CP-27 fix
 the full suite was run: 206 passed, 0 failed, 1 ignored (the known gap).
 
+## Stage 6: API, database and infrastructure
+
+Everything ran on this computer, with fake accounts. "Router" means the server's own routes with an in-memory database and a
+software passkey. "Program" means the real server program with two workers. "nginx" means the site from `provision.sh`
+with a test certificate on a local port, in front of a stand-in server.
+
+| Test | Level | Expected | Actual | Finding |
+|---|---|---|---|---|
+| Another account renames, pauses or removes a laptop | router | Refused | 404 | |
+| Another account decides, reads or cancels an approval request | router | Refused | 404 | |
+| A laptop signs with its own key as another laptop | router | Refused | 401 | |
+| A laptop of one account approved into another | router | Refused | Refused | |
+| 9 reading routes with no session, and with a made-up one | router | Refused | 401 for all | |
+| 11 changing routes with no origin, `null`, another site, a look-alike | router | Refused | 403 for all 44 | |
+| Sign-in answer used twice, expired, by another passkey, for another origin | router | Refused | Refused | |
+| Cookie used after sign-out | router | Refused | 401 | |
+| Old passkey after account recovery | router | Refused, or the owner is asked | Accepted | CP-34 |
+| Copied session after the owner signs in and out | router | Can be ended | Still works, no way to end it | CP-34 |
+| Owner signs in after a stranger's 10 unfinished sign-ins | router | Works | 429 | CP-35 |
+| Recovery and sign-up after 199 requests for made-up addresses | router | Works | 429 for everyone | CP-35 |
+| Sign-up code after a stranger asks for recovery of that address | router | Works | Refused | CP-35 |
+| 40 quick requests: sign-in, sign-up, device code | nginx | Limited | 10 or 11 pass | |
+| 40 quick requests: recovery | nginx | Limited | All pass | CP-35 |
+| Made-up `CF-Connecting-IP` sent straight to the VM | nginx | Ignored | Ignored | |
+| 40 IPv6 addresses of one network, through the proxy | nginx | Limited | All pass | CP-35 |
+| Unrelated page during 6 sign-ups with a 4-second mail command | program | At once | 7.5 s | CP-36 |
+| Day-old session removes a laptop, joins one, replaces rules | router | Fresh sign-in | Accepted, no mail | CP-37 |
+| Kill switch signal to a removed laptop | router | Arrives | 401 | CP-37 |
+| Paused laptop fetches rules, approvals, events | router | Something changes | Nothing changes | CP-38 |
+| Unrelated page during two saves of 200 slow patterns | program | At once | 9.8 s | CP-39 |
+| Payment event with a wrong secret, or an hour old | router | Refused | 400 | |
+| Payment event retried after a failure; late event; other subscription | router | Correct plan | Wrong plan each time | CP-40 |
+| Requests after a crash that held the database lock | router | Work | Crash | CP-41 |
+| Start with the signing key file missing | program | Refuses | Makes a new key, not logged | CP-42 |
+| 300 kB body, invalid JSON, wrong type, 100,000 nested lists | program | Refused | 413, 400, 415, 400; still up | |
+| Paths outside the app (`/../c.db`, `/.git/config`, `/metrics`) | program | Refused | 404 | |
+| Cross-site preflight request | program | No permission | None given | |
+
+**Trivy** (built from source, 385 packages in both lock files): no known vulnerabilities. It does not list the three
+advisories that cargo-audit reported in stage 2. One secret alert, a fake token in a test in `policy.rs`. It found no
+deployment files of a type it can check, so the scripts in `deploy/gcp` were read by hand and with shellcheck (2 warnings about
+`grep -q` in pipes, no security effect).
+
+**OWASP ZAP** 2.17.1, active scan of the program with a signed-in fake account, from a hand-written list of 31 calls on 28 routes:
+113 checks passed, 2 raised alerts. The SQL injection alert on `/v1/recover/verify` was checked and is a **false alarm**: the text of the
+answer changes after five wrong tries, whatever is sent. Repeating it with 21 payloads and a fresh counter each time gave no
+difference, and all queries use bound values. The other alert only says that the web page is not JSON. The database was intact
+afterwards. Routes that need a passkey signature or a laptop's signature were hardly reached by ZAP; the router tests cover them.
+
+`systemd-analyze security` rates the service 3.0 ("OK"). The product code did not change in this stage, so the full test
+suite was not run again.
+
 ## Not tested, and why
 
 | Item | Reason |
 |---|---|
 | CodeQL | Not available in this environment |
 | Semgrep's public rules | Its rule server is blocked here; own rules were used |
-| Trivy, OWASP ZAP, API tests | Stage 6 |
+| The live server, its VM, firewall and Cloudflare settings | Out of bounds; the scripts that create them were read instead |
+| Load tests | Only small local bursts were run |
+| The Stripe service itself | Signed test events were used; no contact with Stripe |
+| Restoring a disk snapshot | Needs the Google project |
 | Fuzzing, Miri | Later stages; the repository has no fuzz targets |
 | Tetragon | Needs kernel features that this machine lacks |
 | macOS and Windows behaviour | Source read only; needs real machines |
