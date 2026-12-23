@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Approving a risky step from your phone with a passkey (illustration)</title>
+  <defs>
+    <clipPath id="card"><rect width="1280" height="520" rx="28"/></clipPath>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffa45c"/><stop offset="0.55" stop-color="#fed46b"/><stop offset="1" stop-color="#d2f06a"/></linearGradient>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7d7b75"/></marker>
+  </defs>
+  <rect width="1280" height="520" rx="28" fill="#141414"/>
+  <text x="64" y="70" font-size="30" font-weight="800" fill="#f2f1ee">Say yes or no from your phone</text>
+  <text x="64" y="100" font-size="16" fill="#b0aea8">Optional. Your phone signs your answer with a passkey, and the laptop checks that signature itself before anything runs.</text>
+
+  <!-- step cards -->
+  <g font-size="15">
+    <g transform="translate(64 150)">
+      <rect width="230" height="150" rx="20" fill="#1b1b1a" stroke="#2f2f2c"/>
+      <circle cx="34" cy="36" r="15" fill="#CFF26A"/><text x="34" y="41" text-anchor="middle" font-weight="800" fill="#141414" font-size="14">1</text>
+      <text x="60" y="41" font-weight="700" fill="#f2f1ee" font-size="17">Agent asks</text>
+      <text x="20" y="78" fill="#b0aea8" font-size="13.5">A risky step needs</text>
+      <text x="20" y="98" fill="#b0aea8" font-size="13.5">your OK. The agent</text>
+      <text x="20" y="118" fill="#b0aea8" font-size="13.5">waits on your laptop.</text>
+    </g>
+    <g transform="translate(330 150)">
+      <rect width="230" height="150" rx="20" fill="#1b1b1a" stroke="#2f2f2c"/>
+      <circle cx="34" cy="36" r="15" fill="#CFF26A"/><text x="34" y="41" text-anchor="middle" font-weight="800" fill="#141414" font-size="14">2</text>
+      <text x="60" y="41" font-weight="700" fill="#f2f1ee" font-size="17">Phone buzzes</text>
+      <text x="20" y="78" fill="#b0aea8" font-size="13.5">Only a one-line summary</text>
+      <text x="20" y="98" fill="#b0aea8" font-size="13.5">and a hash of the step</text>
+      <text x="20" y="118" fill="#b0aea8" font-size="13.5">pass through the cloud.</text>
+    </g>
+    <g transform="translate(596 150)">
+      <rect width="230" height="150" rx="20" fill="#1b1b1a" stroke="#2f2f2c"/>
+      <circle cx="34" cy="36" r="15" fill="#CFF26A"/><text x="34" y="41" text-anchor="middle" font-weight="800" fill="#141414" font-size="14">3</text>
+      <text x="60" y="41" font-weight="700" fill="#f2f1ee" font-size="17">You approve</text>
+      <text x="20" y="78" fill="#b0aea8" font-size="13.5">Face ID, fingerprint or</text>
+      <text x="20" y="98" fill="#b0aea8" font-size="13.5">PIN unlocks your passkey,</text>
+      <text x="20" y="118" fill="#b0aea8" font-size="13.5">which signs the answer.</text>
+    </g>
+    <line x1="298" y1="225" x2="326" y2="225" stroke="#7d7b75" stroke-width="2.5" marker-end="url(#arr)"/>
+    <line x1="564" y1="225" x2="592" y2="225" stroke="#7d7b75" stroke-width="2.5" marker-end="url(#arr)"/>
+    <g transform="translate(64 326)">
+      <rect width="762" height="134" rx="20" fill="#CFF26A" fill-opacity="0.07" stroke="#CFF26A" stroke-opacity="0.5"/>
+      <circle cx="34" cy="36" r="15" fill="#CFF26A"/><text x="34" y="41" text-anchor="middle" font-weight="800" fill="#141414" font-size="14">4</text>
+      <text x="60" y="41" font-weight="700" fill="#f2f1ee" font-size="17">Your laptop checks the signature, then lets the step run (or not)</text>
+      <text x="20" y="74" fill="#b0aea8" font-size="13.5">A broken-into cloud cannot say yes for you. The local dashboard can answer too: the first answer wins.</text>
+      <text x="20" y="94" fill="#b0aea8" font-size="13.5">No answer in 60 seconds? Your agent's own prompt asks instead (agents that can't ask in their</text>
+      <text x="20" y="114" fill="#b0aea8" font-size="13.5">own window refuse the step).</text>
+    </g>
+  </g>
+
+  <!-- phone -->
+  <g transform="translate(900 132)">
+    <rect width="300" height="356" rx="40" fill="#0b0b0b" stroke="#3a3a37" stroke-width="3"/>
+    <rect x="112" y="14" width="76" height="20" rx="10" fill="#1f1f1d"/>
+    <text x="150" y="70" text-anchor="middle" font-size="40" font-weight="300" fill="#f2f1ee">9:41</text>
+    <g transform="translate(16 96)">
+      <rect width="268" height="150" rx="18" fill="#262624"/>
+      <g transform="translate(14 14) scale(0.4)">
+        <rect width="64" height="64" rx="15" fill="#141414"/>
+        <path d="M42.7 23A14 14 0 1 0 42.7 41" fill="none" stroke="#CFF26A" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="32" cy="32" r="4.5" fill="#CFF26A"/>
+      </g>
+      <text x="48" y="32" font-size="12" font-weight="700" fill="#b0aea8" letter-spacing="0.5">COSTORAH</text>
+      <text x="250" y="32" text-anchor="end" font-size="11" fill="#7d7b75">now</text>
+      <text x="14" y="62" font-size="14.5" font-weight="700" fill="#f2f1ee">Claude Code wants your OK</text>
+      <text x="14" y="84" font-size="12.5" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" fill="#d7d6d0">git push --force origin main</text>
+      <text x="14" y="104" font-size="12" fill="#b0aea8">force-pushes, which can overwrite</text>
+      <text x="14" y="120" font-size="12" fill="#b0aea8">history on the remote</text>
+    </g>
+    <rect x="16" y="262" width="128" height="44" rx="14" fill="#262624"/>
+    <text x="80" y="290" text-anchor="middle" font-size="15" font-weight="700" fill="#ff8a7d">Deny</text>
+    <rect x="156" y="262" width="128" height="44" rx="14" fill="#CFF26A"/>
+    <text x="220" y="290" text-anchor="middle" font-size="15" font-weight="800" fill="#141414">Approve</text>
+    <text x="150" y="332" text-anchor="middle" font-size="11.5" fill="#7d7b75">Illustration</text>
+  </g>
+  <rect x="0" y="512" width="1280" height="8" fill="url(#glow)" opacity="0.9" clip-path="url(#card)"/>
+</svg>

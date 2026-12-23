@@ -1,410 +1,250 @@
-# Costorah
+<p align="center">
+  <a href="https://personal.costorah.com"><img src="docs/readme/banner.svg" alt="Costorah Personal: a local guard for the AI agents on your laptop. Let your AI agents work. Keep your laptop safe." width="100%"></a>
+</p>
 
-A local guard for the AI agents on your own laptop. It checks every tool call your agent makes before it runs,
-blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a tamper-evident record of what
-happened. Everything stays on your computer.
+<p align="center">
+  <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest"><img src="https://img.shields.io/github/v/release/muhammedimrans/Costorah_Personal?style=flat&label=release&labelColor=141414&color=cff26a" alt="Latest release"></a>
+  <a href="https://www.npmjs.com/package/costorah"><img src="https://img.shields.io/npm/v/costorah?style=flat&label=npx%20costorah&labelColor=141414&color=cff26a" alt="npm package"></a>
+  <a href="https://github.com/muhammedimrans/Costorah_Personal/actions/workflows/ci.yml"><img src="https://github.com/muhammedimrans/Costorah_Personal/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on Linux, macOS and Windows"></a>
+  <img src="https://img.shields.io/badge/built_with-Rust-f2f1ee?style=flat&labelColor=141414" alt="Built with Rust">
+  <img src="https://img.shields.io/badge/runs-on_your_laptop-f2f1ee?style=flat&labelColor=141414" alt="Runs on your laptop">
+</p>
 
-Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode. macOS, Linux and Windows (preview).
+<p align="center">
+  <a href="#-install"><b>Install</b></a> ·
+  <a href="#-how-it-works"><b>How it works</b></a> ·
+  <a href="#-what-it-protects-you-from"><b>What it catches</b></a> ·
+  <a href="docs/GUIDE.md"><b>Full guide</b></a> ·
+  <a href="https://personal.costorah.com"><b>Website</b></a>
+</p>
 
-## Quick start
+> [!NOTE]
+> **Early release (v0.1.0).** It is tested end to end on Linux with Claude Code. The macOS and Windows builds pass
+> every test in CI but have not yet been tried on real Macs and Windows PCs. See [Platform status](#-platform-status).
 
-One command, from the first release on (nothing to compile, no administrator rights):
+## 🤔 What is Costorah Personal?
+
+AI coding agents like **Claude Code**, **Cursor**, **Codex CLI**, **Gemini CLI** and **OpenCode** don't just write
+code. They run commands, read files and visit web pages on your computer. Almost all of that is harmless. But one bad
+step can delete your files, leak your API keys, or follow hidden instructions planted in a web page.
+
+**Costorah Personal is a security guard that sits between your agent and your computer.** Before the agent runs any
+tool, Costorah looks at what it is about to do and gives one of three answers:
+
+| | Answer | What happens | Example |
+|---|---|---|---|
+| 🟢 | **Allow** | Harmless steps run quietly, so the agent keeps working | `npm test` |
+| 🟡 | **Ask** | Risky steps wait for your OK, on your phone or the local dashboard | `git push --force` |
+| 🔴 | **Block** | Dangerous steps never run, and the agent is told why | `rm -rf ~` |
+
+Every answer is written to a signed, tamper-evident log, so you can always see what your agents did while you were
+away. And it all happens **on your own laptop**: your code, prompts and files never leave your computer.
+
+## 🔍 How it works
+
+<p align="center">
+  <img src="docs/readme/how-it-works.svg" alt="Diagram: your AI agent wants to run a tool; Costorah checks the kill switch, the built-in rules and your own rules, and what the session has read; then it allows, asks you, or blocks, and records the answer." width="100%">
+</p>
+
+1. **Your agent wants to do something**, like run a command, read a file or call an MCP tool.
+2. **Costorah checks it on your laptop**, through the agent's own hooks (or, for MCP servers, a small proxy):
+   - **Kill switch:** if you pressed it, nothing runs at all.
+   - **Rules:** built-in rules for deletes, force pushes, secrets, payments and unknown web hosts, plus your own rules.
+   - **What the session has read:** once an agent has read a web page or an MCP tool result (which could hide
+     planted instructions), or seen a secret, Costorah gets stricter for the rest of that session.
+3. **It answers Allow, Ask or Block**, and writes the answer to the log.
+
+<p align="center">
+  <img src="docs/readme/three-answers.svg" alt="Real answers from aineb-agent check. Allow: npm test, cargo build, git status, git push origin main. Ask: git push --force origin main, npm publish, curl piped to sh, reading an SSH key. Block: rm -rf ~, sudo rm -rf /, dd onto a disk." width="100%">
+</p>
+
+You can ask Costorah how it would answer any command, without running it:
 
 ```sh
-# macOS or Linux
+aineb-agent check 'git push --force origin main'
+# Bash: git push --force origin main
+#   ASK    (waits for your OK)
+#   - force-pushes, which can overwrite history on the remote
+```
+
+When Costorah has no objection, your agent's own permission prompts stay in charge, exactly as before.
+
+## 🚨 What it protects you from
+
+| The worry | What Costorah does |
+|---|---|
+| 💥 The agent runs something destructive (`rm -rf ~`, a force push, dropping a database) | Blocks the worst outright and asks you about the rest |
+| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files leaving the machine |
+| 🕵️ A web page or tool output hijacks it (prompt injection) | Marks the session; from then on risky actions need your OK |
+| 💳 It spends money | Payment APIs and money-moving MCP tools need your OK, or stay inside the limits you set |
+| 🔌 An MCP server changes a tool after you trusted it | The changed tool is held back until you approve it |
+| 🌐 It sends data to a site you never use | Once it has read outside content, hosts not on your allowed list need your OK; once it has seen secrets, they are refused |
+| 🪤 Something goes after your credentials | Optional decoy keys ("canaries"): if an agent sends one anywhere, that conversation is stopped |
+| 📜 "What did it do while I was away?" | A signed, hash-chained log in plain words; `aineb-agent audit verify` checks it |
+| 🛑 "Stop it now" | The kill switch, from the terminal, the dashboard, or your phone |
+
+## 📱 Approve from your phone
+
+<p align="center">
+  <img src="docs/readme/phone-approval.svg" alt="Illustration: the agent asks, your phone gets a notification with a one-line summary, you approve with your passkey, and your laptop checks the signature before the step runs." width="100%">
+</p>
+
+Phone approvals are **optional** and need an account at [app.costorah.com](https://app.costorah.com) (during the
+beta, sign-up may ask for an invite code). You sign in with a **passkey**, so there is no password to leak.
+
+- 🔔 **Instant alerts.** When an agent needs your OK, your phone gets a notification.
+- 🔏 **Signed answers.** Approving asks for your passkey. Your laptop checks that signature itself, and it only trusts
+  passkeys you have confirmed on that laptop, so a broken-into cloud cannot approve anything for you.
+- 🛑 **Remote kill switch.** One tap stops every agent on all your connected laptops. Turning them back on needs your
+  passkey.
+- 💻 **No phone? No problem.** The local dashboard (`aineb-agent dashboard`) shows the same questions, with Approve,
+  Deny, Always allow and Always block.
+
+## 🔒 Your data stays yours
+
+<p align="center">
+  <img src="docs/readme/your-data.svg" alt="Stays on your laptop: prompts, files and code, tool input and output, the full log, the device key and the decision itself. The cloud keeps, only with an account: e-mail and passkey public keys, laptop names and public keys, approval summaries with a hash for 30 days, kill switch and web rules, and push addresses or plan ids if used." width="100%">
+</p>
+
+Costorah is **local-first**. The decision is made by the `aineb-agent` service on your own machine, which only
+listens on your own computer (127.0.0.1). Everything works without an account. Rules you set on the web are signed by
+the cloud, checked on the laptop, and can only make Costorah stricter, never looser.
+
+## 🚀 Install
+
+**One command. No compiling, no administrator rights.** Each installer downloads the prebuilt `aineb-agent` for your
+computer, checks the release signature and SHA-256, adds it to your PATH and starts a guided setup.
+
+**🐧 Linux or 🍎 macOS**
+
+```sh
 curl -fsSL https://personal.costorah.com/install.sh | sh
-# macOS with Homebrew (then run `aineb-agent setup`)
+```
+
+**🍺 macOS with Homebrew**
+
+```sh
 brew install muhammedimrans/costorah/costorah
-# anywhere with Node.js 18+
+aineb-agent setup
+```
+
+**🪟 Windows 10 or 11 (PowerShell)**
+
+```powershell
+irm https://personal.costorah.com/install.ps1 | iex
+```
+
+**📦 Anywhere with Node.js 18+**
+
+```sh
 npx costorah
 ```
 
-```powershell
-# Windows 10 or 11, in PowerShell
-irm https://personal.costorah.com/install.ps1 | iex
-```
+> [!TIP]
+> `aineb-agent setup` explains each step and asks before doing it, with the safe answer as the default. Pressing
+> Enter all the way through gives a working install. It connects your agents, starts the background service and can
+> link your phone.
 
-Each downloads the prebuilt `aineb-agent` for your computer, checks the release signature and the SHA-256, puts it in
-`~/.local/bin` (`%LOCALAPPDATA%\Programs\Costorah` on Windows), adds that folder to your PATH and starts
-`aineb-agent setup` (Homebrew puts it on the PATH itself and leaves setup to you). The personal.costorah.com addresses
-redirect to the latest release's `install.sh` and `install.ps1` (`site/_redirects`). Before the first release, build
-it with Rust and run the same setup:
+Prefer to build it yourself? With Rust installed: `cargo build --release`, then `./target/release/aineb-agent setup`.
+The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
 
-```sh
-cargo build --release
-./target/release/aineb-agent setup     # guided: connects your agents, starts the service, explains each step
-```
-
-`setup` asks before each step and explains it, with the safe answer as the default, so pressing Enter all the way
-through gives a working install. `aineb-agent setup --yes` takes every default without asking (for scripts);
-`--no-service`, `--cursor`, `--codex`, `--gemini`, `--opencode`, `--no-mcp`, `--login`, `--server URL` and the like
-change single answers
-(`aineb-agent setup --help`). Over SSH it also offers to keep the service running after you log out
-(`loginctl enable-linger`). The steps it runs can still be run one by one:
+## 🧰 Everyday commands
 
 ```sh
-./target/release/aineb-agent install claude-code   # adds hooks to ~/.claude/settings.json (backup kept)
-./target/release/aineb-agent service install       # start with your login (launchd / systemd --user)
-# or run it in a terminal:
-./target/release/aineb-agent serve
-```
-
-Then use Claude Code (or Cursor, Codex CLI, Gemini CLI, OpenCode) as usual.
-
-```sh
-aineb-agent log 20          # what did my agents do?
-aineb-agent kill            # stop every agent tool call now
-aineb-agent kill --off
-aineb-agent audit verify    # check the record has not been altered
-aineb-agent log --export activity.csv   # save the whole log (a .jsonl name saves the signed record)
-aineb-agent audit verify activity.jsonl # check a saved signed record, on the laptop that wrote it
-aineb-agent uninstall claude-code
-aineb-agent doctor          # is the install right? says how to fix what is not
-aineb-agent stats           # how often it asked or blocked this week
-aineb-agent false-alarm last  # that question was not needed (kept on this laptop)
-aineb-agent report          # counts to paste into beta feedback; printed, never sent
-```
-
-## Your own rules
-
-From the terminal:
-
-```sh
-aineb-agent rules                                    # your rules, numbered, and where the file is
-aineb-agent rules add ask Bash --starts-with 'git push' --reason 'I want to see every push'
-aineb-agent rules add allow Bash --starts-with 'npm test'
+aineb-agent log 20            # what did my agents do?
+aineb-agent kill              # stop every agent tool call right now
+aineb-agent kill --off        # ...and let them run again
+aineb-agent dashboard         # open the local dashboard (this computer only)
+aineb-agent check 'npm publish'   # how would Costorah answer? nothing is run
 aineb-agent rules add deny '*' --contains prod-db.example.com --reason 'never touch production'
-aineb-agent rules remove 2
-aineb-agent check 'git push --force origin main'     # how Costorah would answer; nothing is run or recorded
-aineb-agent check --tool Read ~/.ssh/id_rsa
+aineb-agent audit verify      # check that the log has not been altered
+aineb-agent doctor            # is everything set up right? says how to fix what isn't
 ```
 
-The rules live in `rules.json` in the state folder (`aineb-agent rules path`); you can also edit it by hand. `deny`
-and `ask` add restrictions; `allow` only lifts a built-in "ask" (never a built-in block, and never the
-prompt-injection rules):
+Your own rules can add new blocks and questions, and an `allow` rule can lift a built-in question. They can never
+lift a built-in block or the prompt-injection protection. More in the [full guide](docs/GUIDE.md#your-own-rules).
 
-```json
-{ "rules": [
-  { "tool": "Bash", "match": "^npm publish\\b", "action": "allow", "reason": "I publish my own packages" },
-  { "tool": "*", "match": "prod-db\\.example\\.com", "action": "deny", "reason": "never touch production" }
-] }
-```
+## 🤖 Works with
 
-The local dashboard (`aineb-agent dashboard`) shows the same, with Always allow on each question. It is a web page
-on this computer only (127.0.0.1). On a remote machine over SSH, forward it to your own computer first:
-`ssh -N -L 7460:127.0.0.1:7460 you@server`, then open the address `aineb-agent dashboard` prints in your own browser.
+| Agent | How Costorah connects | Can it show "this needs your OK" itself? |
+|---|---|---|
+| **Claude Code** | `PreToolUse` / `PostToolUse` hooks | ✅ yes |
+| **Cursor** | `hooks.json` | ✅ yes (not for file reads) |
+| **Codex CLI** | hooks (trust them once with `/hooks`) | ➖ asks on your phone or dashboard instead |
+| **Gemini CLI** (0.26+) | `BeforeTool` / `AfterTool` hooks | ➖ asks on your phone or dashboard instead |
+| **OpenCode** | a plugin | ➖ asks on your phone or dashboard instead |
+| **MCP servers** (incl. Claude Desktop) | `aineb-agent mcp wrap` routes them through Costorah | through the agent that uses them |
 
-## Cursor, Codex CLI, Gemini CLI, OpenCode and MCP servers
+For agents without hooks (Aider, Goose and others), `aineb-run` starts them inside the hard lock instead (Linux and
+macOS). Details and limits per agent are in the [full guide](docs/GUIDE.md#cursor-codex-cli-gemini-cli-opencode-and-mcp-servers).
 
-```sh
-aineb-agent install cursor      # adds hooks to ~/.cursor/hooks.json (backup kept)
-aineb-agent install codex       # adds hooks to ~/.codex/hooks.json; then type /hooks in Codex and trust them
-aineb-agent install gemini      # adds hooks to ~/.gemini/settings.json (Gemini CLI 0.26 or later)
-aineb-agent install opencode    # adds the plugin ~/.config/opencode/plugins/costorah.js
-aineb-agent mcp wrap            # route MCP servers in Claude Code, Cursor, Claude Desktop, Codex, Gemini CLI and
-                                # OpenCode through Costorah
-aineb-agent mcp pins            # tools seen and pinned per server
-aineb-agent mcp approve SERVER TOOL   # accept a tool whose description changed
-aineb-agent dashboard           # open the local dashboard
-```
+## 🧱 Extra protection: the hard lock
 
-`aineb-agent uninstall codex` (or `gemini`, `opencode`) takes Costorah out again. What each agent gives Costorah:
+Hooks only see what an agent reports. For stronger protection, `aineb-run claude` starts the agent inside a box made
+by the operating system itself:
 
-| Agent | How Costorah sees a call | Before the call | After the call | Can it ask you itself? |
-|---|---|---|---|---|
-| Claude Code | `PreToolUse` / `PostToolUse` hooks | every tool, MCP included | output checked, warning added | yes |
-| Cursor | `hooks.json` | shell, MCP, file reads | shell, MCP, file edits | yes (not for reads) |
-| Codex CLI | `PreToolUse` / `PostToolUse` hooks ([docs](https://developers.openai.com/codex/hooks)) | shell, `apply_patch` (each file), MCP, other local tools | output checked, warning added | no |
-| Gemini CLI | `BeforeTool` / `AfterTool` hooks ([docs](https://geminicli.com/docs/hooks/reference/)) | every tool, MCP included | output checked, warning added | no |
-| OpenCode | a plugin's `tool.execute.before` / `after` ([docs](https://opencode.ai/docs/plugins/)) | every tool the plugin API passes on | output checked, warning added | no |
+| | 🐧 Linux | 🍎 macOS | 🪟 Windows 11 24H2+ |
+|---|---|---|---|
+| **Built on** | namespaces + Landlock | Seatbelt (the sandbox agent vendors use) | Microsoft Execution Container |
+| **Network** | only through Costorah's proxy, to allowed hosts | only through Costorah's proxy | only through Costorah's proxy |
+| **Secrets** (`~/.ssh`, `~/.aws`, ...) | hidden | unreadable | unreadable |
+| **Agent and Costorah settings** | read-only | read-only | read-only |
 
-Codex, Gemini CLI and OpenCode cannot show "this needs your OK" in their own window. For them a call Costorah would
-ask about waits for your phone or the local dashboard, like any question, and is refused when nobody answers in time;
-the refusal tells the agent (and you) how to let it through. If the service is not running, their calls are refused.
+On Ubuntu 23.10 and later, run `aineb-agent hardlock enable` once (setup offers it). See the
+[full guide](docs/GUIDE.md#hard-lock-aineb-run-linux-and-macos) for exactly what each box does and does not cover.
 
-Limits worth knowing:
+## 💻 Platform status
 
-- **Codex** runs a new or changed hook only after you trust it (`/hooks` in Codex), and lets a call through when a
-  hook fails or times out. Costorah's hook always answers, and Costorah puts its hooks back (same definition) if they
-  are taken out. Hosted tools such as Codex's web search do not go through hooks. `[features] hooks = false` in
-  `~/.codex/config.toml` turns every hook off; `aineb-agent doctor` reports it, and agents may not write that file.
-- **Gemini CLI** lets a call through when a hook exits with an unexpected code or prints something that is not JSON;
-  Costorah's hook always prints JSON. `/hooks disable` in Gemini CLI switches it off for you; doctor reports it.
-- **OpenCode**'s plugin API is cooperative too: OpenCode's `batch` tool has been reported to run tools without
-  calling plugins. Use `aineb-run opencode` (Linux and macOS) when that matters.
-- For agents without any hook (Aider, Goose, ...), `aineb-run` (Linux and macOS) is the way: network and files locked, no
-  per-command questions.
+| Platform | Install | Status |
+|---|---|---|
+| 🐧 **Linux** (x86_64, arm64) | `install.sh`, `.deb`, Homebrew, npm | ✅ Tried on real machines with Claude Code, including phone approvals |
+| 🍎 **macOS** (Apple silicon, Intel) | `install.sh`, Homebrew, npm | 🧪 Passes CI; not yet tried on a real Mac |
+| 🪟 **Windows 10/11** (x64) | `install.ps1`, npm | 🧪 Preview: passes CI; not yet tried on a real PC. The `.exe` is not code-signed yet, so SmartScreen may warn |
 
-## Allowed hosts (egress)
+## ⚠️ What it does not do (yet)
 
-```sh
-aineb-agent egress                     # the mode and the hosts agents may reach
-aineb-agent egress allow api.example.com '*.mycompany.com'
-aineb-agent egress mode ask            # tainted (default), ask, deny or off
-```
+Better to know the limits up front:
 
-Costorah reads the host from web fetches, shell commands (`curl`, `scp`, `ssh`, `nc`, git URLs) and MCP tool
-arguments such as `url`. A host that is not on the list is refused once the conversation has seen secrets, and needs
-your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses.
-This checks what agents ask to do; `aineb-run` (Linux and macOS) also enforces the list on the programs they start.
+- **Protection is cooperative.** Costorah sees what goes through the agent's hooks and the MCP proxy. A program that
+  deliberately goes around them (for example a script the agent wrote earlier and then runs under an innocent name)
+  is not stopped by the rules, unless the agent was started in the hard lock (`aineb-run`).
+- **HTTPS traffic is not inspected.**
+- **System-wide protection on macOS** (Costorah Guard) needs Apple entitlements and is not released yet.
+- **Codex CLI, Gemini CLI and OpenCode** have not yet been tried in live sessions, and their hooks are untested on
+  Windows.
 
-## Hard lock (`aineb-run`, Linux and macOS)
+## 📚 Learn more
 
-```sh
-aineb-run claude                       # or: aineb-agent run -- claude
-aineb-run --allow-host api.example.com -- npm test
-aineb-run --no-network -- ./untrusted-script.sh
-aineb-run --allow-write ~/data -- claude   # macOS: one more writable folder
-aineb-agent run --check                # can this computer run it?
-```
-
-The hooks only see what an agent reports. `aineb-run` starts the agent in a box made by the operating system, so
-what follows holds whatever runs inside. On Linux the box is made from namespaces:
-
-- **Network**: the box has its own empty network. The only way out is Costorah's proxy (`HTTP_PROXY`/`HTTPS_PROXY`),
-  which runs outside the box and connects only to hosts on the allowed list, on ports 80 and 443, and never to this
-  computer's own addresses or the cloud metadata address. Blocked connections show in the log. The Costorah service
-  stays reachable, so the hooks keep working, but only for checking tool calls: code in the box cannot answer its
-  own questions, add an allow rule or turn the kill switch off.
-- **Files**: the agents' hook settings and MCP lists (yours and the project's), the Costorah state folder and the
-  `aineb-agent` program are read-only inside; `secrets.json`, `device.key` and the service token are hidden.
-  Everything else in your home and project stays writable.
-- **Secrets**: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube` and `~/.docker` look empty inside and cannot be written,
-  `~/.netrc` is empty, and an ssh-agent socket is out of reach (SSH_AUTH_SOCK removed).
-- **Landlock** (kernel 5.13+, best effort): reading files and starting programs only in the system folders, your
-  home folder, the project, /tmp and the folders on your PATH; other people's home folders, /root, /mnt and /media
-  are unreadable. From kernel 6.12 it also stops signals and abstract Unix sockets reaching anything outside.
-  `aineb-agent run --check` and `aineb-agent doctor` say how much of it your kernel enforces.
-- **Escapes**: other processes are invisible, the D-Bus, keyring and X11 sockets are hidden, Docker and Podman
-  sockets are blanked, and ptrace, mount, new namespaces, kernel keyrings, BPF and typing into your terminal are
-  refused.
-
-Not covered yet: `~/.claude.json` stays writable (Claude Code writes its own state there; the config guard repairs
-MCP changes), settings files that do not exist yet, and data sent to a host on the list. With the credential folders
-hidden, `ssh`, `kubectl`, `docker login` and git commit signing do not work inside the box. Claude Code cannot save
-settings changes (such as "don't ask again") while it runs in the box.
-
-On macOS the box is made with Seatbelt (`/usr/bin/sandbox-exec`), the sandbox Claude Code, Codex and Gemini CLI use
-for their own agent sandboxes. No signing, Apple entitlement or admin rights are needed:
-
-- **Network**: the box can connect only to Costorah's proxy (same rules as on Linux) and the Costorah service. It can
-  listen on localhost (a dev server, a login callback) but not connect to anything else on this computer. There is
-  no DNS inside; the proxy resolves names.
-- **Files**: nothing can read `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.netrc`, the Keychain files or
-  Costorah's secrets and token. Writing is allowed only in the project, the temporary folders, the caches, the
-  agents' own state folders (`~/.claude`, `~/.codex`, ...) and `--allow-write` folders. Inside those, hook settings,
-  MCP lists, the project's `.git/hooks` and `.git/config` and Costorah's files stay read-only, also before they
-  exist, and the folders holding them cannot be renamed away. Shell startup files and LaunchAgents are not writable.
-- **Escapes**: XPC services and Mach services outside a short list (certificates, network settings) are refused, so
-  the box cannot ask launchd or LaunchServices to start a program outside it.
-
-Not covered on macOS yet: `~/.claude.json` stays writable (as on Linux), tools that ignore `HTTPS_PROXY` cannot
-connect, and some Go programs (`gh`, `terraform`) may fail certificate checks in the box. Apple calls `sandbox-exec`
-deprecated; it works on current macOS and every agent vendor relies on it.
-
-Ubuntu 23.10 and later allow user namespaces only through an AppArmor profile. The .deb installs one for
-`/usr/bin/aineb-agent`. After the one-line installer, `npx costorah` or Homebrew, `aineb-agent setup` offers to set it
-up, or run it any time:
-
-```sh
-aineb-agent hardlock enable     # one sudo step
-aineb-agent hardlock status     # does the hard lock run here, and why not
-aineb-agent hardlock disable    # remove what enable added
-```
-
-`enable` copies `aineb-agent` to `/usr/local/lib/costorah/aineb-agent` (owned by root) and loads the profile
-`/etc/apparmor.d/costorah-aineb-agent-local`, which lets only that copy make user namespaces and changes nothing else.
-`aineb-run` from your own copy (in `~/.local/bin`) starts the root-owned copy by itself, and keeps your copy read-only
-in the box as well. The profile is not put on `~/.local/bin/aineb-agent` because any program you run can replace a
-file there, and would then get user namespaces too, which is what Ubuntu's rule is there to stop. After
-`aineb-agent update` (or installing again), run `aineb-agent hardlock enable` again so the root-owned copy is the new
-version; `aineb-agent doctor` reminds you. The other way, `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`,
-turns Ubuntu's rule off for every program, so Costorah never does it for you.
-
-## Canaries
-
-```sh
-aineb-agent canary plant        # decoy credentials in ~/.aws/credentials, ~/.netrc, ~/.ssh/deploy_key_old (only where no file exists)
-aineb-agent canary list         # where they are
-aineb-agent canary remove       # delete them again (only files still exactly as planted)
-```
-
-Each decoy holds a secret token. If an agent sends one anywhere (a command, an MCP call, a file), even base64 or hex
-encoded, Costorah stops that conversation. Reading one is allowed but logged.
-
-## Costorah Guard for macOS (not released yet)
-
-`packaging/macos/extensions` holds a network filter and an Endpoint Security client that enforce the allowlist and
-protect config files for everything Claude Code and Cursor's agent start, even outside the hooks. They need
-entitlements that Apple grants per developer account, so they are built and tested in CI but not shipped yet. See
-[packaging/macos/extensions/README.md](packaging/macos/extensions/README.md).
-
-## Spending limits
-
-Put a `limits.json` in the state folder:
-
-```json
-{ "limits": [ { "tool": "mcp__stripe__*", "per_call": 50, "per_day": 200, "currency": "USD" } ] }
-```
-
-Payments within the limits go through; above them, or when the amount can't be read, Costorah asks you.
-
-## Windows (preview)
-
-Costorah builds and runs on Windows 10 and 11 (64-bit; Windows on ARM runs the x64 build through its emulation).
-From the first release on, install it in PowerShell with one command, no administrator rights needed:
-
-```powershell
-irm https://personal.costorah.com/install.ps1 | iex
-$env:COSTORAH_SETUP_ARGS = '--yes'; irm https://personal.costorah.com/install.ps1 | iex   # take every default
-```
-
-`install.ps1` checks the release signature (Windows has no built-in Ed25519, so the script carries its own check,
-tested against RFC 8032's vectors in CI), the manifest's expiry and the SHA-256, puts `aineb-agent.exe` and
-`aineb-run.cmd` in `%LOCALAPPDATA%\Programs\Costorah`, adds that folder to your user PATH and runs
-`aineb-agent setup`. `npx costorah` works on Windows too. The .exe is not code-signed yet, so SmartScreen or Defender
-may warn about it when it is downloaded in a browser. Before the first release, build it yourself:
-
-```powershell
-cargo build --release -p aineb-agent
-.\target\release\aineb-agent.exe setup
-```
-
-What works, the same as on Linux and macOS: Claude Code hooks (they cover both the Bash and the PowerShell tool),
-phone approvals and the local dashboard, your own rules, the MCP proxy (`mcp wrap`, including Claude Desktop in
-`%APPDATA%\Claude`), allowed hosts, canaries, the kill switch and the signed audit log.
-
-Windows specifics:
-
-- State lives in `%LOCALAPPDATA%\Costorah`, with an access list that lets in only you and SYSTEM. The device key is
-  encrypted with DPAPI for your Windows account on this PC.
-- The service starts at login through a per-user Task Scheduler task (`Costorah\Agent`, no admin needed);
-  `aineb-agent setup` registers it.
-- Claude Code's hooks are written in its exec form (the program and its arguments separately), so a path with
-  spaces works whether Claude Code uses Git Bash or PowerShell.
-- PowerShell and cmd.exe commands get their own rules: `Remove-Item -Recurse`, `rd /s` and `del /s` outside build
-  folders, `format`, deleting restore points, switching off Defender, `iwr ... | iex`, `-EncodedCommand`, Run keys,
-  scheduled tasks, `certutil -urlcache`, and Windows credential stores.
-
-The hard lock (`aineb-run claude`) on Windows 11 24H2 or later (build 26100.9278+, or 25H2) runs the agent in a
-Microsoft Execution Container: no direct network (only Costorah's proxy, which also carries the hooks' calls to the
-service), only the project, the temporary folder and the agents' session folders writable, the agents' settings
-read-only, and the credential folders, Windows' credential stores and Costorah's token unreadable. On an older PC it
-says so and does not start the command. MXC is built without Microsoft's telemetry routing (`.cargo/config.toml`), so
-nothing about your containers leaves the PC. While the box runs, MXC's setting for a plain-program proxy also lets the
-container accept connections from your local network.
-
-Not on Windows yet: Cursor, Codex CLI, Gemini CLI and OpenCode hooks are written but not tested on Windows; the hard
-lock has not run on a PC that supports it; the cloud end-to-end tests run only on Linux and macOS.
-
-## Install a release
-
-```sh
-curl -fsSL https://personal.costorah.com/install.sh | sh
-curl -fsSL https://personal.costorah.com/install.sh | sh -s -- --yes   # take every setup default without asking
-brew install muhammedimrans/costorah/costorah                           # macOS (and Linux) with Homebrew
-npx costorah                                                            # the same through npm (Node.js 18+)
-```
-
-```powershell
-irm https://personal.costorah.com/install.ps1 | iex                     # Windows
-```
-
-The short addresses redirect to `https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh`
-(and `install.ps1`), which work just as well. Releases have prebuilt binaries for Linux x86_64 and arm64 (static, so
-any distribution), macOS Apple silicon and Intel, and Windows x86_64. The scripts and the npm package check the
-release signature and the binary's SHA-256. `install.sh` checks the signature with OpenSSL 1.1.1+ where there is one
-and otherwise with `bc` and `shasum`, which every Mac has, so a stock Mac needs no Homebrew OpenSSL; `install.ps1`
-carries its own check. They put `aineb-agent` in `~/.local/bin` (`%LOCALAPPDATA%\Programs\Costorah` on Windows;
-`COSTORAH_BIN_DIR` to change), add it to the PATH (`install.sh` writes one line to your shell's startup file;
-`COSTORAH_NO_MODIFY_PATH=1` to skip) and run `aineb-agent setup` (`COSTORAH_NO_SETUP=1`, or
-`npx costorah --install-only`, to skip it). The npm package has no install scripts and keeps
-the agent outside npm's folders, so hooks keep working after npm cleans its cache. A Homebrew formula and `.deb`
-files are attached to each release too. `aineb-agent update` installs newer signed releases; with
-`"auto_update": true` in `config.json` the service does it on its own and restarts.
-An agent built from a checkout instead updates with `scripts/update-agent.sh` (pull, build, restart the service,
-`doctor`); the cloud on Google Cloud updates with `deploy/gcp/update.sh` ([deploy/gcp](deploy/gcp/README.md)).
-
-## Costorah Cloud (optional)
-
-Everything above works without an account. With one, you can manage your laptops and set rules and spending limits
-on the web:
-
-```sh
-aineb-agent login --server https://your-costorah-cloud   # or set COSTORAH_CLOUD
-aineb-agent cloud status
-aineb-agent logout
-```
-
-`login` prints a code and opens the approval page. Check that the page shows the same key fingerprint as the
-terminal, then approve. Rules set on the web are signed by the cloud and checked on the laptop; they add to your local
-rules and cannot lift a built-in block. Your commands, files and audit log stay on the laptop.
-
-**Phone approvals and remote kill.** Open `/approve` on your phone, sign in with a passkey and tap "Get notifications on
-this device" (on iPhone, add the page to your Home Screen first). When an agent wants something that needs your OK, your
-phone gets a notification; approving asks for your passkey, and the laptop checks that signature itself. If you don't
-answer within 60 seconds (`phone_wait_secs` in `config.json`, 5 to 120), the agent's own prompt asks as before
-(Codex, Gemini CLI and OpenCode can't ask in their own window, so they refuse the step instead). The red button
-stops every connected agent within seconds; turning them back on needs your passkey. The cloud keeps only the request
-summary, a hash of the action and your answer, for 30 days.
-
-**Answer on the local dashboard.** While a question waits, it shows at the top of the dashboard's Overview under
-"Waiting for you": the agent, the command, why Costorah asks, the time left, and whether a phone alert went out (or why
-not). Approve once, Deny, Always allow or Always block from there; whichever of your phone and the dashboard answers first
-wins, and the other is withdrawn. With no phone set up, a question waits on the dashboard only while the dashboard is
-open (up to `dashboard_wait_secs`, 60 by default; 0 turns this off), so terminal-only use is never slowed down. An
-approval on the dashboard counts the same as saying yes in your agent's own prompt; steps that need your passkey are
-not offered there. `aineb-agent install claude-code` sets Claude Code's hook time limit to 150 seconds so a 120-second
-wait fits, and the running service updates older installs on its own.
-
-To run the cloud yourself (one binary, SQLite):
-
-```sh
-COSTORAH_CLOUD_ORIGIN=https://cloud.example.com COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
-  cargo run --release -p costorah-cloud
-```
-
-It listens on `127.0.0.1:8787` (`COSTORAH_CLOUD_LISTEN`); put any TLS reverse proxy in front. Database and signing key
-default to `costorah-cloud.db` and `costorah-cloud.key` (`COSTORAH_CLOUD_DB`, `COSTORAH_CLOUD_KEY`). Without
-`COSTORAH_MAIL`, sign-up codes are printed to the log. Push notifications go only to browser push services
-(Google, Mozilla, Microsoft, Apple); add others with `COSTORAH_PUSH_HOSTS`.
-
-Billing is off unless you set `COSTORAH_STRIPE_SECRET`, `COSTORAH_STRIPE_WEBHOOK_SECRET`, `COSTORAH_STRIPE_PRICE_PRO`
-and `COSTORAH_STRIPE_PRICE_POWER`; then accounts start on Free and upgrade through Stripe Checkout. Point the Stripe
-webhook at `/v1/stripe/webhook` (events: `checkout.session.completed`, `customer.subscription.*`). Only test keys are
-accepted unless `COSTORAH_STRIPE_LIVE=yes`. Leave `COSTORAH_STRIPE_PRICE_POWER` out to sell only Pro.
-
-Sign-up is open to anyone unless you set `COSTORAH_SIGNUP=invite` (an invite code is needed) or `closed`. Make codes
-on the server with `costorah-cloud invite create --count 10 --days 28` (also `invite list`, `invite revoke`), and see
-counts with `costorah-cloud stats`. [docs/LAUNCH.md](docs/LAUNCH.md) has the beta and launch checklist.
-
-## What it does
-
-| Worry | What Costorah does |
+| | |
 |---|---|
-| The agent runs something destructive (`rm -rf ~`, force push, dropping a database) | blocks the worst outright, asks you about the rest |
-| It leaks secrets (`.env`, SSH keys, API keys) to a web site | blocks known key formats and credential files leaving the machine |
-| A web page or tool output hijacks it (prompt injection) | marks the session as tainted; from then on risky actions need your OK |
-| It spends money | payment APIs and money-moving MCP tools need your OK |
-| "What did it do while I was away?" | a signed, hash-chained log in plain language |
-| "Stop it now" | the kill switch |
+| 📖 [**Full guide**](docs/GUIDE.md) | Every command, option and limit, per agent and per operating system |
+| 🏗️ [**Architecture**](docs/ARCHITECTURE.md) | How the pieces fit together |
+| 🎯 [**Threat model**](docs/THREAT_MODEL.md) | What Costorah defends against, and what it doesn't |
+| 🌐 [**Website**](https://personal.costorah.com) | How it works, the technology and a walk-through of a session |
+| 🔐 [**Privacy**](docs/legal/PRIVACY.md) · [**Terms**](docs/legal/TERMS.md) | For the optional cloud account |
 
-When Costorah has no objection, the agent's own permission prompts stay in charge.
+## 🗂️ What's in this repository
 
-## What it does not do (yet)
+| Folder | What it is |
+|---|---|
+| [`crates/aineb-agent`](crates/aineb-agent) | The local service, the hook program, the installer and the command line |
+| [`crates/aineb-core`](crates/aineb-core) | The decision engine: taint tracking, approvals, secret detection, canaries, MCP pinning, signed log |
+| [`crates/costorah-cloud`](crates/costorah-cloud) | The optional account service and web app (passkeys, device login, signed rules) |
+| [`packaging`](packaging) | Installers and packages: npm, Homebrew, `.deb`, Linux AppArmor profile, macOS extensions |
+| [`site`](site) | The public website, [personal.costorah.com](https://personal.costorah.com) |
+| [`docs`](docs) | The full guide, architecture, threat model and release steps |
 
-Protection is **cooperative**: Costorah sees what goes through the agent's hooks. A program that deliberately goes
-around them (for example a script the agent wrote earlier and then runs under an innocent name) is not stopped by the
-text rules unless the agent runs in the hard lock (`aineb-run`, Linux and macOS), which only holds for agents started
-with it. System-wide confinement on macOS (Costorah Guard) needs Apple entitlements and is not part of v1. HTTPS
-traffic is not inspected.
+## 💬 Help shape the beta
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture and [docs/PLAN.md](docs/PLAN.md) for the build plan.
+Costorah Personal is new, and your feedback makes it better. When it asks about something it didn't need to, run
+`aineb-agent false-alarm last`. `aineb-agent report` prints counts you can paste into feedback (it is printed, never
+sent). Bugs and ideas are welcome as [GitHub issues](https://github.com/muhammedimrans/Costorah_Personal/issues).
 
-## Layout
+---
 
-- `crates/aineb-core`: the decision engine (taint, approvals, DLP, canaries, MCP pinning, signed audit), copied from
-  the corporate Costorah AINEB code. Changes are marked `PERSONAL:`.
-- `crates/aineb-agent`: the local service, the hook program, the installer and the CLI.
-- `crates/costorah-cloud`: the optional account service and web app (passkeys, device login, signed rules).
-- `site/`: the public website, eight static pages (for Cloudflare Pages); see [docs/WEBSITE.md](docs/WEBSITE.md).
+<p align="center">
+  <img src="site/logo.svg" alt="Costorah logo" width="48"><br>
+  <b>Costorah Personal</b><br>
+  <sub>Let your AI agents work. Keep your laptop safe.</sub><br>
+  <sub><a href="https://personal.costorah.com">personal.costorah.com</a></sub>
+</p>
