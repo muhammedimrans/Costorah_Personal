@@ -19,7 +19,7 @@
 </p>
 
 > [!NOTE]
-> **Early release (v0.1.0).** It is tested end to end on Linux with Claude Code. The macOS and Windows builds pass
+> **Early release (v0.1.1).** It is tested end to end on Linux with Claude Code. The macOS and Windows builds pass
 > every test in CI but have not yet been tried on real Macs and Windows PCs. See [Platform status](#-platform-status).
 
 ## 🤔 What is Costorah Personal?

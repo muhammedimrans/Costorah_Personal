@@ -194,4 +194,6 @@ jobs:
           note="$note macOS binaries are not notarized yet: downloaded in a browser, Gatekeeper stops them (install.sh, Homebrew and npx costorah are not affected; docs/RELEASING.md)."
           note="$note The Windows .exe is not code-signed yet, so SmartScreen or Defender may warn when it is downloaded in a browser (docs/RELEASING.md)."
           note="$note Install: Linux and macOS: curl -fsSL https://personal.costorah.com/install.sh | sh ; macOS with Homebrew: brew install muhammedimrans/costorah/costorah ; Windows (PowerShell): irm https://personal.costorah.com/install.ps1 | iex ; anywhere with Node.js 18+: npx costorah"
-          gh release create "$TAG" --draft --title "Costorah $TAG" --notes "$note" dist/*
+          # what changed, for people: docs/releases/<tag>.md when there is one
+          { if [ -f "docs/releases/$TAG.md" ]; then cat "docs/releases/$TAG.md"; printf '\n---\n\n'; fi; printf '%s\n' "$note"; } > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --draft --title "Costorah $TAG" --notes-file "$RUNNER_TEMP/notes.md" dist/*

@@ -20,7 +20,8 @@
 
 ## Each release
 
-1. Set the version in the root `Cargo.toml` (`[workspace.package] version`) and merge that.
+1. Set the version in the root `Cargo.toml` (`[workspace.package] version`), write what changed in
+   `docs/releases/vX.Y.Z.md` (it becomes the start of the release notes), and merge that.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. The Release workflow tests on Linux (x86_64 and arm64), macOS and Windows, builds `aineb-agent` for linux-x86_64
    and linux-aarch64 (static musl builds, so they run on any distribution), macos-aarch64 and macos-x86_64 (built on
