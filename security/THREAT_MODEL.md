@@ -14,7 +14,7 @@ since been fixed and merged, and CP-02 partly. It will be extended in later stag
 | A conversation that read outside content is treated more strictly | Only for web and MCP tools; files and shell output count only if the scanner recognises an attack (CP-20) |
 | Data goes only to allowed hosts | Name lookups, raw sockets and similar are not recognised by the hooks (CP-19). The hard lock blocks them, but allowed hosts accept uploads (CP-21) |
 | Hooks are cooperative; the hard lock is the strong control | Agrees with the code. Stage 4 confirmed the Linux hard lock is strong; its proxy reaches private addresses (CP-25) |
-| A breached server cannot add its own approver | It can, once the person signs in or uses their passkey on it (CP-27) |
+| A breached server cannot add its own approver | It could, once the person signed in or used their passkey on it (CP-27, fixed in PR 48) |
 | A breached server cannot approve calls | It cannot sign, but it can show the person a different action from the one they approve (CP-28) |
 | Settings from the web can only tighten protection | True for rules, not for spending limits (CP-29) |
 | Checkpoints show a changed activity log | Only while the checkpoint file is there, and not for the newest records (up to 31) (CP-32) |

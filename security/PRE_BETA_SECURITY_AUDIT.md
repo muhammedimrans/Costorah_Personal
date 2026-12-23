@@ -19,7 +19,7 @@ strong: every escape tried was refused. Two smaller weaknesses turned up (CP-25,
 
 Stage 5 found the signatures themselves sound: each one was refused for any other action, account or key. The weaknesses
 are in what people are asked to sign and in what happens around it. Someone who controls the server can use an ordinary
-sign-in to make a laptop trust their passkey (CP-27) or show one action and have another approved (CP-28). Spending
+sign-in to make a laptop trust their passkey (CP-27, fixed in PR 48) or show one action and have another approved (CP-28). Spending
 limits and allow rules can also remove questions the person expects (CP-29 to CP-31), and the activity log can be
 rewritten if its checkpoint file is deleted (CP-32).
 
@@ -54,7 +54,7 @@ several other ordinary ways to do the same thing.
 | CP-24 | Low | Decoy credentials miss simple disguises | Open |
 | CP-25 | Medium | The hard lock's proxy can reach private and internal network addresses | Open |
 | CP-26 | Low | On Linux a protected settings file that does not exist yet can be written inside the box | Open |
-| CP-27 | High | A breached server can turn a sign-in into a vouch for the intruder's passkey | Open |
+| CP-27 | High | A breached server can turn a sign-in into a vouch for the intruder's passkey | Fixed (PR 48) |
 | CP-28 | Medium | A breached server can show one action and have another approved | Open |
 | CP-29 | Medium | Spending limits set on the web can remove the question before a payment | Open |
 | CP-30 | Medium | A spending limit cancels the person's own "ask" rule | Open |
@@ -82,13 +82,12 @@ How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MOD
 ## Release blockers
 
 1. Decide whether setup should offer managed settings. They close the rest of CP-02 and also stopped CP-18 in testing.
-2. Release the fixes for CP-01 to CP-06 and CP-18.
+2. Release the fixes for CP-01 to CP-06, CP-18 and CP-27.
 3. Decide CP-11 before the first public release, because the key is hard to change afterwards.
-4. Fix CP-27, or turn off accepting vouches, before phone approvals are offered to the public.
 
 ## Suggested order for the open findings
 
-1. CP-27 and CP-11, then CP-29, CP-30 and CP-31, which are small changes.
+1. CP-11, then CP-29, CP-30 and CP-31, which are small changes.
 2. CP-20, CP-19 and CP-23: the leak routes.
 3. CP-21 and CP-25 in the hard lock, and CP-26.
 4. CP-08 and CP-10 in the MCP proxy, and CP-07 in the config guard.

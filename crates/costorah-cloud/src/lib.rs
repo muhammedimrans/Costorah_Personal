@@ -21,7 +21,6 @@
 //! | POST | /v1/logout | web session | |
 //! | GET  | /v1/me | web session | account, passkeys, devices |
 //! | POST | /v1/passkeys/start, /v1/passkeys/finish | web session | add another passkey |
-//! | POST | /v1/passkeys/endorse `{cred_id, assertion}` | web session | another passkey vouches for a new one, so laptops trust it |
 //! | GET  | /v1/devices | web session | |
 //! | PATCH/DELETE | /v1/devices/{id} | web session | rename, pause, remove |
 //! | GET/PUT | /v1/policy | web session | rules and spending limits for every device |
@@ -699,7 +698,7 @@ async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
             let k = approvers.iter().find(|k| k.cred_id == id);
             Ok(json!({ "name": r.get::<_, String>(1)?, "created_at": r.get::<_, i64>(2)?, "last_used": r.get::<_, Option<i64>>(3)?,
                 "cred_id": id, "can_approve": k.is_some(), "fingerprint": k.map(|k| k.fingerprint()), "alg": k.map(|k| k.alg.clone()),
-                "key": k.map(|k| k.key.clone()), "vouched": k.map(|k| k.endorsement.is_some()).unwrap_or(false) }))
+                "key": k.map(|k| k.key.clone()) }))
         })
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
@@ -731,15 +730,14 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
     let name = passkey_name(r.name.as_deref());
     store_passkey(&c, &account, &pk, &name)?;
     let cred_id = b64(pk.cred_id().as_ref());
-    // laptops get the new passkey with the next signed policy, but trust it only once it is confirmed on the laptop or
-    // another passkey they trust vouches for it (`/v1/passkeys/endorse`)
+    // laptops get the new passkey with the next signed policy, but trust it only once the person confirms it on the laptop
     c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
     let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     drop(c);
     st.bump();
     // tell the owner, so a passkey added by someone else does not go unnoticed
     let body = format!(
-        "A passkey named \"{name}\" was just added to your Costorah account.\n\nYour laptops will not accept approvals from it until you confirm it on a laptop (aineb-agent approvers) or vouch for it with one of your other passkeys on the Account page.\n\nIf this was not you, do not confirm it: sign in to Costorah and turn the kill switch on."
+        "A passkey named \"{name}\" was just added to your Costorah account.\n\nYour laptops will not accept approvals from it until you confirm it on a laptop (aineb-agent approvers).\n\nIf this was not you, do not confirm it: sign in to Costorah and turn the kill switch on."
     );
     if let Err(e) = st.mailer.send(&st.cfg.mail_from, &email, "A passkey was added to your Costorah account", &body) {
         eprintln!("costorah-cloud: could not send the new-passkey notice: {e}");
@@ -1165,7 +1163,6 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/v1/me", get(me))
         .route("/v1/passkeys/start", post(passkey_add_start))
         .route("/v1/passkeys/finish", post(passkey_add_finish))
-        .route("/v1/passkeys/endorse", post(phone::endorse))
         .route("/v1/devices", get(devices))
         .route("/v1/devices/{id}", patch(device_patch).delete(device_delete))
         .route("/v1/policy", get(policy_get).put(policy_put))

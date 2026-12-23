@@ -601,7 +601,7 @@ impl Service {
         json!({ "trusted": trusted, "waiting": waiting })
     }
 
-    /// Log passkeys that became trusted by a vouch, and passkeys newly waiting for the person (once each).
+    /// Log passkeys that became trusted with a policy (when connecting), and passkeys newly waiting for the person (once each).
     fn note_approvers(&self, before: &[crate::cloud::Trusted]) {
         for t in crate::cloud::trusted(&self.dir) {
             if !before.iter().any(|b| b.key.same_key(&t.key)) {

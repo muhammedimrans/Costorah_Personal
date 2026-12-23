@@ -165,7 +165,7 @@ through the real service code. No live server was contacted.
 | Test | Level | Expected | Actual | Finding |
 |---|---|---|---|---|
 | Server offers its own passkey, no vouch (control) | laptop code | Not trusted | Not trusted | |
-| Server uses a sign-in as the vouch for its passkey | browser | Not trusted | Trusted | CP-27 |
+| Server uses a sign-in as the vouch for its passkey | browser | Not trusted | Trusted before the fix; not trusted after it | CP-27 |
 | Server shows "git status" with the hash of another waiting call | browser | Refused or visible | Approved | CP-28 |
 | The same signature for a hash that was not presented (control) | browser | Refused | Refused | |
 | Payment of 5,000, no limits (control) | service | Ask | Ask | |
@@ -184,8 +184,8 @@ through the real service code. No live server was contacted.
 | Harmful second line after a long comment | service | Visible | Cut; the reasons named it | CP-33 |
 
 Existing tests chosen by name for passkeys, approvals, policy, limits, rules, kill switch and audit: 63 passed, 0 failed. They
-cover replayed approvals and requests, older policies, tampered requests and use across accounts. The product code did
-not change, so the full suite was not run again.
+cover replayed approvals and requests, older policies, tampered requests and use across accounts. After the CP-27 fix
+the full suite was run: 206 passed, 0 failed, 1 ignored (the known gap).
 
 ## Not tested, and why
 
