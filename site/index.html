@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Costorah Personal: a local guard for the AI agents on your laptop</title>
-  <meta name="description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a signed record. Private beta for macOS and Linux.">
+  <meta name="description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a signed record. Early release for Linux and macOS, with Windows in preview.">
   <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Costorah Personal: a local guard for the AI agents on your laptop">
-  <meta property="og:description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a signed record. Private beta for macOS and Linux.">
+  <meta property="og:description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a signed record. Early release for Linux and macOS, with Windows in preview.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -28,6 +28,7 @@
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/install">Install</a>
       <a href="/docs">Docs</a>
     </nav>
@@ -41,9 +42,9 @@
 <main id="main">
   <section class="wrap hero">
     <div class="hero-copy">
-      <p class="pill"><span class="dot" aria-hidden="true"></span>Private beta · macOS and Linux</p>
+      <p class="pill"><span class="dot" aria-hidden="true"></span>Early release v0.1.1 · Linux, macOS, Windows preview</p>
       <h1>Let your AI agents work. Keep your laptop safe.</h1>
-      <p class="lead">Costorah checks every tool call your coding agent makes, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a record you can check. Your code and prompts never leave your computer.</p>
+      <p class="lead">Costorah checks every tool call your coding agent makes, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a record you can check. Costorah never uploads your code or prompts.</p>
       <ul class="chips" aria-label="Highlights">
         <li>Runs on your laptop</li>
         <li>Approve from your phone with a passkey</li>
@@ -52,7 +53,7 @@
     </div>
     <div class="hero-side">
       <div class="card join">
-        <h2>Join the private beta</h2>
+        <h2>Join the beta</h2>
         <a class="btn btn-dark btn-block" href="https://app.costorah.com/">Create your account</a>
         <p class="small center">You sign in with a passkey. There is no password to leak.</p>
         <p class="note">An account is optional: it adds phone approvals, the remote kill switch and rules on the web. During the beta, sign-up may ask for an invite code.</p>
@@ -88,17 +89,17 @@
 
     <div class="card dark span-4">
       <h2>Tested with every change</h2>
-      <p class="muted-on-dark">Every change runs the test suite on Ubuntu and macOS, including 132 real shell commands with a known right answer.</p>
+      <p class="muted-on-dark">Every change runs the test suite on Ubuntu, macOS and Windows, including 132 real shell commands with a known right answer.</p>
       <p class="big">132</p>
-      <p class="small muted-on-dark">89 everyday commands pass quietly, 27 ask you, 16 are blocked. <a href="/technology">What's tested</a></p>
+      <p class="small muted-on-dark">89 everyday commands pass quietly, 27 ask you, 16 are blocked. <a href="/docs#tested">What's tested</a></p>
     </div>
     <div class="card span-4">
       <h2>Stops agents that read something sneaky</h2>
-      <p class="muted">Once a session has read a web page or an MCP tool result that could carry planted instructions, deletes, payments and other actions that can't be undone wait for your yes. That stays in force for the whole session, even after a restart.</p>
+      <p class="muted">Once a session has read a web page or an MCP tool result that could carry planted instructions, deletes, payments and other actions that can't be undone wait for your yes. That stays in force for the whole session, even after a restart. Text in files and command output counts only when it looks like a known attack.</p>
     </div>
     <div class="card span-4">
       <h2>Honest about its limits</h2>
-      <p class="muted">Costorah sees what goes through your agent's hooks and the MCP proxy. It refuses an agent's attempts to stop it or edit its files, but a program that deliberately goes around the hooks is not stopped yet.</p>
+      <p class="muted">Costorah sees what goes through your agent's hooks and the MCP proxy. It refuses an agent's attempts to stop it or edit its files, but a program that deliberately goes around the hooks is stopped only inside the hard lock, <code>aineb-run</code>.</p>
       <a class="more" href="/how-it-works#limits">What it doesn't stop yet</a>
     </div>
 
@@ -118,8 +119,24 @@
         <li>Claude Desktop (MCP)</li>
         <li>macOS</li>
         <li>Linux</li>
+        <li>Windows (preview)</li>
       </ul>
-      <p class="small">Windows comes after the beta. Claude Code, Cursor, Codex CLI and Gemini CLI connect through their hooks, OpenCode through a plugin; anything that speaks MCP connects through the proxy.</p>
+      <p class="small">Tested live on Linux. The macOS and Windows versions pass the automatic tests but have not been tried on real machines yet. Claude Code, Cursor, Codex CLI and Gemini CLI connect through their hooks, OpenCode through a plugin; anything that speaks MCP connects through the proxy.</p>
+    </div>
+  </section>
+
+  <section class="wrap grid g2" aria-label="Security audit">
+    <div class="card dark">
+      <p class="eyebrow">Security audit, December 2026</p>
+      <h2>We attacked it ourselves and published everything</h2>
+      <p class="muted-on-dark">We tested for hard-coded secrets, known vulnerabilities, data leaks, misled agents, forged approvals and server attacks. The audit found 49 weaknesses, none of them critical. Of the 9 serious ones, 8 are fixed in v0.1.1 and 1 is partly fixed. 35 smaller ones are still open.</p>
+      <div class="btns"><a class="btn btn-lime" href="/security">See what we tested</a></div>
+    </div>
+    <div class="card">
+      <p class="eyebrow">Already installed?</p>
+      <h2>Move from v0.1.0 to v0.1.1 now</h2>
+      <p class="muted">Version 0.1.0 has none of the audit's fixes. Run <code>aineb-agent version</code> to see which one you have.</p>
+      <a class="more" href="/security#update">How to update</a>
     </div>
   </section>
 
@@ -131,9 +148,9 @@
           <thead><tr><th scope="col">The worry</th><th scope="col" class="hl">What Costorah does</th></tr></thead>
           <tbody>
             <tr><th scope="row">The agent runs something destructive (<code>rm -rf ~</code>, a force push, dropping a database)</th><td class="hl">Blocks the worst outright and asks you about the rest</td></tr>
-            <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td class="hl">Blocks known key formats and credential files leaving the machine</td></tr>
-            <tr><th scope="row">A web page or tool output hijacks it (prompt injection)</th><td class="hl">Marks the session; from then on risky actions need your OK</td></tr>
-            <tr><th scope="row">It spends money</th><td class="hl">Payment APIs and money-moving MCP tools need your OK, or stay inside your limits</td></tr>
+            <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td class="hl">Blocks known key formats and credential files in web requests and uploads. <a href="/security#open">Some other ways out are not noticed yet</a></td></tr>
+            <tr><th scope="row">A web page or tool output hijacks it (prompt injection)</th><td class="hl">Marks the session after a web page, an MCP result or text that looks like an attack; from then on risky actions need your OK</td></tr>
+            <tr><th scope="row">It spends money</th><td class="hl">Payment APIs and money-moving MCP tools need your OK. You can set spending limits, but <a href="/security#open">don't rely on them as a safety control yet</a></td></tr>
             <tr><th scope="row">An MCP server changes a tool after you trusted it</th><td class="hl">The changed tool is hidden until you approve it</td></tr>
             <tr><th scope="row">"What did it do while I was away?"</th><td class="hl">A signed, hash-chained log in plain words; <code>aineb-agent audit verify</code> checks it</td></tr>
             <tr><th scope="row">"Stop it now"</th><td class="hl">The kill switch, on the laptop or from your phone</td></tr>
@@ -161,7 +178,7 @@
       <ul class="list">
         <li>Your account: e-mail and passkey public keys</li>
         <li>Your laptops' names and public keys</li>
-        <li>Approval requests: a one-line summary with known secret formats removed, a hash of the action and your answer, for 30 days</li>
+        <li>Approval requests: a one-line summary with known key formats removed (some password forms can remain), a hash of the action and your answer, for 30 days</li>
         <li>Kill switch signals, and the rules and limits you set on the web</li>
         <li>Your phones' push notification addresses, if you turn on notifications</li>
         <li>If you buy a plan: the plan and Stripe customer and subscription ids (your card details go to Stripe, never to us)</li>
@@ -193,13 +210,14 @@
   <div class="card foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
-      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta for macOS and Linux.</p>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
     </div>
     <div>
       <p class="foot-h">Product</p>
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/login">Log in</a>
     </div>
     <div>

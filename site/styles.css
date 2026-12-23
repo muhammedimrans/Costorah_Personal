@@ -179,9 +179,11 @@ footer { padding-bottom: 2rem; }
 .copy { grid-column: 1 / -1; margin: 0; }
 
 /* responsive */
-@media (max-width: 1000px) {
+@media (max-width: 1180px) {
   .bar { flex-wrap: wrap; }
   nav { order: 3; width: 100%; margin: 0; overflow-x: auto; padding-bottom: 2px; }
+}
+@media (max-width: 1000px) {
   .hero { grid-template-columns: 1fr; padding-top: 3rem; gap: 2rem; }
   .span-4, .span-5, .span-6, .span-7 { grid-column: span 12; }
   .start { grid-template-columns: 1fr; }
@@ -336,4 +338,43 @@ footer { padding-bottom: 2rem; }
   .tiles { grid-template-columns: 1fr 1fr; }
   .defs, .kv { grid-template-columns: 1fr; gap: .2rem; }
   .defs dd, .kv dd { margin-bottom: .6rem; }
+}
+
+/* three-column results table (Security) */
+.t3 { min-width: 760px; }
+.t3 tbody th { width: 22%; }
+.t3 td { width: 39%; }
+.t3 .badge { margin-right: .35rem; }
+.card.dark .code { background: #000; }
+.card.dark .code code { background: none; }
+.nb { white-space: nowrap; }
+.card.dark a:not(.btn) { color: inherit; }
+
+/* three-column results table (Security) */
+.t3 { min-width: 760px; }
+.t3 tbody th { width: 22%; }
+.t3 td { width: 39%; }
+.t3 .badge { margin-right: .35rem; }
+.card.dark .code { background: #000; }
+.card.dark .code code { background: none; }
+.nb { white-space: nowrap; }
+.card.dark a:not(.btn) { color: inherit; }
+
+/* three-column results table (Security) */
+.t3 { min-width: 760px; }
+.t3 tbody th { width: 22%; }
+.t3 td { width: 39%; }
+.t3 .badge { margin-right: .35rem; }
+.card.dark .code { background: #000; }
+.card.dark .code code { background: none; }
+.nb { white-space: nowrap; }
+.card.dark a:not(.btn) { color: inherit; }
+@media (max-width: 640px) {
+  .t3 { min-width: 0; }
+  .t3 thead { display: none; }
+  .t3, .t3 tbody, .t3 tr, .t3 tbody th, .t3 td { display: block; width: auto; }
+  .t3 tr { border-bottom: 1px solid var(--line); padding: .6rem 0; }
+  .t3 th, .t3 td { border: 0; padding: .25rem 0; }
+  .versions { min-width: 0; }
+  .versions th, .versions td { padding: .75rem .5rem; }
 }

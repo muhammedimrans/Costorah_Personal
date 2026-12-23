@@ -32,7 +32,7 @@
   <text x="64" y="232" font-size="34" font-weight="700" fill="#f2f1ee">Let your AI agents work.</text>
   <text x="64" y="276" font-size="34" font-weight="700" fill="url(#glow)">Keep your laptop safe.</text>
   <text x="64" y="318" font-size="17" fill="#b0aea8">Every tool call is checked on your own computer before it runs.</text>
-  <text x="64" y="342" font-size="17" fill="#b0aea8">Your code and prompts never leave your laptop.</text>
+  <text x="64" y="342" font-size="17" fill="#b0aea8">Costorah never uploads your code or prompts.</text>
 
   <!-- agent chips -->
   <g font-size="14" font-weight="600" fill="#f2f1ee">

@@ -7,6 +7,9 @@
   were made for v0.1.1 (CP-34, CP-35, CP-36, CP-45 and CP-46) and are included below.
 - No live system or production configuration was touched. Attack tests used throwaway home folders.
 
+> **Update, 2026-12-23:** v0.1.1 is published with the fixes listed here. The seven attacks that v0.1.0 let through were
+> repeated on the published v0.1.1 Linux program: six were refused and one (CP-06) asks. The text below was written before that.
+
 ## Decision
 
 **Not ready for a public beta. A small invited beta is reasonable after the three steps under "Before anyone outside is

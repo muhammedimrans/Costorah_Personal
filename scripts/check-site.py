@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 SITE = pathlib.Path(__file__).resolve().parent.parent / "site"
 ALLOWED_HOSTS = {"app.costorah.com", "costorah.com", "github.com"}
 # pages every visitor should be able to reach from the header
-NAV_PAGES = ["/how-it-works", "/technology", "/follow-a-session", "/install", "/docs"]
+NAV_PAGES = ["/how-it-works", "/technology", "/follow-a-session", "/security", "/install", "/docs"]
 
 problems = []
 

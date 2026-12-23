@@ -11,7 +11,7 @@ Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode. 
 
 ## Quick start
 
-One command, from the first release on (nothing to compile, no administrator rights):
+One command (nothing to compile, no administrator rights):
 
 ```sh
 # macOS or Linux
@@ -30,8 +30,8 @@ irm https://personal.costorah.com/install.ps1 | iex
 Each downloads the prebuilt `aineb-agent` for your computer, checks the release signature and the SHA-256, puts it in
 `~/.local/bin` (`%LOCALAPPDATA%\Programs\Costorah` on Windows), adds that folder to your PATH and starts
 `aineb-agent setup` (Homebrew puts it on the PATH itself and leaves setup to you). The personal.costorah.com addresses
-redirect to the latest release's `install.sh` and `install.ps1` (`site/_redirects`). Before the first release, build
-it with Rust and run the same setup:
+redirect to the latest release's `install.sh` and `install.ps1` (`site/_redirects`). To build it yourself instead, use
+Rust and run the same setup:
 
 ```sh
 cargo build --release
@@ -281,7 +281,7 @@ Payments within the limits go through; above them, or when the amount can't be r
 ## Windows (preview)
 
 Costorah builds and runs on Windows 10 and 11 (64-bit; Windows on ARM runs the x64 build through its emulation).
-From the first release on, install it in PowerShell with one command, no administrator rights needed:
+Install it in PowerShell with one command, no administrator rights needed:
 
 ```powershell
 irm https://personal.costorah.com/install.ps1 | iex
@@ -292,7 +292,7 @@ $env:COSTORAH_SETUP_ARGS = '--yes'; irm https://personal.costorah.com/install.ps
 tested against RFC 8032's vectors in CI), the manifest's expiry and the SHA-256, puts `aineb-agent.exe` and
 `aineb-run.cmd` in `%LOCALAPPDATA%\Programs\Costorah`, adds that folder to your user PATH and runs
 `aineb-agent setup`. `npx costorah` works on Windows too. The .exe is not code-signed yet, so SmartScreen or Defender
-may warn about it when it is downloaded in a browser. Before the first release, build it yourself:
+may warn about it when it is downloaded in a browser. To build it yourself instead:
 
 ```powershell
 cargo build --release -p aineb-agent
@@ -349,7 +349,8 @@ carries its own check. They put `aineb-agent` in `~/.local/bin` (`%LOCALAPPDATA%
 `COSTORAH_NO_MODIFY_PATH=1` to skip) and run `aineb-agent setup` (`COSTORAH_NO_SETUP=1`, or
 `npx costorah --install-only`, to skip it). The npm package has no install scripts and keeps
 the agent outside npm's folders, so hooks keep working after npm cleans its cache. A Homebrew formula and `.deb`
-files are attached to each release too. `aineb-agent update` installs newer signed releases; with
+files are attached to each release too. `aineb-agent update` installs newer signed releases; restart the
+service afterwards (see [Update](../README.md#-update)), or the old version keeps deciding. With
 `"auto_update": true` in `config.json` the service does it on its own and restarts.
 An agent built from a checkout instead updates with `scripts/update-agent.sh` (pull, build, restart the service,
 `doctor`); the cloud on Google Cloud updates with `deploy/gcp/update.sh` ([deploy/gcp](../deploy/gcp/README.md)).
@@ -440,4 +441,4 @@ See [docs/ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and [docs/PLAN.
   the corporate Costorah AINEB code. Changes are marked `PERSONAL:`.
 - `crates/aineb-agent`: the local service, the hook program, the installer and the CLI.
 - `crates/costorah-cloud`: the optional account service and web app (passkeys, device login, signed rules).
-- `site/`: the public website, eight static pages (for Cloudflare Pages); see [docs/WEBSITE.md](WEBSITE.md).
+- `site/`: the public website, nine static pages (for Cloudflare Pages); see [docs/WEBSITE.md](WEBSITE.md).

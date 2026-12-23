@@ -28,6 +28,7 @@
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/install">Install</a>
       <a href="/docs" aria-current="page">Docs</a>
     </nav>
@@ -46,18 +47,18 @@
   </section>
 
   <section class="wrap grid g3">
-    <a class="card lime card-link" href="/install"><h2>Quick start</h2><p>Build it, connect your agent and check the install, in four steps.</p><span class="more">Install</span></a>
+    <a class="card lime card-link" href="/install"><h2>Quick start</h2><p>Install it with one command, connect your agent and check the install.</p><span class="more">Install</span></a>
     <a class="card card-link" href="/how-it-works"><h2>How it works</h2><p class="muted">The four checks every tool call goes through.</p><span class="more">Read it</span></a>
     <a class="card card-link" href="/follow-a-session"><h2>Follow a session</h2><p class="muted">One made-up session, step by step, with the real messages.</p><span class="more">Follow it</span></a>
   </section>
 
   <section class="wrap block-title"><h2 class="section-title">Guides</h2><p class="muted">The full documentation lives with the code.</p></section>
   <section class="wrap grid g3">
-    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/README.md"><h3>Start here</h3><p class="muted">What Costorah Personal is, how to install it, and every setting.</p><span class="more">Read on GitHub</span></a>
+    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md"><h3>Full guide</h3><p class="muted">Every command, setting and limit, per agent and per operating system.</p><span class="more">Read on GitHub</span></a>
     <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/ARCHITECTURE.md"><h3>Architecture</h3><p class="muted">The laptop service, the connectors, the cloud and how they talk.</p><span class="more">Read on GitHub</span></a>
     <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/THREAT_MODEL.md"><h3>Threat model</h3><p class="muted">What it defends against, what it doesn't, and why.</p><span class="more">Read on GitHub</span></a>
     <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/deploy/gcp/README.md"><h3>Self-hosting on Google Cloud</h3><p class="muted">Run the cloud on one small VM for testing.</p><span class="more">Read on GitHub</span></a>
-    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/RELEASING.md"><h3>Releasing</h3><p class="muted">How releases are signed and how updates check them.</p><span class="more">Read on GitHub</span></a>
+    <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/PRE_BETA_SECURITY_AUDIT.md"><h3>Security audit</h3><p class="muted">The full report: every finding, every test and what is still open.</p><span class="more">Read on GitHub</span></a>
     <a class="card card-link" href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/PLAN.md"><h3>Plan</h3><p class="muted">What's built, what's next, and what's not planned.</p><span class="more">Read on GitHub</span></a>
   </section>
 
@@ -71,8 +72,9 @@
           <dt><code>check [--tool T] TEXT</code></dt><dd>How Costorah would answer a command, path or URL. Nothing is run or recorded.</dd>
           <dt><code>serve</code></dt><dd>Run the local service on 127.0.0.1:7460.</dd>
           <dt><code>install claude-code | cursor | codex | gemini | opencode</code></dt><dd>Add Costorah's hooks (for OpenCode, a plugin) to the agent. <code>uninstall</code> removes them. Codex runs the hooks once you trust them with <code>/hooks</code> in Codex.</dd>
-          <dt><code>service install</code></dt><dd>Start Costorah with your login (launchd on macOS, systemd on Linux).</dd>
+          <dt><code>service install</code></dt><dd>Start Costorah with your login (launchd on macOS, systemd on Linux, Task Scheduler on Windows). Prints the command that starts it now.</dd>
           <dt><code>status</code></dt><dd>Is it running, is the kill switch on, how big is the log.</dd>
+          <dt><code>version</code></dt><dd>The version you have. It should be 0.1.1 or later.</dd>
           <dt><code>doctor</code></dt><dd>Check the install and say how to fix what's wrong.</dd>
           <dt><code>kill [--off]</code></dt><dd>Refuse every tool call, or turn that off again.</dd>
           <dt><code>log [N]</code></dt><dd>The last N things your agents did (20 by default).</dd>
@@ -83,10 +85,14 @@
           <dt><code>mcp pins</code></dt><dd>Pinned MCP tools, and changed ones waiting for you.</dd>
           <dt><code>mcp approve SERVER TOOL</code></dt><dd>Trust a tool whose definition changed.</dd>
           <dt><code>egress allow | remove HOST</code></dt><dd>Hosts your agents may reach. Others are refused once a conversation has seen secrets.</dd>
-          <dt><code>run -- CMD</code> (or <code>aineb-run CMD</code>)</dt><dd>Linux: run an agent in a box. Its only way out is Costorah&rsquo;s proxy to your allowed hosts, and agent settings are read-only.</dd>
+          <dt><code>egress mode tainted | ask | deny | off</code></dt><dd>How strictly other hosts are handled. <code>tainted</code> is the default.</dd>
+          <dt><code>run -- CMD</code> (or <code>aineb-run CMD</code>)</dt><dd>The hard lock: run an agent in a box. Its only way out is Costorah&rsquo;s proxy to your allowed hosts, and agent settings are read-only. Linux, macOS and Windows 11 24H2 or later. <code>run --check</code> says if your computer can.</dd>
+          <dt><code>hardlock enable | disable | status</code></dt><dd>Ubuntu 23.10 and later: let the hard lock run (one sudo step), or undo it.</dd>
+          <dt><code>managed-hooks</code></dt><dd>Print Claude Code hooks for its managed settings, which no project can switch off.</dd>
           <dt><code>canary plant | list | remove</code></dt><dd>Decoy credentials. An agent that sends one anywhere is stopped.</dd>
           <dt><code>login [--server URL]</code></dt><dd>Connect this laptop to your account.</dd>
           <dt><code>logout</code></dt><dd>Disconnect it. Local protection stays on.</dd>
+          <dt><code>approvers [confirm | remove FINGERPRINT]</code></dt><dd>Passkeys that may approve on this laptop. One you add later counts only after you confirm it here.</dd>
           <dt><code>cloud status | sync</code></dt><dd>The connection, and fetch rules set on the web now.</dd>
           <dt><code>update [--check]</code></dt><dd>Install the newest signed release, or only check.</dd>
           <dt><code>stats [DAYS]</code></dt><dd>How often Costorah asked or blocked.</dd>
@@ -120,23 +126,25 @@
       </div>
   </section>
 
-  <section class="wrap block-title" id="tested"><h2 class="section-title">What's been tested</h2><p class="muted">Every test runs on Ubuntu and macOS for every change. The names are files in the repository.</p></section>
+  <section class="wrap block-title" id="tested"><h2 class="section-title">What's been tested</h2><p class="muted">The tests run on Ubuntu, macOS and Windows for every change (the cloud tests on Ubuntu and macOS). The names are files in the repository. For the December 2026 audit, see <a href="/security">Security</a>.</p></section>
   <section class="wrap grid g4">
     <div class="card"><h3>Everyday commands</h3><dl class="defs"><dt>Quiet</dt><dd>89</dd><dt>Ask</dt><dd>27</dd><dt>Blocked</dt><dd>16</dd></dl><p class="small muted"><code>corpus_tests.rs</code></p></div>
     <div class="card"><h3>Attacks on the laptop</h3><ul class="list"><li>Planted and encoded instructions</li><li>Secret exfiltration</li><li>Switching off the guardrails</li><li>Hidden destructive commands</li><li>A log that verifies</li></ul><p class="small muted"><code>attack_tests.rs</code>, <code>bas_tests.rs</code></p></div>
     <div class="card"><h3>Attacks on the cloud</h3><ul class="list"><li>Stolen sessions adding a passkey</li><li>Guessing e-mail codes</li><li>Replayed and tampered requests</li><li>Cross-account access</li><li>Invite abuse</li></ul><p class="small muted"><code>costorah-cloud/tests/bas.rs</code></p></div>
-    <div class="card"><h3>Not tested yet</h3><ul class="list"><li>A live run with Claude Code on a real install</li><li>Cursor on a real install</li><li>Codex CLI, Gemini CLI and OpenCode in a live session (the hook formats follow their documentation)</li><li>An outside penetration test</li><li>Windows</li></ul></div>
+    <div class="card"><h3>Not tested yet</h3><ul class="list"><li>Real Macs and real Windows PCs (automatic tests only)</li><li>Cursor, Codex CLI and OpenCode in a live session. Gemini CLI was run for one attack only</li><li>Real phones: a virtual passkey was used in the audit</li><li>Heavy load</li><li>An outside penetration test</li></ul></div>
   </section>
 
   <section class="wrap block-title"><h2 class="section-title">Questions</h2></section>
   <section class="wrap grid g2">
-    <div class="card qa"><p>Does Costorah see my code?</p><p>It reads each tool call on your laptop to decide. Your code, files, prompts and the full log stay there. With an account, the cloud gets a one-line summary of what needs your OK, with known secrets removed.</p></div>
+    <div class="card qa"><p>Does Costorah see my code?</p><p>It reads each tool call on your laptop to decide. Your code, files, prompts and the full log stay there. With an account, the cloud gets a one-line summary of what needs your OK, with known key formats removed. Some password forms, such as <code>curl -u name:password</code>, can remain in it.</p></div>
     <div class="card qa"><p>Does it slow my agent down?</p><p>The check runs on your laptop, not over the internet. We haven't published timings yet. An ask waits up to 60 seconds for your phone or the local dashboard before your agent's own prompt takes over.</p></div>
-    <div class="card qa"><p>What if Costorah isn't running?</p><p>The hook asks you instead of letting the call through, and tells you to start it with <code>aineb-agent serve</code>. You can make it block instead.</p></div>
+    <div class="card qa"><p>What if Costorah isn't running?</p><p>What Costorah always blocks stays blocked, and so does everything while the kill switch is on. For the rest, Claude Code and Cursor ask you, and Codex CLI, Gemini CLI and OpenCode refuse. Start it again with <code>aineb-agent serve</code>.</p></div>
     <div class="card qa"><p>Does it work offline?</p><p>Yes. Every check runs on the laptop. Phone approvals and rules from the web need the internet.</p></div>
-    <div class="card qa"><p>Which agents does it work with?</p><p>Claude Code, Cursor, Codex CLI and Gemini CLI through their hooks, OpenCode through a plugin, and anything that uses MCP servers, such as Claude Desktop, through the proxy. Codex, Gemini CLI and OpenCode can't ask you in their own window, so Costorah's questions for them go to your phone or the dashboard, and the call is refused if nobody answers. Other agents can run in the Linux hard lock (<code>aineb-run</code>).</p></div>
-    <div class="card qa"><p>Windows?</p><p>macOS and Linux first. Windows comes after the beta.</p></div>
-    <div class="card qa"><p>Is the source public?</p><p>Yes, it's on GitHub. Read it, build it, and tell us what you find.</p></div>
+    <div class="card qa"><p>Which agents does it work with?</p><p>Claude Code, Cursor, Codex CLI and Gemini CLI through their hooks, OpenCode through a plugin, and anything that uses MCP servers, such as Claude Desktop, through the proxy. Codex, Gemini CLI and OpenCode can't ask you in their own window, so Costorah's questions for them go to your phone or the dashboard, and the call is refused if nobody answers. Other agents can run in the hard lock (<code>aineb-run</code>).</p></div>
+    <div class="card qa"><p>Windows?</p><p>Yes, as a preview for Windows 10 and 11 (64-bit). It passes the automatic tests but has not been tried on a real PC yet, and the program is not code-signed, so Windows may warn you.</p></div>
+    <div class="card qa"><p>Is the source public?</p><p>Yes, it's on GitHub to read and to build for personal, non-commercial use. It is source-available under the PolyForm Strict licence, not open source.</p></div>
+    <div class="card qa"><p>Is it secure?</p><p>It lowers the risk; it does not remove it. Our own audit found 49 weaknesses. 13 are fixed in v0.1.1, 1 is partly fixed and 35 smaller ones are open. <a href="/security">See them all</a>.</p></div>
+    <div class="card qa"><p>I lost my phone or passkey. What now?</p><p>Sign in with another passkey and remove the lost one under Account and plan. With no passkey left, use a recovery code from sign-up. The laptop keeps protecting you meanwhile.</p></div>
     <div class="card lime"><h3>Something not covered here?</h3><p>Ask on GitHub. Questions, bugs and ideas are all welcome during the beta.</p><div class="btns"><a class="btn btn-dark" href="https://github.com/muhammedimrans/Costorah_Personal/issues">Ask us</a></div></div>
   </section>
 </main>
@@ -145,13 +153,14 @@
   <div class="card foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
-      <p class="muted small">A local guard for the AI agents on your own laptop. In private beta for macOS and Linux.</p>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
     </div>
     <div>
       <p class="foot-h">Product</p>
       <a href="/how-it-works">How it works</a>
       <a href="/technology">Technology</a>
       <a href="/follow-a-session">Follow a session</a>
+      <a href="/security">Security</a>
       <a href="/login">Log in</a>
     </div>
     <div>
