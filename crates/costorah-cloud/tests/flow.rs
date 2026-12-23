@@ -716,7 +716,7 @@ async fn a_new_passkey_is_offered_to_laptops() {
     let pol: PolicyPayload = serde_json::from_slice(&sp.open(&t.st.server_pubkey(), "policy").unwrap()).unwrap();
     assert_eq!(pol.approvers.iter().map(|k| k.cred_id.as_str()).collect::<Vec<_>>(), [old_id.as_str(), new_id.as_str()]);
     // there is no way to vouch for it on the web (CP-27)
-    assert_eq!(t.post("/v1/passkeys/endorse", json!({ "cred_id": new_id })).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(t.post("/v1/passkeys/endorse", json!({ "cred_id": new_id })).await.0, StatusCode::METHOD_NOT_ALLOWED, "only DELETE");
 }
 
 fn mail_code(t: &T, to: &str) -> String {
@@ -771,7 +771,7 @@ async fn account_recovery_needs_a_recovery_code_and_the_mailbox() {
     assert_eq!(v["codes_left"], 9);
     assert!(t.cookie.is_some(), "signed in");
     let (_, me) = t.get("/v1/me").await;
-    assert_eq!(me["passkeys"].as_array().unwrap().len(), 2);
+    assert_eq!((me["passkeys"].as_array().unwrap().len(), v["passkeys_removed"].as_i64()), (1, Some(1)), "the old one is gone");
     let mail = t.mailer.last_to("khan@example.com").unwrap();
     assert!(mail.contains("was just recovered") && mail.contains("aineb-agent approvers"), "{mail}");
     // the new passkey signs in
@@ -813,4 +813,201 @@ async fn account_recovery_needs_a_recovery_code_and_the_mailbox() {
     let code = mail_code(&t, "khan@example.com");
     assert_eq!(t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": codes[2] })).await.0, StatusCode::BAD_REQUEST, "an old code");
     assert_eq!(t.post("/v1/recover/verify", json!({ "email": "khan@example.com", "code": code, "recovery_code": fresh[0] })).await.0, StatusCode::OK);
+}
+
+/// Recover an account up to the new passkey, with `more` in the last step.
+async fn recover(t: &mut T, email: &str, recovery_code: &str, more: Value) -> (StatusCode, Value, WebauthnAuthenticator<SoftPasskey>) {
+    let_resend(t);
+    assert_eq!(t.post("/v1/recover/start", json!({ "email": email })).await.0, StatusCode::OK);
+    let code = mail_code(t, email);
+    let (s, v) = t.post("/v1/recover/verify", json!({ "email": email, "code": code, "recovery_code": recovery_code })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let mut k = soft();
+    let cred = k.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+    let mut body = json!({ "ceremony": v["ceremony"], "credential": cred, "name": "new" });
+    body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    let (s, v) = t.post("/v1/recover/finish", body).await;
+    (s, v, k)
+}
+
+/// CP-34: after a recovery the passkeys from before no longer sign in, unless the person keeps them.
+#[tokio::test]
+async fn cp34_recovery_removes_the_old_passkeys() {
+    let mut t = T::new();
+    let mut stolen = soft();
+    let v = t.signup("khan@example.com", &mut stolen).await;
+    let codes: Vec<String> = serde_json::from_value(v["recovery_codes"].clone()).unwrap();
+    t.cookie = None;
+    let (s, v, mut kept) = recover(&mut t, "khan@example.com", &codes[0], json!({})).await;
+    assert_eq!((s, v["passkeys_removed"].as_i64()), (StatusCode::OK, Some(1)));
+    assert!(t.mailer.last_to("khan@example.com").unwrap().contains("Passkeys removed: 1"));
+    t.cookie = None;
+    let (s, v) = t.post("/v1/login/start", json!({ "email": "khan@example.com" })).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(stolen.do_authentication(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).is_err(), "not offered any more");
+    let (s, v, _) = recover(&mut t, "khan@example.com", &codes[1], json!({ "keep_passkeys": true })).await;
+    assert_eq!((s, v["passkeys_removed"].as_i64()), (StatusCode::OK, Some(0)));
+    t.cookie = None;
+    assert_eq!(t.login("khan@example.com", &mut kept).await.0, StatusCode::OK);
+    assert_eq!(t.get("/v1/me").await.1["passkeys"].as_array().unwrap().len(), 2);
+}
+
+/// CP-34: the owner can take a passkey away and sign out other browsers, after a fresh sign-in; nobody else can.
+#[tokio::test]
+async fn cp34_a_passkey_can_be_removed_and_other_browsers_signed_out() {
+    let mut t = T::new();
+    t.signup("other@example.com", &mut soft()).await;
+    let other = t.cookie.take();
+    let mut old = soft();
+    t.signup("khan@example.com", &mut old).await;
+    let key = SigningKey::from_bytes(&[31u8; 32]);
+    let dev = t.enroll(&key, "laptop").await["device_id"].as_str().unwrap().to_string();
+    let first = t.get("/v1/me").await.1["passkeys"][0]["cred_id"].as_str().unwrap().to_string();
+    let remove = format!("/v1/passkeys/{first}");
+    let (s, v) = t.req("DELETE", &remove, None, &[]).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "never the only one: {v}");
+
+    // a sign-in under way with the old passkey, and two more browsers
+    let (_, v) = t.post("/v1/passkeys/start", json!({})).await;
+    let mut new = soft();
+    let cred = new.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+    assert_eq!(t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "new" })).await.0, StatusCode::OK);
+    let here = t.cookie.clone();
+    assert_eq!(t.login("khan@example.com", &mut old).await.0, StatusCode::OK);
+    let thief = t.cookie.clone();
+    let (_, v) = t.post("/v1/login/start", json!({ "email": "khan@example.com" })).await;
+    let under_way = old.do_authentication(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+    let under_way = json!({ "ceremony": v["ceremony"], "credential": under_way });
+
+    // not from another account, nor without a session, nor from another site, nor with an old sign-in
+    t.cookie = other;
+    assert_eq!(t.req("DELETE", &remove, None, &[]).await.0, StatusCode::NOT_FOUND);
+    t.cookie = None;
+    assert_eq!(t.req("DELETE", &remove, None, &[]).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(t.post("/v1/sessions/end", json!({})).await.0, StatusCode::UNAUTHORIZED);
+    t.cookie = here.clone();
+    let age = |t: &T, secs: i64| t.st.db.lock().unwrap().execute("UPDATE sessions SET created_at=created_at-?1", [secs]).unwrap();
+    age(&t, 3600);
+    for (m, p) in [("DELETE", remove.as_str()), ("POST", "/v1/sessions/end")] {
+        let (s, v) = t.req(m, p, (m == "POST").then(|| json!({})), &[]).await;
+        assert!(s == StatusCode::FORBIDDEN && v["error"].as_str().unwrap().contains("sign in again"), "{m} {v}");
+    }
+    age(&t, -3600);
+
+    let version = t.get("/v1/policy").await.1["version"].as_i64().unwrap();
+    let (s, v) = t.req("DELETE", &remove, None, &[]).await;
+    assert_eq!((s, v["signed_out"].as_i64()), (StatusCode::OK, Some(1)), "{v}");
+    let (_, me) = t.get("/v1/me").await;
+    assert_eq!((me["passkeys"].as_array().unwrap().len(), me["sessions"].as_i64()), (1, Some(1)), "this browser stays signed in");
+    assert!(t.mailer.last_to("khan@example.com").unwrap().contains("was just removed"));
+    // the old passkey: its browser is signed out, the sign-in under way fails and no new one is possible
+    t.cookie = thief;
+    assert_eq!(t.get("/v1/me").await.0, StatusCode::UNAUTHORIZED);
+    t.cookie = None;
+    assert_eq!(t.post("/v1/login/finish", under_way).await.0, StatusCode::UNAUTHORIZED);
+    // laptops hear of it: a new policy version without the old passkey
+    let (_, v) = t.signed(&key, &dev, "GET", "/v1/device/policy", None, &"e1".repeat(16)).await;
+    let pol: PolicyPayload = serde_json::from_slice(&serde_json::from_value::<Signed>(v).unwrap().open(&t.st.server_pubkey(), "policy").unwrap()).unwrap();
+    assert!(pol.version > version && pol.approvers.len() == 1 && pol.approvers[0].cred_id != first);
+
+    // sign out everywhere but here
+    assert_eq!(t.login("khan@example.com", &mut new).await.0, StatusCode::OK);
+    let elsewhere = t.cookie.clone();
+    t.cookie = here;
+    let (s, v) = t.post("/v1/sessions/end", json!({})).await;
+    assert_eq!((s, v["signed_out"].as_i64()), (StatusCode::OK, Some(1)));
+    assert_eq!(t.get("/v1/me").await.0, StatusCode::OK);
+    t.cookie = elsewhere;
+    assert_eq!(t.get("/v1/me").await.0, StatusCode::UNAUTHORIZED);
+    assert!(t.mailer.last_to("khan@example.com").unwrap().contains("Every other browser"));
+}
+
+async fn from(t: &mut T, ip: &str, path: &str, email: &str) -> StatusCode {
+    t.req("POST", path, Some(json!({ "email": email })), &[("x-forwarded-for", ip.to_string())]).await.0
+}
+
+/// CP-35: one client uses up only its own share of codes.
+#[tokio::test]
+async fn cp35_a_stranger_cannot_use_up_everyones_mail() {
+    let mut t = T::new();
+    t.signup("khan@example.com", &mut soft()).await;
+    t.cookie = None;
+    let_resend(&t);
+    let (stranger, owner) = ("203.0.113.9", "198.51.100.7");
+    // made-up addresses: no mail goes out, so none counts for everybody, and the stranger is stopped
+    let mut ok = 0;
+    for i in 0..250 {
+        ok += (from(&mut t, stranger, "/v1/recover/start", &format!("nobody{i}@example.com")).await == StatusCode::OK) as i32;
+    }
+    assert_eq!(ok, 20);
+    // the address the proxy writes counts, not one the client sends along; an IPv6 network counts as one client
+    assert_eq!(from(&mut t, &format!("192.0.2.1, {stranger}"), "/v1/recover/start", "x@example.com").await, StatusCode::TOO_MANY_REQUESTS);
+    let mut ok = 0;
+    for i in 0..60 {
+        ok += (from(&mut t, &format!("2001:db8:1:2::{i:x}"), "/v1/recover/start", &format!("six{i}@example.com")).await == StatusCode::OK) as i32;
+    }
+    assert_eq!(ok, 20);
+    assert_eq!(from(&mut t, "2001:db8:1:3::1", "/v1/recover/start", "other@example.com").await, StatusCode::OK);
+    // without the proxy's header, made-up addresses still do not count as mail
+    for i in 0..250 {
+        assert_eq!(t.post("/v1/recover/start", json!({ "email": format!("none{i}@example.com") })).await.0, StatusCode::OK);
+    }
+
+    // a second stranger asks for the owner's codes all day: five, then no more; the owner still gets one
+    for i in 0..8 {
+        let s = from(&mut t, "203.0.113.10", "/v1/recover/start", "khan@example.com").await;
+        assert_eq!(s, if i < 5 { StatusCode::OK } else { StatusCode::TOO_MANY_REQUESTS }, "{i}");
+        let_resend(&t);
+    }
+    assert_eq!(from(&mut t, owner, "/v1/recover/start", "khan@example.com").await, StatusCode::OK);
+    // all clients together: no more than 20 a day to one address
+    let mut ok = 6;
+    for i in 0..40 {
+        let_resend(&t);
+        ok += (from(&mut t, &format!("192.0.2.{i}"), "/v1/recover/start", "khan@example.com").await == StatusCode::OK) as i32;
+    }
+    assert_eq!(ok, 20);
+    assert_eq!(from(&mut t, owner, "/v1/signup/email", "new@example.com").await, StatusCode::OK);
+}
+
+/// CP-35: asking for a recovery code leaves a sign-up code for the same address alone.
+#[tokio::test]
+async fn cp35_recovery_does_not_replace_a_sign_up_code() {
+    let mut t = T::new();
+    assert_eq!(t.post("/v1/signup/email", json!({ "email": "new@example.com" })).await.0, StatusCode::OK);
+    let code = mail_code(&t, "new@example.com");
+    assert_eq!(t.post("/v1/recover/start", json!({ "email": "new@example.com" })).await.0, StatusCode::OK);
+    for _ in 0..6 {
+        t.post("/v1/recover/verify", json!({ "email": "new@example.com", "code": "000000", "recovery_code": "x" })).await;
+    }
+    assert_eq!(t.post("/v1/signup/verify", json!({ "email": "new@example.com", "code": code })).await.0, StatusCode::OK);
+}
+
+/// CP-35: unfinished sign-ins by a stranger do not keep the owner out, not even while the owner is signing in.
+#[tokio::test]
+async fn cp35_unfinished_sign_ins_do_not_keep_the_owner_out() {
+    let mut t = T::new();
+    let mut k = soft();
+    t.signup("khan@example.com", &mut k).await;
+    t.cookie = None;
+    let start = |ip: &str| vec![("x-forwarded-for", ip.to_string())];
+    let flood = |i: usize| start(["203.0.113.9", "203.0.113.10"][i % 2]);
+    let email = json!({ "email": "khan@example.com" });
+    for i in 0..60 {
+        assert_eq!(t.req("POST", "/v1/login/start", Some(email.clone()), &flood(i)).await.0, StatusCode::OK);
+    }
+    let (s, v) = t.req("POST", "/v1/login/start", Some(email.clone()), &start("198.51.100.7")).await;
+    assert_eq!(s, StatusCode::OK);
+    let cred = k.do_authentication(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+    for i in 0..60 {
+        t.req("POST", "/v1/login/start", Some(email.clone()), &flood(i)).await;
+    }
+    let open: i64 = t.st.db.lock().unwrap().query_row("SELECT COUNT(*) FROM ceremonies WHERE kind='login'", [], |r| r.get(0)).unwrap();
+    assert_eq!(open, 21, "ten for each client, one for the owner");
+    assert_eq!(t.post("/v1/login/finish", json!({ "ceremony": v["ceremony"], "credential": cred })).await.0, StatusCode::OK);
+    // without the proxy's header all share ten, and still nobody is refused
+    for _ in 0..30 {
+        assert_eq!(t.post("/v1/login/start", email.clone()).await.0, StatusCode::OK);
+    }
+    assert_eq!(t.login("khan@example.com", &mut k).await.0, StatusCode::OK);
 }

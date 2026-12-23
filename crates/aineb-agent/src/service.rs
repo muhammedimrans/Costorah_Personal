@@ -32,7 +32,17 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const MAX_CONNS: usize = 32;
+/// Requests worked on at once. More than this wait their turn; none is dropped. Each needs two or three open files,
+/// and macOS gives a program 256.
+const MAX_CONNS: usize = 64;
+/// Questions held for the person at once; one more goes straight to the agent's own window, so that waiting questions
+/// never use up all the connections.
+const MAX_WAITING: usize = 32;
+/// A connection that sends nothing for this long is closed; `REQUEST_TIME` is for the whole request.
+const IDLE: Duration = Duration::from_secs(3);
+const REQUEST_TIME: Duration = Duration::from_secs(15);
+/// The refusal while the kill switch is on.
+pub const KILLED: &str = "Costorah kill switch is on: no tool may run. Turn it off with `aineb-agent kill --off`.";
 /// The local dashboard counts as open for this long after it last asked for waiting questions (it asks every few
 /// seconds while open).
 const DASHBOARD_OPEN_SECS: u64 = 10;
@@ -105,6 +115,7 @@ pub struct Service {
     touched: Mutex<HashMap<[u8; 32], u64>>,
     /// one config-guard check at a time (the watcher thread and a post-tool-use repair)
     guard_lock: Mutex<()>,
+    kill_lock: Mutex<()>,
     /// questions held for the person right now, by id
     waiting: Mutex<HashMap<String, Waiting>>,
     /// when the local dashboard last asked for waiting questions
@@ -191,6 +202,7 @@ impl Service {
             recovery: Mutex::new(None),
             touched: Mutex::new(HashMap::new()),
             guard_lock: Mutex::new(()),
+            kill_lock: Mutex::new(()),
             waiting: Mutex::new(HashMap::new()),
             dashboard_seen: AtomicU64::new(0),
             approvers_noted: Mutex::new(Vec::new()),
@@ -297,21 +309,42 @@ impl Service {
     }
 
     pub fn killed(&self) -> bool {
-        self.killed.load(SeqCst)
+        // the file counts too: `aineb-agent kill` writes it by itself when it gets no answer from this service
+        self.killed.load(SeqCst) || kill_path(&self.dir).exists()
     }
 
-    pub fn set_kill(&self, on: bool) -> std::io::Result<()> {
-        let p = kill_path(&self.dir);
+    /// Turn the kill switch on or off. On takes effect at once, whether or not it can be written down. Returns false
+    /// when it could not be (a full disk, say): then a restart of the service or the computer would turn it off.
+    /// Off is the other way round: it stays on when the file cannot be removed.
+    pub fn set_kill(&self, on: bool) -> std::io::Result<bool> {
+        let one = self.kill_lock.lock().unwrap();
+        let mut saved = true;
         if on {
-            crate::state::write_private(&p, format!("{}\n", now()).as_bytes())?;
-        } else if p.exists() {
-            std::fs::remove_file(&p)?;
+            self.killed.store(true, SeqCst);
+            if let Err(e) = crate::state::write_kill(&self.dir, &now().to_string()) {
+                saved = false;
+                eprintln!("costorah: the kill switch is on, but its file could not be written: {e}");
+            }
+        } else {
+            match std::fs::remove_file(kill_path(&self.dir)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            self.killed.store(false, SeqCst);
         }
-        self.killed.store(on, SeqCst);
+        drop(one);
         self.audit_plain("person", "killswitch", if on { "on" } else { "off" }, if on { "Kill switch turned ON: every tool call is refused" } else { "Kill switch turned off" });
         let mut st = self.store.lock().unwrap();
         let _ = st.checkpoint(&self.engine.audit.lock().unwrap());
-        Ok(())
+        Ok(saved)
+    }
+
+    /// The kill switch is on but its file is missing (the disk was full): try again.
+    fn save_kill(&self) {
+        let _one = self.kill_lock.lock().unwrap();
+        if self.killed.load(SeqCst) && !kill_path(&self.dir).exists() {
+            let _ = crate::state::write_kill(&self.dir, &now().to_string());
+        }
     }
 
     /// PreToolUse: decide one tool call.
@@ -385,8 +418,9 @@ impl Service {
         let detail = format!("{tool} {}", a.target);
 
         if self.killed() {
+            self.save_kill();
             self.audit_plain(&sess_label(&sess), "action", "deny:killswitch", &detail);
-            return Answer::Deny("Costorah kill switch is on: no tool may run. Turn it off with `aineb-agent kill --off`.".into());
+            return Answer::Deny(KILLED.into());
         }
         let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
         // a call that carries a planted decoy goes to the engine even when a rule refuses it (an unlisted host, say),
@@ -666,7 +700,7 @@ impl Service {
     fn wait_for_person(&self, sess: &[u8; 32], agent: &str, tool: &str, target: &str, subject: &str, why: &[String], act: &Action, ask: String) -> Answer {
         let phone = self.phone_ready();
         let secs = self.hold_secs(&phone);
-        if secs == 0 {
+        if secs == 0 || self.waiting.lock().unwrap().len() >= MAX_WAITING {
             return Answer::Ask(ask);
         }
         let label = sess_label(sess);
@@ -815,7 +849,7 @@ impl Service {
             return;
         }
         match self.set_kill(on) {
-            Ok(()) => self.audit_plain("cloud", "killswitch", if on { "on" } else { "off" }, if on { "kill switch turned ON from your phone or the web" } else { "kill switch turned off from your phone or the web (passkey checked)" }),
+            Ok(_) => self.audit_plain("cloud", "killswitch", if on { "on" } else { "off" }, if on { "kill switch turned ON from your phone or the web" } else { "kill switch turned off from your phone or the web (passkey checked)" }),
             Err(e) => self.audit_plain("cloud", "killswitch", "error", &e.to_string()),
         }
     }
@@ -971,7 +1005,7 @@ impl Service {
                 Ok(v) => {
                     let on = v.get("on").and_then(|x| x.as_bool()).unwrap_or(true);
                     match self.set_kill(on) {
-                        Ok(()) => (200, json!({ "kill_switch": on })),
+                        Ok(saved) => (200, json!({ "kill_switch": on, "saved": saved })),
                         Err(e) => (500, json!({ "error": e.to_string() })),
                     }
                 }
@@ -1009,13 +1043,13 @@ impl Service {
     }
 
     fn handle(&self, s: TcpStream) {
-        let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+        let _ = s.set_read_timeout(Some(IDLE));
         let _ = s.set_write_timeout(Some(Duration::from_secs(10)));
         let mut w = match s.try_clone() {
             Ok(w) => w,
             Err(_) => return,
         };
-        let mut r = BufReader::new(s);
+        let mut r = BufReader::new(Until(s, std::time::Instant::now() + REQUEST_TIME));
         let lim = Limits { max_body: 4 << 20, ..Limits::default() };
         let req = match read_request(&mut r, &lim) {
             Ok(req) => req,
@@ -1193,22 +1227,47 @@ pub fn spawn_cloud(svc: Arc<Service>) {
     });
 }
 
+/// Reads until a set time, so a connection cannot be held open by sending a byte now and then.
+struct Until(TcpStream, std::time::Instant);
+
+impl std::io::Read for Until {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if std::time::Instant::now() >= self.1 {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.0.read(buf)
+    }
+}
+
+/// Counts one connection as done when its thread ends, also when the thread panics.
+struct Done(Arc<AtomicUsize>);
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, SeqCst);
+    }
+}
+
 pub fn serve(svc: Arc<Service>, listener: TcpListener) {
     let active = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
-        let Ok(s) = conn else { continue };
+        let Ok(s) = conn else {
+            std::thread::sleep(Duration::from_millis(50)); // out of open files, say: do not spin
+            continue;
+        };
         // loopback only, whatever address the listener was given
         if !s.peer_addr().map(|a| a.ip().is_loopback()).unwrap_or(false) {
             continue;
         }
-        if active.load(SeqCst) >= MAX_CONNS {
-            continue;
+        // the next ones wait in the system's queue; a dropped tool-call check would turn a refusal into a question
+        while active.load(SeqCst) >= MAX_CONNS {
+            std::thread::sleep(Duration::from_millis(5));
         }
         active.fetch_add(1, SeqCst);
-        let (svc, active) = (svc.clone(), active.clone());
+        let (svc, done) = (svc.clone(), Done(active.clone()));
         std::thread::spawn(move || {
+            let _done = done;
             svc.handle(s);
-            active.fetch_sub(1, SeqCst);
         });
     }
 }

@@ -61,6 +61,7 @@
         <button type="button" id="rec-send" class="btn btn-plain btn-lg btn-block">Send me an e-mail code</button>
         <label class="field"><span>Code from the e-mail</span><input id="rec-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
         <label class="field"><span>Recovery code</span><input id="rec-recovery" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></label>
+        <label class="check"><input id="rec-keep" type="checkbox"><span>Keep my old passkeys. Leave this off if a device was lost or stolen.</span></label>
         <button type="submit" class="btn btn-go btn-lg btn-block">Make a new passkey</button>
         <p class="hint">Your laptops will not accept approvals from the new passkey until you confirm it on each laptop with <code>aineb-agent approvers</code>.</p>
         <p class="center"><button type="button" id="recover-close" class="btn btn-quiet">Back to sign in</button></p>
@@ -384,7 +385,12 @@
         <section class="panel card">
           <div class="card-head"><div><h2>Usage</h2></div></div>
           <p id="usage" class="quiet"></p>
-          <div class="row"><button type="button" class="btn btn-plain" data-logout><svg class="ic"><use href="#i-out"/></svg>Sign out</button></div>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Signed-in browsers</h2></div></div>
+          <p id="sessions" class="quiet"></p>
+          <div class="row"><button type="button" class="btn btn-plain" data-logout><svg class="ic"><use href="#i-out"/></svg>Sign out</button><button type="button" id="sessions-end" class="btn btn-quiet danger">Sign out other browsers</button></div>
+          <p class="hint">Removing a passkey or signing out other browsers needs a sign-in in the last 10 minutes.</p>
         </section>
       </div>
     </section>

@@ -9,10 +9,12 @@
 //!   prompt but not its deny rules. Exiting 0 with no output leaves the normal permission flow alone, which is
 //!   what we do when Costorah has no objection (unless auto_allow is on).
 //!
-//! If the local service cannot be reached the hook never allows silently: it answers "ask" (or "deny" with
-//! fail_mode = deny). The hook itself never exits non-zero; the installer also sets `"onFailure": "block"` so a
+//! If the local service cannot be reached the hook never allows silently: it refuses what is always blocked, and
+//! everything while the kill switch is on; for the rest it answers "ask" (or "deny" with fail_mode = deny). The hook itself never exits non-zero; the installer also sets `"onFailure": "block"` so a
 //! crash or a timeout blocks the call (Claude Code 2.1.295 or later).
 
+use crate::policy::{self, Verdict};
+use crate::rules::{self, Action, RuleFile};
 use crate::state::{self, Config, FailMode};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -78,7 +80,33 @@ pub fn post_output(context: &str) -> Option<Value> {
     Some(json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": context } }))
 }
 
-fn unreachable_answer(cfg: &Config, why: &str) -> Option<Value> {
+/// What the hook refuses by itself when the service does not answer: everything while the kill switch is on, and
+/// what the built-in rules or the person's own rules always block. `call` is in the service's terms.
+pub fn refused_anyway(call: &Value) -> Option<String> {
+    let dir = state::state_dir();
+    if state::kill_path(&dir).exists() {
+        return Some(crate::service::KILLED.into());
+    }
+    let tool = call["tool_name"].as_str().unwrap_or("");
+    let input = &call["tool_input"];
+    let shell = policy::shell_input(tool, input);
+    let mut a = policy::assess_in(tool, input, &policy::Protected { state_dir: dir.to_string_lossy().into_owned() }, call["cwd"].as_str().unwrap_or(""));
+    if a.verdict != Verdict::Deny {
+        let subject = policy::subject(tool, input);
+        let files = [RuleFile::new(&dir), RuleFile::at(dir.join("cloud-rules.json"), "web rule")];
+        let hit = files.iter().find_map(|f| {
+            let (rules, _) = f.current();
+            [Some(tool), shell.as_ref().map(|_| "Bash")].into_iter().flatten().find_map(|t| rules::evaluate(&rules, t, &subject).filter(|r| r.action == Action::Deny).map(|r| r.reason.clone()))
+        })?;
+        a.reasons = vec![format!("matches {hit}")];
+    }
+    Some(format!("Costorah blocked this: it {}.", a.reasons.join("; ")))
+}
+
+fn unreachable_answer(cfg: &Config, input: &[u8], why: &str) -> Option<Value> {
+    if let Some(r) = refused_anyway(&read_message(input).unwrap_or(Value::Null)) {
+        return claude_output("deny", &r);
+    }
     match cfg.fail_mode {
         FailMode::Ask => claude_output("ask", &format!("Costorah is not running ({why}), so this needs your OK. Start it with `aineb-agent serve`.")),
         FailMode::Deny => claude_output("deny", &format!("Costorah is not running ({why}) and is set to block tool calls until it is back.")),
@@ -251,13 +279,18 @@ fn run_cursor(event: &str, input: &[u8]) {
         println!("{{}}");
         return;
     }
-    let (d, r) = match result {
-        Ok((200, b)) => match serde_json::from_slice::<Value>(&b) {
-            Ok(x) => (x["decision"].as_str().unwrap_or("ask").to_string(), x["reason"].as_str().unwrap_or("").to_string()),
-            Err(_) => ("ask".into(), "Costorah gave a bad answer".into()),
+    let answer = match result {
+        Ok((200, b)) => serde_json::from_slice::<Value>(&b).map_err(|_| "bad answer".to_string()),
+        Ok((c, _)) => Err(format!("HTTP {c}")),
+        Err(e) => Err(e),
+    };
+    let (d, r) = match answer {
+        Ok(x) => (x["decision"].as_str().unwrap_or("ask").to_string(), x["reason"].as_str().unwrap_or("").to_string()),
+        Err(e) => match (refused_anyway(&norm), cfg.fail_mode) {
+            (Some(r), _) => ("deny".into(), r),
+            (None, FailMode::Deny) => ("deny".into(), format!("Costorah is not running ({e}) and is set to block tool calls until it is back.")),
+            (None, FailMode::Ask) => ("ask".into(), format!("Costorah is not running ({e}), so this needs your OK")),
         },
-        Ok((c, _)) => (if cfg.fail_mode == FailMode::Deny { "deny" } else { "ask" }.into(), format!("Costorah is not running (HTTP {c})")),
-        Err(e) => (if cfg.fail_mode == FailMode::Deny { "deny" } else { "ask" }.into(), format!("Costorah is not running ({e}), so this needs your OK")),
     };
     println!("{}", cursor_output(event, &d, &r));
 }
@@ -312,10 +345,10 @@ pub fn run(agent: &str, event: &str) {
     let out = match result {
         Ok((200, body)) => match serde_json::from_slice::<Value>(&body) {
             Ok(v) => claude_output(v["decision"].as_str().unwrap_or("ask"), v["reason"].as_str().unwrap_or("")),
-            Err(_) => unreachable_answer(&cfg, "bad answer"),
+            Err(_) => unreachable_answer(&cfg, &input, "bad answer"),
         },
-        Ok((code, _)) => unreachable_answer(&cfg, &format!("HTTP {code}")),
-        Err(e) => unreachable_answer(&cfg, &e),
+        Ok((code, _)) => unreachable_answer(&cfg, &input, &format!("HTTP {code}")),
+        Err(e) => unreachable_answer(&cfg, &input, &e),
     };
     if let Some(v) = out {
         println!("{v}");

@@ -3,12 +3,13 @@
 - Status: **all 8 stages complete** (2026-12-23). Final check on `649656f` (`main`).
 - Audited code: `3fb54c7` in stage 2, `53c6286` in stage 3, `798691e` in stage 4, `f202aaa` in stage 5, `b7ac764` in
   stages 6 and 7.
-- The audit itself changed no product code. The fixes for High findings were each approved by the owner.
+- The audit itself changed no product code. The fixes were each approved by the owner. After the final report, five more
+  were made for v0.1.1 (CP-34, CP-35, CP-36, CP-45 and CP-46) and are included below.
 - No live system or production configuration was touched. Attack tests used throwaway home folders.
 
 ## Decision
 
-**Not ready for a public beta. A small invited beta is reasonable after the six steps under "Before anyone outside is
+**Not ready for a public beta. A small invited beta is reasonable after the three steps under "Before anyone outside is
 invited".**
 
 **Most urgent: the public download, v0.1.0, has none of the fixes.** It was published on 2026-12-22, before this audit. The
@@ -18,9 +19,9 @@ of which `main` stops. Publish a new version, and tell people who have v0.1.0 to
 | | Critical | High | Medium | Low | Info | Total |
 |---|---|---|---|---|---|---|
 | Found | 0 | 9 | 26 | 13 | 1 | 49 |
-| Fixed on `main` | 0 | 8 | 0 | 0 | 0 | 8 |
+| Fixed for v0.1.1 | 0 | 8 | 5 | 0 | 0 | 13 |
 | Partly fixed | 0 | 1 (CP-02) | 0 | 0 | 0 | 1 |
-| Open | 0 | 0 | 26 | 13 | 1 | 40 |
+| Open | 0 | 0 | 21 | 13 | 1 | 35 |
 
 ## Executive assessment
 
@@ -29,15 +30,14 @@ a model noticing an attack, and the tests did not either. The signatures, the se
 hard lock held against everything that was tried.
 
 The weak side is the edges. Checks that read text miss other ways to do the same thing. Outside content that arrives
-through files or the shell is not noticed. When something breaks, protection sometimes shrinks and the person is not told. On the
-server, access cannot be taken back and one person can block others. Most of this needs small changes, not a redesign.
+through files or the shell is not noticed. When something breaks, protection sometimes shrinks and the person is not told. Most of this needs small changes, not a redesign.
 
 People should be told plainly that the hooks reduce risk and do not contain a determined attack. The hard lock is
 the control to use for work that matters.
 
 ## Readiness estimate
 
-**About 60%.** This is the auditor's judgement, not a measurement and not a certification. It describes the code on `main`,
+**About 60%.** This is the auditor's judgement, not a measurement and not a certification. It describes v0.1.1,
 not v0.1.0.
 
 | Area | Weight | Score | Why |
@@ -45,24 +45,22 @@ not v0.1.0.
 | Checks on tool calls | 25 | 65 | All High findings fixed except part of CP-02; several Medium gaps |
 | Data leakage | 15 | 50 | Quiet outside text and unusual ways out are missed (CP-19, CP-20) |
 | Identity, signing, approvals | 15 | 65 | Signatures sound; what the person sees can be faked by a breached server (CP-28) |
-| Server | 15 | 55 | Accounts well separated; no way to take access back, easy to block (CP-34 to CP-36) |
+| Server | 15 | 65 | Accounts well separated, access can be taken back; other ways to freeze it (CP-39, CP-41) |
 | Hard lock | 10 | 65 | Strong on Linux; not run on macOS or Windows |
-| Failure behaviour | 10 | 55 | Mostly asks; kill switch and settings have gaps (CP-45 to CP-48) |
+| Failure behaviour | 10 | 65 | Blocks and kill switch hold; settings and memory have gaps (CP-44, CP-47, CP-48) |
 | Release and supply chain | 5 | 45 | Signed releases, but the key is in GitHub and the fixes are not released |
 | Evidence | 5 | 40 | Linux only, no outside review |
-| **Weighted total** | 100 | **58** | |
+| **Weighted total** | 100 | **61** | |
 
 ## Before anyone outside is invited
 
-1. **Publish a new version** with the fixes for CP-01 to CP-06, CP-18, CP-27 and CP-43, after a green macOS check. Ask people with v0.1.0 to update.
+1. **Publish a new version** with the fixes for CP-01 to CP-06, CP-18, CP-27, CP-34 to
+   CP-36, CP-43, CP-45 and CP-46 (v0.1.1), after a green macOS check. Update the server too: it runs the parts for CP-27 and CP-34 to CP-36. Ask people with v0.1.0 to update.
 2. **Decide CP-02:** let setup offer managed settings, which no project can switch off. Until then, `claude -p` in an unknown project can run without Costorah.
-3. **CP-34:** a way to remove a passkey and sign out other browsers.
-4. **CP-35 and CP-36:** one stranger, or one slow mail provider, must not stop everyone.
-5. **CP-45 and CP-46:** the kill switch must work with a full disk and with the service stopped.
-6. **A way to report problems:** add SECURITY.md (CP-15) and give testers a contact.
+3. **A way to report problems:** add SECURITY.md (CP-15) and give testers a contact.
 
-Points 3 to 5 were "advised" in earlier versions. They are blockers here because a tester with a stolen laptop or a runaway agent
-needs exactly these.
+Three more steps were on this list and are done: taking back access (CP-34), a server that one stranger or a slow mail
+provider cannot stop (CP-35, CP-36), and a kill switch that holds on a full disk and with the service stopped (CP-45, CP-46).
 
 ## Before a public beta
 
@@ -81,7 +79,7 @@ The other Low findings can follow. Several changes affect enforcement, so each n
 ## Recommendation for the beta
 
 - **Now:** no new users. Keep testing yourself.
-- **Invited beta** (a small group of developers you know) after the six steps. Suggest Claude Code first, which was tested most.
+- **Invited beta** (a small group of developers you know) after the three steps. Suggest Claude Code first, which was tested most.
   Ask testers to use the hard lock, not to connect real payment tools, and to keep production credentials off the test machine.
 - **Public beta** after the second list, and a repeat of the attack tests on that version.
 
@@ -160,9 +158,9 @@ Five of the High findings from stage 2 were fixed in PR 45. CP-02 is partly fixe
 | CP-31 | Medium | "Always allow" for one command also allows whatever is chained after it | Open |
 | CP-32 | Medium | The activity log can be rewritten without a key once the checkpoint file is deleted | Open |
 | CP-33 | Low | Long commands are cut in the question the person answers | Open |
-| CP-34 | Medium | A passkey or a signed-in browser cannot be taken away from an account | Open |
-| CP-35 | Medium | One stranger can block sign-up and recovery for everyone, and sign-in for a known address | Open |
-| CP-36 | Medium | A slow mail provider freezes the whole server | Open |
+| CP-34 | Medium | A passkey or a signed-in browser cannot be taken away from an account | Fixed in PR 50 |
+| CP-35 | Medium | One stranger can block sign-up and recovery for everyone, and sign-in for a known address | Fixed in PR 50 |
+| CP-36 | Medium | A slow mail provider freezes the whole server | Fixed in PR 50 |
 | CP-37 | Medium | An old browser session can remove a laptop, and nobody is told | Open |
 | CP-38 | Low | The Pause button for a laptop does nothing | Open |
 | CP-39 | Medium | A rule with a slow pattern freezes the server | Open |
@@ -171,8 +169,8 @@ Five of the High findings from stage 2 were fixed in PR 45. CP-02 is partly fixe
 | CP-42 | Low | Deployment settings can be tightened | Open |
 | CP-43 | High | Costorah's check for Cursor, Gemini CLI, Codex and OpenCode lets through what it cannot read | Fixed (PR 49) |
 | CP-44 | Medium | Costorah forgets outside content when a tool result cannot be recorded | Open |
-| CP-45 | Medium | With the service stopped or busy, blocks and the kill switch become questions | Open |
-| CP-46 | Medium | The kill switch does not turn on when the disk is full | Open |
+| CP-45 | Medium | With the service stopped or busy, blocks and the kill switch become questions | Fixed in PR 50 |
+| CP-46 | Medium | The kill switch does not turn on when the disk is full | Fixed in PR 50 |
 | CP-47 | Medium | Several payments at once pass one spending limit | Open |
 | CP-48 | Medium | Damaged settings files silently drop protection after a restart | Open |
 | CP-49 | Low | A full disk or power cut can stop the service from starting until someone repairs the log | Open |
@@ -192,14 +190,14 @@ rewritten if its checkpoint file is deleted (CP-32).
 
 Stage 6 attacked a local copy of the server. The accounts are well separated: every attempt to reach another account's
 laptops or requests was refused, as were forged, replayed and cross-site requests, and there is no sign of SQL
-injection. The weaknesses are in taking access back and in staying up. A lost passkey or a copied session cannot be
-removed (CP-34), and an old session can quietly remove a laptop (CP-37). One stranger can block sign-up, recovery or a
-known person's sign-in (CP-35), and a slow mail provider or a costly rule freezes the server for everyone (CP-36, CP-39).
+injection. The weaknesses were in taking access back and in staying up. A lost passkey or a copied session could not be
+removed (CP-34, fixed), and an old session can quietly remove a laptop (CP-37). One stranger could block sign-up, recovery or a
+known person's sign-in (CP-35, fixed). A slow mail provider (CP-36, fixed) or a costly rule (CP-39) froze the server for everyone.
 
 Stage 7 broke Costorah on purpose. With Claude Code, a stopped, frozen or crashed service never let a call through
 silently: the person was asked. Three cases failed that test. The hooks for Cursor, Gemini CLI, Codex and OpenCode let
-through any call they could not read, and half an emoji in a comment was enough (CP-43, High, fixed in PR 49). The kill switch does not turn
-on when the disk is full (CP-46). Protection can also shrink without a word: outside content is forgotten when it cannot
+through any call they could not read, and half an emoji in a comment was enough (CP-43, High, fixed in PR 49). The kill switch did not turn
+on when the disk was full (CP-46, fixed in PR 50). Protection can also shrink without a word: outside content is forgotten when it cannot
 be recorded (CP-44), payments at the same time pass one limit (CP-47), and damaged settings files count as empty
 after a restart (CP-48).
 
@@ -210,7 +208,7 @@ several other ordinary ways to do the same thing.
 
 - **Who can use them.** CP-01 to CP-06, CP-18 and CP-43 need an agent that has been misled, a hostile repository or a hostile MCP server.
   That is the main adversary in `docs/THREAT_MODEL.md`. The only one that a stranger can
-  use over the network is CP-35, which blocks people but gives no access. CP-27 and CP-28 need control of the server first. CP-27 is still High because it
+  use over the network is CP-35 (fixed), which blocks people but gives no access. CP-27 and CP-28 need control of the server first. CP-27 is still High because it
   breaks a protection the threat model promises for exactly that case, and it lasts after the server is cleaned up.
 - **Why not Critical.** When Costorah raises no objection, the agent's own permission prompt still applies in its default
   mode. In auto-accept or bypass modes, or for tools the person has already allowed, nobody is asked.
@@ -219,7 +217,7 @@ several other ordinary ways to do the same thing.
 
 ## Evidence and what was not tested
 
-- **Run:** the full test suite (209 passed, 0 failed, 1 ignored, a known gap), about 170 checks listed in the results tables, 13.5 million fuzzing runs, Semgrep,
+- **Run:** the full test suite (218 passed, 0 failed, 1 ignored, a known gap), about 170 checks listed in the results tables, 13.5 million fuzzing runs, Semgrep,
   Gitleaks, cargo-audit, cargo-deny, Trivy, OWASP ZAP, zizmor, shellcheck. Most of them used the real program, and
   some the real Claude Code and Gemini CLI.
 - **Not tested:** macOS and Windows live (no machines), the live server (out of bounds), real Cursor and Codex, the full OpenCode

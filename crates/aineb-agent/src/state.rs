@@ -271,3 +271,20 @@ impl Config {
 pub fn kill_path(dir: &Path) -> PathBuf {
     dir.join("killswitch")
 }
+
+/// Write the kill switch file. Only its presence counts, so on a full disk an empty file, which needs no space, does.
+pub fn write_kill(dir: &Path, note: &str) -> std::io::Result<()> {
+    let p = kill_path(dir);
+    write_private(&p, format!("{note}\n").as_bytes()).or_else(|e| {
+        let _ = fs::remove_file(p.with_extension("tmp"));
+        write_private_empty(&p).map_err(|_| e)
+    })
+}
+
+fn write_private_empty(p: &Path) -> std::io::Result<()> {
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(p).map(|_| ())
+}

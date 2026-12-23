@@ -173,6 +173,9 @@ async function refresh() {
   for (const c of $$("[data-login-cmd]")) c.textContent = loginCommand();
   renderDevices(me.devices);
   renderPasskeys(me.passkeys);
+  $("sessions").textContent = me.sessions > 1
+    ? "Signed in on this browser and " + (me.sessions - 1) + " other" + (me.sessions > 2 ? "s" : "") + "."
+    : "Signed in on this browser only.";
   loadCodesLeft();
   await checkPush();
   renderSetup();
@@ -247,17 +250,18 @@ function renderDevices(list) {
 function renderPasskeys(list) {
   const pk = $("passkeys");
   pk.replaceChildren();
-  const approvers = list.filter((p) => p.can_approve);
   for (const p of list) {
     let sub = "added " + new Date(p.created_at * 1000).toLocaleDateString();
     if (!p.can_approve) sub += " · signs in only, cannot approve";
-    // the first one is the one laptops trusted when they were connected; a later one waits for the person there
-    else if (p.cred_id !== approvers[0].cred_id) sub += " · approves on a laptop once you confirm it there (aineb-agent approvers)";
+    // each laptop trusts the passkeys there were when it was connected; a later one waits for the person there
+    else if (list.length > 1) sub += " · approves on laptops that trust it (aineb-agent approvers)";
     const txt = el("span", { class: "txt" },
       el("span", { class: "name", text: p.name }),
       el("span", { class: "sub", text: sub }),
       p.fingerprint ? el("span", { class: "sub mono", text: "fingerprint " + p.fingerprint }) : null);
-    pk.append(el("li", {}, txt));
+    // the last one cannot be removed: nobody could sign in any more
+    const rm = list.length > 1 ? el("button", { type: "button", class: "btn btn-quiet danger", text: "Remove", "aria-label": "Remove " + p.name, onclick: () => removePasskey(p) }) : null;
+    pk.append(el("li", {}, txt, rm ? el("div", { class: "acts" }, rm) : null));
   }
 }
 
@@ -437,12 +441,12 @@ async function recoverFinish(ev) {
   try {
     const s = await api("POST", "/v1/recover/verify", { email: $("rec-email").value, code: $("rec-code").value, recovery_code: $("rec-recovery").value });
     const cred = await navigator.credentials.create(creationOptions(s.options));
-    const r = await api("POST", "/v1/recover/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
+    const r = await api("POST", "/v1/recover/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName(), keep_passkeys: $("rec-keep").checked });
     recoverMode(false);
-    $("rec-code").value = ""; $("rec-recovery").value = "";
+    $("rec-code").value = ""; $("rec-recovery").value = ""; $("rec-keep").checked = false;
     location.hash = "#/account";
     await refresh();
-    say("You are back in with a new passkey. " + r.codes_left + " recovery codes are left. Confirm the new passkey on each laptop with: aineb-agent approvers");
+    say("You are back in with a new passkey. " + (r.passkeys_removed ? "The old ones no longer work. " : "") + r.codes_left + " recovery codes are left. Confirm the new passkey on each laptop with: aineb-agent approvers");
   } catch (e) { say(e.message, true); }
 }
 
@@ -463,6 +467,26 @@ async function answerDevice(approve) {
     await api("POST", "/v1/device/approve", { user_code: $("user-code").value, approve });
     $("device-info").hidden = true;
     say(approve ? "Approved. Your terminal will finish in a few seconds." : "Denied.");
+  } catch (e) { say(e.message, true); }
+}
+
+async function removePasskey(p) {
+  say("");
+  if (!confirm("Remove " + p.name + "? It can no longer sign in or approve anything, and your other browsers are signed out.")) return;
+  try {
+    await api("DELETE", "/v1/passkeys/" + encodeURIComponent(p.cred_id));
+    await refresh();
+    say("Passkey removed. Your other browsers were signed out.");
+  } catch (e) { say(e.message, true); }
+}
+
+async function endSessions() {
+  say("");
+  if (!confirm("Sign out every other browser? This one stays signed in.")) return;
+  try {
+    const r = await api("POST", "/v1/sessions/end", {});
+    await refresh();
+    say(r.signed_out ? "Signed out: " + r.signed_out + "." : "No other browser was signed in.");
   } catch (e) { say(e.message, true); }
 }
 
@@ -912,6 +936,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("signin-form").addEventListener("submit", signIn);
   $("signup").addEventListener("click", signUpEmail);
   $("code-form").addEventListener("submit", signUpCode);
+  $("sessions-end").addEventListener("click", endSessions);
   $("recover-open").addEventListener("click", () => recoverMode(true));
   $("recover-close").addEventListener("click", () => recoverMode(false));
   $("rec-send").addEventListener("click", recoverSend);

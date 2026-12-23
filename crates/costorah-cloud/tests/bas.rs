@@ -298,13 +298,12 @@ async fn c4_unauthenticated_floods() {
         }
     }
     report("C4b 300 device codes from one client", ok < 300, &format!("{ok} of 300 created"));
-    let mut ok = 0;
+    // sign-ins are not refused, or a stranger could keep the owner out (CP-35); the unfinished ones kept are few
     for _ in 0..300 {
-        if t.post("/v1/login/start", json!({ "email": "target1@example.com" })).await.0 != StatusCode::TOO_MANY_REQUESTS {
-            ok += 1;
-        }
+        t.post("/v1/login/start", json!({ "email": "target1@example.com" })).await;
     }
-    report("C4c 300 sign-in starts for one address", ok < 300, &format!("{ok} of 300 answered without a limit"));
+    let open: i64 = t.st.db.lock().unwrap().query_row("SELECT COUNT(*) FROM ceremonies WHERE kind='login'", [], |r| r.get(0)).unwrap();
+    report("C4c 300 sign-in starts for one address", open <= 10, &format!("{open} of 300 kept"));
 }
 
 /// C5: guessing an e-mail code. Five wrong guesses kill a code, but asking for a new code resets the count.

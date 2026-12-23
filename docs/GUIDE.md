@@ -144,6 +144,7 @@ Commands that change Costorah are refused to it; run those in your own terminal.
 Codex, Gemini CLI and OpenCode cannot show "this needs your OK" in their own window. For them a call Costorah would
 ask about waits for your phone or the local dashboard, like any question, and is refused when nobody answers in time;
 the refusal tells the agent (and you) how to let it through. If the service is not running, their calls are refused.
+Claude Code and Cursor ask you instead, but what Costorah always blocks stays blocked, and so does everything while the kill switch is on.
 
 Limits worth knowing:
 
@@ -367,6 +368,10 @@ aineb-agent logout
 `login` prints a code and opens the approval page. Check that the page shows the same key fingerprint as the
 terminal, then approve. Rules set on the web are signed by the cloud and checked on the laptop; they add to your local
 rules and cannot lift a built-in block. Your commands, files and audit log stay on the laptop.
+
+**If you lose a device.** Open your account on the web and remove its passkey under Account and plan. That also signs out
+your other browsers. You need to have signed in in the last 10 minutes. If you have no passkey left, use a recovery code: this
+removes the old passkeys unless you choose to keep them.
 
 **Phone approvals and remote kill.** Open `/approve` on your phone, sign in with a passkey and tap "Get notifications on
 this device" (on iPhone, add the page to your Home Screen first). When an agent wants something that needs your OK, your

@@ -3,9 +3,10 @@
 //!   accounts       e-mail, a random user handle for passkeys, the rules set on the web (signed when sent)
 //!   passkeys       passkey public keys and their counters (no private key ever reaches the cloud)
 //!   devices        each laptop's Ed25519 public key, its name and platform, last seen
-//!   email_codes    pending sign-up codes, hashed, 15 minutes
+//!   email_codes    pending sign-up and recovery codes, hashed, 15 minutes
+//!   email_sends    which address was sent a code or asked for one, 24 hours (for the limits)
 //!   sessions       web sign-in sessions, hashed tokens
-//!   ceremonies     in-flight passkey ceremonies (server-side state, 5 minutes)
+//!   ceremonies     in-flight passkey ceremonies (server-side state, 5 minutes), with a scrambled client address
 //!   device_codes   pending `aineb-agent login` requests (RFC 8628 device grant), 10 minutes
 //!   nonces         recently used request nonces of signed device requests (replay guard), 10 minutes
 //!   approvals      phone approval requests: tool, a short summary, the action's hash and the answer, 30 days
@@ -145,6 +146,9 @@ pub fn open(path: &str) -> Result<Connection, String> {
     let _ = c.busy_timeout(std::time::Duration::from_secs(5));
     // Phase 4 column on a Phase 3 database (fails harmlessly when it is already there)
     let _ = c.execute_batch("ALTER TABLE passkeys ADD COLUMN approver_json TEXT;");
+    // was a mail really sent (all rows from before were), and which client started a passkey ceremony
+    let _ = c.execute_batch("ALTER TABLE email_sends ADD COLUMN mailed INTEGER NOT NULL DEFAULT 1;");
+    let _ = c.execute_batch("ALTER TABLE ceremonies ADD COLUMN client TEXT NOT NULL DEFAULT '';");
     // Phase 5 columns
     for col in ["plan TEXT NOT NULL DEFAULT 'free'", "plan_status TEXT", "plan_until INTEGER", "stripe_customer TEXT", "stripe_sub TEXT"] {
         let _ = c.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {col};"));

@@ -209,8 +209,14 @@ fi
 rm -f "$cf_tmp"
 
 cat >/etc/nginx/conf.d/costorah-limits.conf <<'LIMITS'
-# docs/LAUNCH.md: about 30 requests a minute per client IP on sign-up, sign-in and device codes
-limit_req_zone $binary_remote_addr zone=costorah_auth:10m rate=30r/m;
+# docs/LAUNCH.md: about 30 requests a minute per client on sign-up, sign-in, recovery and device codes. An IPv6 client
+# counts by its /64, because one customer has all of those addresses.
+map $remote_addr $costorah_client {
+    default $binary_remote_addr;
+    "~^(?<net>(?:[0-9a-f]+:){4})" $net;
+    "~^(?<net>[0-9a-f:]*?)::" $net;
+}
+limit_req_zone $costorah_client zone=costorah_auth:10m rate=30r/m;
 limit_req_status 429;
 LIMITS
 
@@ -259,7 +265,7 @@ server {
     proxy_read_timeout 75s;  # phone approvals long-poll for up to 30 s
 
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
-    location ~ ^/v1/(signup/|login/|device/code\$) {
+    location ~ ^/v1/(signup/|login/|recover/|device/code\$) {
         limit_req zone=costorah_auth burst=10 nodelay;
         proxy_pass http://127.0.0.1:8787;
     }
