@@ -39,6 +39,8 @@ struct RawRule {
     action: Action,
     #[serde(default)]
     reason: Option<String>,
+    #[serde(flatten)]
+    other: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +111,10 @@ pub fn parse_as(text: &str, label: &str) -> Result<Vec<Rule>, String> {
         .into_iter()
         .enumerate()
         .map(|(i, r)| {
+            // `"pattern": "^npm publish"` in place of `"match"` would silently make this a rule for every call
+            if let (None, Some(k)) = (&r.pattern, r.other.keys().next()) {
+                return Err(format!("{label} {}: has \"{k}\" but no \"match\", so it would cover every {} call; write \"match\", or leave \"{k}\" out if you mean every call", i + 1, r.tool));
+            }
             let pattern = match &r.pattern {
                 Some(p) => Some(compile(p).map_err(|e| format!("{label} {}: bad match pattern: {e}", i + 1))?),
                 None => None,
@@ -260,6 +266,9 @@ mod tests {
         assert_eq!(evaluate(&r, "Bash", "npm publish && ssh prod-db").unwrap().action, Action::Deny);
         assert!(evaluate(&r, "Read", "/tmp/x").is_none());
         assert!(parse(r#"{"rules":[{"tool":"Bash","match":"(","action":"deny"}]}"#).is_err());
+        // a misspelt "match" does not turn the rule into one for every call
+        assert!(parse(r#"{"rules":[{"tool":"Bash","pattern":"^npm publish\\b","action":"allow"}]}"#).unwrap_err().contains("no \"match\""));
+        assert!(parse(r#"{"rules":[{"tool":"Bash","match":"^npm","action":"allow","note":"mine"}]}"#).is_ok());
     }
 
     #[test]
