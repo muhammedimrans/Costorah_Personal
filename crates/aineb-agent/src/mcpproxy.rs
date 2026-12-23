@@ -61,6 +61,8 @@ struct Ctx {
     token: Option<String>,
     /// `clientInfo.name` from the agent's `initialize` request
     client: Mutex<String>,
+    /// the last message to the service's log did not get through
+    away: std::sync::atomic::AtomicBool,
 }
 
 impl Ctx {
@@ -84,7 +86,21 @@ impl Ctx {
         }
     }
     fn event(&self, what: &str, decision: &str, detail: &str) {
-        let _ = self.post("/v1/mcp/event", &json!({ "server": self.server, "what": what, "decision": decision, "detail": detail }));
+        let body = json!({ "server": self.server, "what": what, "decision": decision, "detail": detail });
+        // on a busy computer a connection can time out: try again, so the log does not miss what was hidden. Not when
+        // the service was away the last time, or every message would wait for it
+        let tries = if self.away.load(std::sync::atomic::Ordering::Relaxed) { 1 } else { 3 };
+        for n in 0..tries {
+            if n > 0 {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            if self.post("/v1/mcp/event", &body).is_some() {
+                self.away.store(false, std::sync::atomic::Ordering::Relaxed);
+                return;
+            }
+        }
+        self.away.store(true, std::sync::atomic::Ordering::Relaxed);
+        eprintln!("costorah: could not write to the activity log: {what} {decision}: {detail}");
     }
 }
 
@@ -376,7 +392,7 @@ fn new_ctx(server: &str) -> (Arc<Ctx>, Arc<PinStore>) {
     let cfg = Config::load(&state::state_dir());
     let (pins, unreadable) = PinStore::open_or_refuse(pins_path());
     let pins = Arc::new(pins);
-    let ctx = Arc::new(Ctx { hidden: Mutex::new(Default::default()), server: server.to_string(), session: format!("{server}:{}", std::process::id()), cfg, token: read_token().ok(), client: Mutex::new(String::new()) });
+    let ctx = Arc::new(Ctx { hidden: Mutex::new(Default::default()), server: server.to_string(), session: format!("{server}:{}", std::process::id()), cfg, token: read_token().ok(), client: Mutex::new(String::new()), away: false.into() });
     if let Some(e) = unreadable {
         eprintln!("costorah: {e}; this server's tools are refused until it can be read");
         ctx.event("pins", "error", &format!("the list of trusted tool definitions cannot be read ({e}); this server's tools are hidden and refused until it is repaired or removed"));
@@ -970,7 +986,7 @@ mod tests {
     /// CP-05: what the proxy cannot read, or did not ask for, never reaches the agent
     #[test]
     fn cp05_odd_answers_are_checked_or_dropped() {
-        let ctx = Ctx { hidden: Mutex::new(Default::default()), server: "s".into(), session: "s:1".into(), cfg: Config::default(), token: None, client: Mutex::new(String::new()) };
+        let ctx = Ctx { hidden: Mutex::new(Default::default()), server: "s".into(), session: "s:1".into(), cfg: Config::default(), token: None, client: Mutex::new(String::new()), away: false.into() };
         let pins = PinStore::open(None).unwrap();
         let pending: Pending = Mutex::new(HashMap::new());
         let ask = |id: Value| on_request(&ctx, &pins, &json!({ "jsonrpc": "2.0", "id": id, "method": "tools/list" }), &pending).unwrap();
