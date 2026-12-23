@@ -969,6 +969,7 @@ fn file_path(input: &Value, k: &str) -> String {
 }
 
 /// `assess_in` for a caller that does not know the agent's folder: relative paths are then judged as written.
+#[cfg(test)]
 pub fn assess(tool: &str, input: &Value, p: &Protected) -> Assessment {
     assess_in(tool, input, p, "")
 }

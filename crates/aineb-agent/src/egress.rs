@@ -75,11 +75,15 @@ pub const DEFAULT_ALLOW: &[&str] = &[
 pub struct EgressFile {
     pub mode: String,
     pub allow: Vec<String>,
+    /// hosts that may be on a private network (a company server, a NAS). The hard lock's proxy refuses every other
+    /// name that leads to a private address, whatever the list above says
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub private: Vec<String>,
 }
 
 impl Default for EgressFile {
     fn default() -> Self {
-        EgressFile { mode: "tainted".into(), allow: DEFAULT_ALLOW.iter().map(|s| s.to_string()).collect() }
+        EgressFile { mode: "tainted".into(), allow: DEFAULT_ALLOW.iter().map(|s| s.to_string()).collect(), private: vec![] }
     }
 }
 
@@ -92,8 +96,8 @@ pub fn path(dir: &Path) -> PathBuf {
 pub fn load(dir: &Path) -> EgressFile {
     match std::fs::read(path(dir)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => EgressFile::default(),
-        Err(_) => EgressFile { mode: "deny".into(), allow: vec![] },
-        Ok(b) => serde_json::from_slice(&b).unwrap_or(EgressFile { mode: "deny".into(), allow: vec![] }),
+        Err(_) => EgressFile { mode: "deny".into(), allow: vec![], private: vec![] },
+        Ok(b) => serde_json::from_slice(&b).unwrap_or(EgressFile { mode: "deny".into(), allow: vec![], private: vec![] }),
     }
 }
 
@@ -127,7 +131,7 @@ pub fn host_matches(pattern: &str, host: &str) -> bool {
 }
 
 pub fn allowed(f: &EgressFile, host: &str) -> bool {
-    f.allow.iter().any(|p| host_matches(p, host))
+    f.allow.iter().chain(&f.private).any(|p| host_matches(p, host))
 }
 
 struct Res {
@@ -362,6 +366,6 @@ mod tests {
         let f = load(d.path());
         assert_eq!(f.mode, "deny");
         assert!(f.allow.is_empty());
-        assert!(save(d.path(), &EgressFile { mode: "nope".into(), allow: vec![] }).is_err());
+        assert!(save(d.path(), &EgressFile { mode: "nope".into(), allow: vec![], private: vec![] }).is_err());
     }
 }

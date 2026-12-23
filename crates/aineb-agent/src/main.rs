@@ -71,13 +71,17 @@ USAGE:
   aineb-agent mcp approve SERVER TOOL     trust a tool whose definition changed
   aineb-agent egress [list]               hosts agents may reach, and the mode
   aineb-agent egress allow|remove HOST... add or remove hosts (*.example.com for subdomains)
+  aineb-agent egress allow-private HOST   allow a host on your own network (10.x, 192.168.x, ...) in the hard lock too
   aineb-agent egress mode tainted|ask|deny|off   how strictly other hosts are handled (default: tainted)
   aineb-agent egress reset                back to the default list
   aineb-agent ext policy|status           macOS Costorah Guard extensions: their policy (JSON), or whether they are installed
-  aineb-agent run [--allow-host H]... [--allow-write DIR]... [--no-network] -- CMD...
+  aineb-agent run [--allow-host H]... [--allow-private-host H]... [--allow-write DIR]... [--show PATH]...
+                  [--pass-env NAME]... [--no-network] -- CMD...
                                           hard lock (Linux, macOS): run an agent in a box (network only through
                                           Costorah's allowed hosts, agent settings read-only, secrets hidden); also
-                                          installed as `aineb-run`. --allow-write: macOS, another writable folder
+                                          installed as `aineb-run`. --allow-write: macOS, another writable folder.
+                                          --show: a credential file or folder the command may read (~/.npmrc);
+                                          --pass-env: an environment variable to hand on (most are not)
   aineb-agent run --check                 can this computer run the hard lock?
   aineb-agent hardlock enable|disable|status   Ubuntu 23.10+: let the hard lock run (one sudo step), or undo it
   aineb-agent canary plant|list|remove    decoy credentials that stop an agent that tries to send them out
@@ -418,8 +422,11 @@ fn main() {
             for h in f.allow {
                 println!("  {h}");
             }
+            for h in f.private {
+                println!("  {h} (may be on your private network)");
+            }
         }
-        ["egress", "allow", hosts @ ..] | ["egress", "remove", hosts @ ..] if !hosts.is_empty() => {
+        ["egress", "allow", hosts @ ..] | ["egress", "allow-private", hosts @ ..] | ["egress", "remove", hosts @ ..] if !hosts.is_empty() => {
             let dir = state::state_dir();
             let mut f = egress::load(&dir);
             for h in hosts {
@@ -433,7 +440,13 @@ fn main() {
                         f.allow.push(h.clone());
                     }
                     println!("Allowed {h}");
+                } else if a[1] == "allow-private" {
+                    if !f.private.contains(&h) {
+                        f.private.push(h.clone());
+                    }
+                    println!("Allowed {h}, also when it is on your private network");
                 } else {
+                    f.private.retain(|x| x != &h);
                     f.allow.retain(|x| x != &h);
                     println!("Removed {h}");
                 }
