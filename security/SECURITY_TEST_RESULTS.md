@@ -279,8 +279,20 @@ action quietly become allowed?
 (`http_request` 5.5 million, `signed_open` 3.8 million, `strict_json` 2.9 million, `mcp_request` 970,000, `dlp_scan` 250,000,
 `passkey_verify` 62,000). That is a short run, not proof.
 
-**Regression.** The full suite last ran after the CP-27 fix: 206 passed, 0 failed, 1 ignored. The product code has not changed
-since, so it was not run again by hand. CI ran it on Linux and Windows for the stage 6 pull request.
+**Regression.** The full suite ran again after the CP-43 fix: 209 passed, 0 failed, 1 ignored. One existing test (CP-18) sent
+OpenCode's hook a message in another agent's format, which is now refused, so its message was corrected.
+
+### Retest after the CP-43 fix
+
+The table above shows the results before the fix.
+
+| Test | Level | Result |
+|---|---|---|
+| Blocked command with half an emoji | hook, Cursor, Gemini, Codex, OpenCode | Refused by all four |
+| Command reading Costorah's token, with half an emoji | real Gemini CLI 0.74.1 | Refused |
+| Harmless command with half an emoji | real Gemini CLI 0.74.1 | Runs, and is logged |
+| Blocked command with half an emoji | OpenCode plugin in Node.js | Refused |
+| Empty, cut, not JSON, a list, no tool, no command, 200 levels deep | hook, all four | Refused and logged |
 
 Two results were first seen with two test services on the same port. They were discarded, the tests now use free ports, and
 the table shows the clean run.

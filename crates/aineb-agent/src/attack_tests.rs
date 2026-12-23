@@ -201,3 +201,20 @@ fn code_in_the_hard_lock_cannot_approve_itself_or_turn_costorah_off() {
     assert_eq!(s.route(&req("GET", "/v1/status", "nope", "")).0, 401);
     assert_eq!(s.route(&req("GET", "/v1/pending", &full, "")).0, 200, "the full token still reaches everything");
 }
+
+/// CP-43: a call that does not say which tool it is matches no rule, so the service refuses it and logs that.
+#[test]
+fn cp43_a_call_that_names_no_tool_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let s = svc(d.path());
+    let calls = [json!({}), Value::Null, json!([]), json!({ "session_id": "a", "tool_name": " ", "tool_input": { "command": "rm -rf ~" } }), json!({ "tool_name": 7 })];
+    for agent in ["claude-code", "cursor", "codex", "gemini", "opencode"] {
+        for c in &calls {
+            assert!(matches!(s.pre_tool_use(agent, c), service::Answer::Deny(_)), "{agent} {c}");
+        }
+    }
+    let rows = s.recent(100);
+    let refused: Vec<_> = rows.as_array().unwrap().iter().filter(|r| r["decision"] == "deny:unreadable").collect();
+    assert_eq!(refused.len(), 25);
+    assert!(refused.iter().all(|r| r["kind"] == "deny" && r["rule_actions"] == json!([])));
+}

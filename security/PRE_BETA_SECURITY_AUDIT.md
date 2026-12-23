@@ -30,8 +30,8 @@ removed (CP-34), and an old session can quietly remove a laptop (CP-37). One str
 known person's sign-in (CP-35), and a slow mail provider or a costly rule freezes the server for everyone (CP-36, CP-39).
 
 Stage 7 broke Costorah on purpose. With Claude Code, a stopped, frozen or crashed service never let a call through
-silently: the person was asked. Three cases fail that test. The hooks for Cursor, Gemini CLI, Codex and OpenCode let
-through any call they cannot read, and half an emoji in a comment is enough (**CP-43, High, open**). The kill switch does not turn
+silently: the person was asked. Three cases failed that test. The hooks for Cursor, Gemini CLI, Codex and OpenCode let
+through any call they could not read, and half an emoji in a comment was enough (CP-43, High, fixed in PR 49). The kill switch does not turn
 on when the disk is full (CP-46). Protection can also shrink without a word: outside content is forgotten when it cannot
 be recorded (CP-44), payments at the same time pass one limit (CP-47), and damaged settings files count as empty
 after a restart (CP-48).
@@ -83,7 +83,7 @@ several other ordinary ways to do the same thing.
 | CP-40 | Low | Payment events can be lost or applied in the wrong order | Open |
 | CP-41 | Low | One internal crash can stop the server, and nothing raises an alarm | Open |
 | CP-42 | Low | Deployment settings can be tightened | Open |
-| CP-43 | High | Costorah's check for Cursor, Gemini CLI, Codex and OpenCode lets through what it cannot read | Open |
+| CP-43 | High | Costorah's check for Cursor, Gemini CLI, Codex and OpenCode lets through what it cannot read | Fixed (PR 49) |
 | CP-44 | Medium | Costorah forgets outside content when a tool result cannot be recorded | Open |
 | CP-45 | Medium | With the service stopped or busy, blocks and the kill switch become questions | Open |
 | CP-46 | Medium | The kill switch does not turn on when the disk is full | Open |
@@ -110,17 +110,16 @@ How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MOD
 
 ## Release blockers
 
-1. Fix CP-43, or do not offer Cursor, Gemini CLI, Codex and OpenCode in the beta until it is fixed.
-2. Decide whether setup should offer managed settings. They close the rest of CP-02 and also stopped CP-18 in testing.
-3. Release the fixes for CP-01 to CP-06, CP-18 and CP-27.
-4. Decide CP-11 before the first public release, because the key is hard to change afterwards.
+1. Decide whether setup should offer managed settings. They close the rest of CP-02 and also stopped CP-18 in testing.
+2. Release the fixes for CP-01 to CP-06, CP-18, CP-27 and CP-43.
+3. Decide CP-11 before the first public release, because the key is hard to change afterwards.
 
 Not strict blockers, but advised before people outside are invited: CP-34, CP-35 and CP-36. They decide whether a tester
 can recover from a stolen device, and whether one person can stop the beta for the rest.
 
 ## Suggested order for the open findings
 
-1. CP-43, then CP-46 and CP-45, so that the kill switch and the blocks hold when something fails.
+1. CP-46 and CP-45, so that the kill switch and the blocks hold when something fails.
 2. CP-34 to CP-37 and CP-39 on the server.
 3. CP-44, CP-47 and CP-48.
 4. CP-11, then CP-29, CP-30 and CP-31, which are small changes.

@@ -134,7 +134,7 @@ pub fn compute(lines: &[Line], false_alarms: &[FalseAlarm], now: u64, days: u64)
     let (mut asks, mut blocks, mut fa) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     for l in lines.iter().filter(|l| l.ts >= since) {
         match (l.action.as_str(), l.decision.as_str()) {
-            ("action", "allow") | ("action", "deny") | ("action", "sink") | ("action", "deny:rule") | ("action", "deny:killswitch") => s.calls += 1,
+            ("action", "allow") | ("action", "deny") | ("action", "sink") | ("action", "deny:rule") | ("action", "deny:killswitch") | ("action", "deny:unreadable") => s.calls += 1,
             ("stepup", "required") => {
                 s.calls += 1;
                 s.asked += 1;

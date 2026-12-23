@@ -21,7 +21,7 @@ since been fixed and merged, and CP-02 partly. Stage 8 will complete it.
 | The kill switch reaches every laptop of the account | Not a laptop that someone removed with an old session (CP-37), and not while the server is frozen or crashed (CP-36, CP-39, CP-41) |
 | Recovery gets the account back from a thief | It signs out the thief's browser, but a stolen passkey keeps working (CP-34) |
 | The kill switch refuses every tool call | Not when the disk is full (CP-46), and only as a question while the service is stopped (CP-45) |
-| A missing service never means "allowed" | True for Claude Code and MCP calls. For Cursor, Gemini CLI, Codex and OpenCode, a message that cannot be read is let through (CP-43) |
+| A missing service never means "allowed" | True for Claude Code and MCP calls. For Cursor, Gemini CLI, Codex and OpenCode, a message that could not be read was let through (CP-43, fixed in PR 49) |
 | A conversation keeps its record | Not when a result could not be recorded or its file is damaged (CP-44, CP-48) |
 | One account cannot reach another | Confirmed in stage 6 |
 

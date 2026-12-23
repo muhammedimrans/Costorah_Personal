@@ -663,25 +663,45 @@ pub fn unreachable_reason(agent_label: &str, why: &str) -> String {
     format!("Costorah is not running ({why}) and {agent_label} cannot ask you instead, so this tool call was refused. Start it with `aineb-agent serve` (or `aineb-agent service install`).")
 }
 
+/// The agent's message as the service's calls, or why it cannot be read.
+fn read_calls(agent: &str, pre: bool, input: &[u8]) -> Result<Vec<Value>, String> {
+    let v = crate::hook::read_message(input)?;
+    let mut calls = match agent {
+        "codex" => codex_normalize(&v),
+        "gemini" => vec![gemini_normalize(&v)],
+        _ => opencode_normalize(&v),
+    };
+    for c in &mut calls {
+        if pre {
+            crate::hook::check_readable(c)?;
+        }
+        // the folder the agent works in: the service needs it to see where a relative path really leads
+        c["cwd"] = v["cwd"].clone();
+    }
+    Ok(calls)
+}
+
+/// Print the agent's answer to a call it is about to make.
+fn print_answer(agent: &str, decision: &str, reason: &str) {
+    match agent {
+        "codex" => {
+            if let Some(o) = codex_output(decision, reason) {
+                println!("{o}");
+            }
+        }
+        "gemini" => println!("{}", gemini_output(decision, reason)),
+        _ => println!("{}", opencode_output(decision, reason)),
+    }
+}
+
 /// Run `aineb-agent hook <codex|gemini|opencode> <pre|post>`: read the agent's JSON on stdin, ask the service once
 /// per call, print the agent's answer. Always exits 0.
 pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
     let cfg = state::Config::load(&state::state_dir());
-    let v: Value = serde_json::from_slice(input).unwrap_or(Value::Null);
-    let label = AGENTS.iter().find(|(a, _)| *a == agent).map(|(_, l)| *l).unwrap_or(agent);
-    let mut calls = match agent {
-        "codex" => codex_normalize(&v),
-        "gemini" => vec![gemini_normalize(&v)],
-        "opencode" => opencode_normalize(&v),
-        _ => {
-            eprintln!("unknown hook {agent} {event}");
-            return;
-        }
+    let Some((_, label)) = AGENTS.iter().find(|(a, _)| *a == agent) else {
+        eprintln!("unknown hook {agent} {event}");
+        return;
     };
-    // the folder the agent works in: the service needs it to see where a relative path really leads
-    for c in &mut calls {
-        c["cwd"] = v["cwd"].clone();
-    }
     let pre = match event {
         "pre" => true,
         "post" => false,
@@ -691,6 +711,18 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
         }
     };
     let path = format!("/v1/{agent}/{}-tool-use", if pre { "pre" } else { "post" });
+    let calls = match read_calls(agent, pre, input) {
+        Ok(c) => c,
+        Err(e) if pre => {
+            crate::hook::log_unreadable(&cfg, &path);
+            return print_answer(agent, "deny", &crate::hook::unreadable_reason(&e));
+        }
+        Err(e) => {
+            eprintln!("costorah: could not record tool output: {e}");
+            println!("{{}}");
+            return;
+        }
+    };
     let token = crate::hook::read_token();
     let ask = |c: &Value| -> Result<Value, String> {
         let t = token.as_ref().map_err(|e| e.clone())?;
@@ -735,15 +767,7 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
         }
     }
     let (d, r) = combine(&answers);
-    match agent {
-        "codex" => {
-            if let Some(o) = codex_output(&d, &r) {
-                println!("{o}");
-            }
-        }
-        "gemini" => println!("{}", gemini_output(&d, &r)),
-        _ => println!("{}", opencode_output(&d, &r)),
-    }
+    print_answer(agent, &d, &r);
 }
 
 // ---------------------------------------------------------------- MCP servers in Codex and OpenCode

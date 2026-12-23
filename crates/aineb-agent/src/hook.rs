@@ -126,15 +126,121 @@ pub fn cursor_output(event: &str, decision: &str, reason: &str) -> Value {
     o
 }
 
+/// The agent's message, for the agents whose hook decides whether a call goes on (all but Claude Code). An error is
+/// a reason to refuse, never to go on with an empty call.
+///
+/// JavaScript agents can send half of an emoji (`\ud83d` without its other half), which JSON readers refuse. The
+/// command itself would run with U+FFFD in that place, so that is what gets checked; bytes that are not UTF-8 too.
+pub fn read_message(input: &[u8]) -> Result<Value, String> {
+    let v: Value = serde_json::from_slice(input)
+        .or_else(|_| serde_json::from_str(&replace_half_characters(&String::from_utf8_lossy(input))))
+        .map_err(|e| format!("it is not valid JSON: {e}"))?;
+    if v.is_object() {
+        Ok(v)
+    } else {
+        Err("it is not a JSON object".into())
+    }
+}
+
+/// `\uXXXX` escapes that are half of a character and miss their other half, replaced by `\ufffd`.
+fn replace_half_characters(json: &str) -> String {
+    let b = json.as_bytes();
+    let unit = |i: usize| -> Option<u16> {
+        let h = b.get(i..i + 6)?.strip_prefix(b"\\u")?;
+        if !h.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        u16::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()
+    };
+    let mut out = String::with_capacity(json.len());
+    let (mut i, mut copied) = (0, 0);
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        match unit(i) {
+            Some(0xD800..=0xDBFF) if matches!(unit(i + 6), Some(0xDC00..=0xDFFF)) => i += 12,
+            Some(0xD800..=0xDFFF) => {
+                out.push_str(&json[copied..i]);
+                out.push_str("\\ufffd");
+                i += 6;
+                copied = i;
+            }
+            // another escape: its second byte may be a backslash that starts nothing
+            _ => i += 2,
+        }
+    }
+    out.push_str(&json[copied..]);
+    out
+}
+
+/// Does this call (in the service's terms) say what is about to happen? Without a tool name, or a shell call without
+/// its command, there is nothing to check.
+pub fn check_readable(call: &Value) -> Result<(), String> {
+    let filled = |v: &Value| v.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false);
+    if !filled(&call["tool_name"]) {
+        return Err("it names no tool".into());
+    }
+    if call["tool_name"] == "Bash" && !filled(&call["tool_input"]["command"]) {
+        return Err("it has no command".into());
+    }
+    Ok(())
+}
+
+/// Why a call that could not be read was refused, for the person and the agent.
+pub fn unreadable_reason(why: &str) -> String {
+    format!("Costorah could not read this tool call ({why}), so it was refused. Ask the agent to try again in a simpler form.")
+}
+
+/// Put the refusal of an unreadable call in the activity log: the service refuses and logs a call without a tool
+/// name. The hook's answer does not depend on it.
+pub fn log_unreadable(cfg: &Config, path: &str) {
+    let body = json!({ "session_id": "", "tool_name": "" }).to_string();
+    if let Err(e) = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, body.as_bytes(), Duration::from_secs(5))) {
+        eprintln!("costorah: could not log the refused call: {e}");
+    }
+}
+
+/// Cursor's message in the service's terms, or why it cannot be checked.
+fn read_cursor(event: &str, input: &[u8]) -> Result<Value, String> {
+    let v = read_message(input)?;
+    let (pre, mut norm) = cursor_normalize(event, &v).ok_or("unknown hook")?;
+    if pre {
+        check_readable(&norm)?;
+        let needed = match event {
+            "mcp" => "tool_name",
+            "read" => "file_path",
+            _ => "command",
+        };
+        if v[needed].as_str().unwrap_or("").trim().is_empty() {
+            return Err(format!("it has no {needed}"));
+        }
+    }
+    norm["cwd"] = v.get("cwd").or_else(|| v["workspace_roots"].get(0)).cloned().unwrap_or(Value::Null);
+    Ok(norm)
+}
+
 fn run_cursor(event: &str, input: &[u8]) {
     let cfg = Config::load(&state::state_dir());
-    let v: Value = serde_json::from_slice(input).unwrap_or(Value::Null);
-    let Some((pre, mut norm)) = cursor_normalize(event, &v) else {
+    let Some((pre, _)) = cursor_normalize(event, &Value::Null) else {
         eprintln!("unknown cursor hook {event}");
         return;
     };
-    norm["cwd"] = v.get("cwd").or_else(|| v["workspace_roots"].get(0)).cloned().unwrap_or(Value::Null);
     let path = if pre { "/v1/cursor/pre-tool-use" } else { "/v1/cursor/post-tool-use" };
+    let norm = match read_cursor(event, input) {
+        Ok(n) => n,
+        Err(e) if pre => {
+            log_unreadable(&cfg, path);
+            println!("{}", cursor_output(event, "deny", &unreadable_reason(&e)));
+            return;
+        }
+        Err(e) => {
+            eprintln!("costorah: could not record tool output: {e}");
+            println!("{{}}");
+            return;
+        }
+    };
     let body = serde_json::to_vec(&norm).unwrap();
     // long enough for the wait for your phone or the dashboard (config, at most 120 s) and the round trips around it
     let result = read_token().and_then(|t| http(&cfg.listen, "POST", path, &t, &body, Duration::from_secs(if pre { pre_wait(&cfg) } else { 20 })));

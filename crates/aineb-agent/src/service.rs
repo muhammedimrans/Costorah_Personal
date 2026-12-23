@@ -320,6 +320,11 @@ impl Service {
         let session_id = input.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
         let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
         let sess = session_key(agent, session_id);
+        // no rule can match a call that does not say which tool it is, so it is refused and not waved through
+        if tool.trim().is_empty() {
+            self.audit_plain(&sess_label(&sess), "action", "deny:unreadable", &format!("a call from {agent} that names no tool"));
+            return Answer::Deny("Costorah could not read this tool call (it names no tool), so it was refused.".into());
+        }
         let cwd = input.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
         let mut a = policy::assess_in(tool, &tool_input, &self.protected, cwd);
         // allowed hosts: stricter the more the conversation has seen; the person's own rules below may still loosen
@@ -1122,7 +1127,7 @@ pub fn rule_actions(what: &str, decision: &str, tool: &str, target: &str) -> Vec
         return vec![];
     }
     match decision {
-        "deny:rule" => vec![],
+        "deny:rule" | "deny:unreadable" => vec![],
         "deny:killswitch" | "deny" | "sink" => vec!["deny"],
         // the person said no on the phone, or an approval failed: the built-in verdict was "ask", which a rule may set
         _ => vec!["allow", "ask", "deny"],

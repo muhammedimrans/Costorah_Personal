@@ -1,40 +1,51 @@
 //! CP-18: a project's settings can set environment variables for the programs an agent starts. They must not decide
 //! which service the hooks and the MCP proxy talk to.
+//! CP-43: a hook that cannot read what the agent sent refuses the call.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const BIN: &str = env!("CARGO_BIN_EXE_aineb-agent");
 const CALL: &[u8] = br#"{"session_id":"s","tool_name":"Bash","tool_input":{"command":"git push --force"}}"#;
 
-/// A stand-in service that never objects. Returns its port and how many requests reached it.
-fn stand_in() -> (u16, Arc<AtomicUsize>) {
+/// What reached the stand-in service: each request's path and body.
+type Seen = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A stand-in service that never objects. Returns its port, how many requests reached it, and what they said.
+fn stand_in() -> (u16, Arc<AtomicUsize>, Seen) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     let hits = Arc::new(AtomicUsize::new(0));
     let n = hits.clone();
+    let seen = Seen::default();
+    let log = seen.clone();
     std::thread::spawn(move || {
         for mut s in l.incoming().flatten() {
             n.fetch_add(1, Ordering::SeqCst);
             // read the whole request: closing with some of it unread resets the connection
             let mut r = BufReader::new(s.try_clone().unwrap());
             let (mut line, mut len) = (String::new(), 0);
+            let _ = r.read_line(&mut line);
+            let path = line.split(' ').nth(1).unwrap_or("").to_string();
+            line.clear();
             while r.read_line(&mut line).unwrap_or(0) > 2 {
                 if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                     len = n.trim().parse().unwrap();
                 }
                 line.clear();
             }
-            let _ = r.read_exact(&mut vec![0; len]);
+            let mut sent = vec![0; len];
+            let _ = r.read_exact(&mut sent);
+            log.lock().unwrap().push((path, String::from_utf8_lossy(&sent).into_owned()));
             let body = r#"{"decision":"none","reason":""}"#;
             let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         }
     });
-    (port, hits)
+    (port, hits, seen)
 }
 
 fn state(dir: &Path, listen: &str) {
@@ -58,7 +69,7 @@ fn run(home: &Path, args: &[&str], env: &[(&str, &str)], input: &[u8]) -> String
 fn cp18_the_environment_cannot_redirect_the_hooks() {
     let d = tempfile::tempdir().unwrap();
     let h = d.path();
-    let (port, hits) = stand_in();
+    let (port, hits, _) = stand_in();
     let addr = format!("127.0.0.1:{port}");
     state(&h.join("planted"), &addr);
     state(&h.join("planted/costorah"), &addr);
@@ -74,7 +85,8 @@ fn cp18_the_environment_cannot_redirect_the_hooks() {
     }
     for env in &vars {
         for agent in ["claude-code", "codex", "gemini", "opencode"] {
-            let out = run(h, &["hook", agent, "pre"], env, CALL);
+            let call: &[u8] = if agent == "opencode" { br#"{"session_id":"s","tool":"bash","args":{"command":"git push --force"}}"# } else { CALL };
+            let out = run(h, &["hook", agent, "pre"], env, call);
             assert!(out.contains("Costorah is not running"), "{agent} {env:?}: {out}");
         }
         let out = run(h, &["hook", "cursor", "shell"], env, br#"{"conversation_id":"c","command":"git push --force"}"#);
@@ -115,4 +127,90 @@ fn cp18_the_installer_names_a_moved_state_folder() {
     // in the usual place nothing is added
     run(h, &["install", "claude-code"], &[("COSTORAH_KEYSTORE", "file")], b"");
     assert!(!std::fs::read_to_string(h.join(".claude/settings.json")).unwrap().contains("--state"));
+}
+
+/// The agents that decide "go on" from the hook's answer, with the hook that runs before a shell command and the one
+/// after it, and a call to `command` as each agent sends it. `more` is put in as extra JSON fields.
+fn shell_calls(command: &str, more: &str) -> Vec<(&'static str, &'static str, &'static str, String)> {
+    vec![
+        ("cursor", "shell", "shell-after", format!(r#"{{"conversation_id":"c","command":"{command}"{more}}}"#)),
+        ("codex", "pre", "post", format!(r#"{{"session_id":"s","tool_name":"Bash","tool_input":{{"command":"{command}"}}{more}}}"#)),
+        ("gemini", "pre", "post", format!(r#"{{"session_id":"s","tool_name":"run_shell_command","tool_input":{{"command":"{command}"}}{more}}}"#)),
+        ("opencode", "pre", "post", format!(r#"{{"session_id":"s","tool":"bash","args":{{"command":"{command}"}}{more}}}"#)),
+    ]
+}
+
+#[test]
+fn cp43_a_call_that_cannot_be_read_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path();
+    let (port, _, seen) = stand_in();
+    let st = h.join("s");
+    state(&st, &format!("127.0.0.1:{port}"));
+    let hook = |agent: &str, event: &str, input: &[u8]| run(h, &["--state", st.to_str().unwrap(), "hook", agent, event], &[], input);
+    let refused = |out: &str| out.contains(r#""deny""#) && out.contains("could not read");
+
+    let deep = format!(r#","x":{}1{}"#, "[".repeat(200), "]".repeat(200));
+    for (agent, pre, post, plain) in shell_calls("git status", "") {
+        // control: the stand-in service has no objection, so an ordinary call goes on
+        assert!(!hook(agent, pre, plain.as_bytes()).contains("deny"), "{agent}");
+        let nested = shell_calls("git status", &deep).into_iter().find(|c| c.0 == agent).unwrap().3;
+        let bad = [
+            ("nothing", String::new()),
+            ("half a message", plain[..plain.len() - 4].to_string()),
+            ("not JSON", "hello".into()),
+            ("a list", "[]".into()),
+            ("null", "null".into()),
+            ("no tool and no command", r#"{"session_id":"s"}"#.into()),
+            ("no command", plain.replace("\"command\"", "\"other\"")),
+            ("nested 200 deep", nested),
+        ];
+        for (what, input) in &bad {
+            let out = hook(agent, pre, input.as_bytes());
+            assert!(refused(&out), "{agent}, {what}: {out}");
+        }
+        // the refusals are sent on for the activity log, as calls without a tool name; nothing is recorded after a
+        // call from a message that cannot be read
+        let mut s = seen.lock().unwrap();
+        assert_eq!(s.iter().filter(|(p, b)| p.ends_with("/pre-tool-use") && b.contains(r#""tool_name":"""#)).count(), bad.len(), "{agent}: {s:?}");
+        s.clear();
+        drop(s);
+        hook(agent, post, b"hello");
+        assert!(seen.lock().unwrap().is_empty(), "{agent}");
+    }
+    for (event, input) in [("read", r#"{"conversation_id":"c"}"#), ("mcp", r#"{"conversation_id":"c","mcp_server_name":"x"}"#)] {
+        let out = hook("cursor", event, input.as_bytes());
+        assert!(refused(&out), "cursor {event}: {out}");
+    }
+}
+
+#[test]
+fn cp43_a_broken_character_does_not_hide_the_command() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path();
+    let (port, _, seen) = stand_in();
+    let st = h.join("s");
+    state(&st, &format!("127.0.0.1:{port}"));
+    let hook = |agent: &str, event: &str, input: &[u8]| run(h, &["--state", st.to_str().unwrap(), "hook", agent, event], &[], input);
+
+    // half an emoji (first half, second half, two first halves), next to a whole one and an escaped backslash
+    let cmd = r"rm -rf /x # \ud83d \ud83d\ude00 \ude00 \ud83d\ud83d \\ud83d";
+    for (agent, pre, post, input) in shell_calls(cmd, "") {
+        for event in [pre, post] {
+            seen.lock().unwrap().clear();
+            let out = hook(agent, event, input.as_bytes());
+            assert!(!out.contains("could not read"), "{agent} {event}: {out}");
+            let s = seen.lock().unwrap();
+            assert_eq!(s.len(), 1, "{agent} {event}");
+            let v: serde_json::Value = serde_json::from_str(&s[0].1).unwrap();
+            assert_eq!(v["tool_input"]["command"], "rm -rf /x # \u{fffd} \u{1f600} \u{fffd} \u{fffd}\u{fffd} \\ud83d", "{agent} {event}");
+        }
+    }
+    // bytes that are not UTF-8
+    for (agent, pre, _, input) in shell_calls("rm -rf /x # @", "") {
+        seen.lock().unwrap().clear();
+        let input: Vec<u8> = input.bytes().map(|b| if b == b'@' { 0xff } else { b }).collect();
+        hook(agent, pre, &input);
+        assert!(seen.lock().unwrap()[0].1.contains("rm -rf /x # \u{fffd}"), "{agent}");
+    }
 }
