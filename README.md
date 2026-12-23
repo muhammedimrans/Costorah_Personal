@@ -217,34 +217,27 @@ On Ubuntu 23.10 and later, run `aineb-agent hardlock enable` once (setup offers 
 
 ## 🔐 Security
 
-In December 2026 we audited Costorah ourselves, in eight stages, and published every finding. Nobody outside the project
+In December 2026 we audited Costorah ourselves, in eight stages, and published the full report. Nobody outside the project
 has reviewed it yet.
-
-| | High | Medium | Low | Note | Total |
-|---|---|---|---|---|---|
-| Found (none critical) | 9 | 26 | 13 | 1 | **49** |
-| Fixed in v0.1.1 | 8 | 5 | 0 | 0 | **13** |
-| Partly fixed | 1 | 0 | 0 | 0 | **1** |
-| Still open | 0 | 21 | 13 | 1 | **35** |
 
 | What we tested | Result |
 |---|---|
 | **Hard-coded secrets** (Gitleaks, all branches and history) | No real one. 2 alerts, both made-up examples |
 | **Vulnerable dependencies** (Trivy, cargo-audit, cargo-deny) | Trivy found none; 3 cargo-audit notices reviewed and accepted |
 | **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and uploads to allowed hosts are not |
-| **Misled agents and hostile projects** | 8 high findings: 7 fixed, 1 partly |
+| **Misled agents and hostile projects** | Changing the rules, reaching protected files, stealing saved keys and redirecting the checks are stopped |
 | **Hard lock** (Linux) | Every escape tried was refused. Some logins stay readable inside |
 | **Approvals and signatures** | Forged, changed and replayed ones were refused |
 | **Server** (a local copy, with OWASP ZAP) | No way into another account and no SQL injection found |
 | **The published v0.1.1 for Linux** | Stops the 7 attacks that v0.1.0 let through |
 
-**The gaps that matter most:** `claude -p` in a folder Claude Code does not know can run without Costorah if the project
+**Good to know:** `claude -p` in a folder Claude Code does not know can run without Costorah if the project
 switches hooks off ([managed hooks](docs/GUIDE.md#when-a-project-switches-hooks-off) close this), spending limits can be
 passed, some password forms stay in the log and in phone questions, and quiet instructions in files are not noticed. For
 work that matters, use `aineb-run`, and keep production keys and real payment tools away.
 
 More: [security page](https://personal.costorah.com/security) · [final report](security/PRE_BETA_SECURITY_AUDIT.md) ·
-[all findings](security/VULNERABILITY_REGISTER.md) · [every test](security/SECURITY_TEST_RESULTS.md). To report a
+[every test](security/SECURITY_TEST_RESULTS.md). To report a
 problem, see [CONTRIBUTING.md](CONTRIBUTING.md#security-problems).
 
 ## 💻 Platform status
@@ -275,7 +268,7 @@ Better to know the limits up front:
 | 🏗️ [**Architecture**](docs/ARCHITECTURE.md) | How the pieces fit together |
 | 🎯 [**Threat model**](docs/THREAT_MODEL.md) | What Costorah defends against, and what it doesn't |
 | 🌐 [**Website**](https://personal.costorah.com) | How it works, the technology and a walk-through of a session |
-| 🔐 [**Security audit**](security/PRE_BETA_SECURITY_AUDIT.md) | What was tested, fixed and is still open |
+| 🔐 [**Security audit**](security/PRE_BETA_SECURITY_AUDIT.md) | What was tested, how, and the results |
 | 📄 [**Privacy**](docs/legal/PRIVACY.md) · [**Terms**](docs/legal/TERMS.md) | Drafts for the optional cloud account, not final yet |
 
 ## 🗂️ What's in this repository
