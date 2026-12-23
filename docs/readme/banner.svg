@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="440" viewBox="0 0 1280 440" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Costorah Personal: a local guard for the AI agents on your laptop</title>
+  <defs>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffa45c"/>
+      <stop offset="0.55" stop-color="#fed46b"/>
+      <stop offset="1" stop-color="#d2f06a"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.85" cy="0.15" r="0.7">
+      <stop offset="0" stop-color="#cff26a" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#cff26a" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="card"><rect width="1280" height="440" rx="28"/></clipPath>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#ffffff" fill-opacity="0.05"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="440" rx="28" fill="#141414"/>
+  <rect width="1280" height="440" rx="28" fill="url(#dots)"/>
+  <rect width="1280" height="440" rx="28" fill="url(#halo)"/>
+  <rect x="0" y="432" width="1280" height="8" fill="url(#glow)" opacity="0.9" clip-path="url(#card)"/>
+
+  <!-- logo -->
+  <g transform="translate(64 64) scale(1.5)">
+    <rect width="64" height="64" rx="15" fill="#1f1f1d" stroke="#2f2f2c"/>
+    <path d="M42.7 23A14 14 0 1 0 42.7 41" fill="none" stroke="#CFF26A" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="32" cy="32" r="4.5" fill="#CFF26A"/>
+  </g>
+  <text x="180" y="112" font-size="50" font-weight="800" fill="#f2f1ee" letter-spacing="-1">Costorah <tspan fill="#CFF26A">Personal</tspan></text>
+  <text x="182" y="146" font-size="20" fill="#b0aea8">A local guard for the AI agents on your laptop</text>
+
+  <text x="64" y="232" font-size="34" font-weight="700" fill="#f2f1ee">Let your AI agents work.</text>
+  <text x="64" y="276" font-size="34" font-weight="700" fill="url(#glow)">Keep your laptop safe.</text>
+  <text x="64" y="318" font-size="17" fill="#b0aea8">Every tool call is checked on your own computer before it runs.</text>
+  <text x="64" y="342" font-size="17" fill="#b0aea8">Your code and prompts never leave your laptop.</text>
+
+  <!-- agent chips -->
+  <g font-size="14" font-weight="600" fill="#f2f1ee">
+    <rect x="64" y="370" width="112" height="32" rx="16" fill="#262624" stroke="#3a3a37"/><text x="120" y="391" text-anchor="middle">Claude Code</text>
+    <rect x="184" y="370" width="76" height="32" rx="16" fill="#262624" stroke="#3a3a37"/><text x="222" y="391" text-anchor="middle">Cursor</text>
+    <rect x="268" y="370" width="100" height="32" rx="16" fill="#262624" stroke="#3a3a37"/><text x="318" y="391" text-anchor="middle">Codex CLI</text>
+    <rect x="376" y="370" width="104" height="32" rx="16" fill="#262624" stroke="#3a3a37"/><text x="428" y="391" text-anchor="middle">Gemini CLI</text>
+    <rect x="488" y="370" width="96" height="32" rx="16" fill="#262624" stroke="#3a3a37"/><text x="536" y="391" text-anchor="middle">OpenCode</text>
+    <rect x="592" y="370" width="64" height="32" rx="16" fill="#262624" stroke="#3a3a37"/><text x="624" y="391" text-anchor="middle">MCP</text>
+  </g>
+
+  <!-- terminal card -->
+  <g transform="translate(712 72)">
+    <rect width="504" height="300" rx="20" fill="#1b1b1a" stroke="#2f2f2c"/>
+    <circle cx="26" cy="26" r="6" fill="#ff6b5c"/><circle cx="46" cy="26" r="6" fill="#fed46b"/><circle cx="66" cy="26" r="6" fill="#2fa36b"/>
+    <text x="252" y="31" font-size="13" fill="#7d7b75" text-anchor="middle">aineb-agent log</text>
+    <line x1="0" y1="50" x2="504" y2="50" stroke="#2f2f2c"/>
+    <g font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="15">
+      <rect x="22" y="72" width="76" height="26" rx="7" fill="#2fa36b" fill-opacity="0.18"/>
+      <text x="60" y="90" text-anchor="middle" fill="#5fd39a" font-weight="700">ALLOW</text>
+      <text x="114" y="90" fill="#f2f1ee">npm test</text>
+      <text x="114" y="112" font-size="12.5" fill="#7d7b75">runs without asking</text>
+
+      <rect x="22" y="138" width="76" height="26" rx="7" fill="#fed46b" fill-opacity="0.16"/>
+      <text x="60" y="156" text-anchor="middle" fill="#fed46b" font-weight="700">ASK</text>
+      <text x="114" y="156" fill="#f2f1ee">git push --force origin main</text>
+      <text x="114" y="178" font-size="12.5" fill="#7d7b75">waits for your OK: phone or dashboard</text>
+
+      <rect x="22" y="204" width="76" height="26" rx="7" fill="#ff6b5c" fill-opacity="0.16"/>
+      <text x="60" y="222" text-anchor="middle" fill="#ff8a7d" font-weight="700">BLOCK</text>
+      <text x="114" y="222" fill="#f2f1ee">rm -rf ~</text>
+      <text x="114" y="244" font-size="12.5" fill="#7d7b75">deletes your home folder: refused</text>
+      <text x="22" y="280" font-size="12.5" fill="#CFF26A">&#x2713; signed, hash-chained record kept on this laptop</text>
+    </g>
+  </g>
+</svg>
