@@ -4,3 +4,11 @@
 # categories, exits) that need no consent. An empty path builds it unrouted, so nothing leaves the laptop.
 # `src/mxcbox.rs` refuses to compile unless this is set and empty.
 MXC_TELEMETRY_COMPONENT_PATH = { value = "", force = true }
+
+# Windows: link the C runtime statically. Without this the .exe needs VCRUNTIME140.dll, which a fresh Windows install
+# does not have (it comes with the Visual C++ Redistributable), and the program then exits without printing anything.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
