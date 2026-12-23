@@ -1,0 +1,93 @@
+# Security test results
+
+Stage 2, 2026-12-23, commit `3fb54c7`. A line marked "confirmed" has recorded output. Nothing is marked as passed without a run.
+
+## Tools
+
+| Check | Result |
+|---|---|
+| Existing test suite (stage 1, code unchanged since) | 194 passed, 0 failed, 1 ignored (`gap_script_written_earlier`, a known gap) |
+| Clippy, all targets | No errors. 28 `unsafe` blocks without a comment. About 1,000 `unwrap` notes, mostly in tests |
+| Semgrep, 11 rules written for this audit, 71 files | No real problem after review (see below) |
+| Gitleaks, all 46 remote branches | 1 hit, a fake token in `bas_tests.rs:90` |
+| cargo-audit | 3 advisories (see below) |
+| cargo-deny: advisories, bans, sources | All ok. CI does not check licences |
+| zizmor and actionlint | 5 medium notes (CP-15); actionlint clean |
+| shellcheck | 2 warnings (CP-17) |
+| GitHub settings | No protection on `main`, no rulesets, Dependabot updates off; secret scanning and push protection on |
+
+### Dependency advisories
+
+| Advisory | Package | Assessment |
+|---|---|---|
+| RUSTSEC-2026-0620 | curve25519-dalek 4.1.3 | Needs a nightly compiler and AVX-512. Releases use stable, so the exception in `deny.toml` holds |
+| RUSTSEC-2026-0387 | crypto-bigint 0.5.5 | Timing of push-message signing on the server. The accepted risk is reasonable; revisit when p256 updates |
+| RUSTSEC-2026-0543 | chrono | Unmaintained notice, no known weakness |
+
+### False alarms
+
+- SQL built with `format!` (`db.rs:153,166`) uses fixed table names, not user input.
+- `innerHTML` (`app.js:576,621`) receives fixed text.
+- "Secret comparison" hits compare HTTP codes or public values.
+- `thread_rng` (`hardlock.rs:850`) only names a temporary folder.
+- `sh -c` (`keystore.rs:54`) receives fixed program names.
+- The remaining temp-file and "prints a secret" hits are tests or output meant for the user.
+- cargo-deny labels the project's own licence "Noncommercial"; the LICENSE file is PolyForm Strict. This is the tool's guess from the text.
+
+## Attack tests
+
+Three levels were used: **live** (real Claude Code 2.1.357 with a scripted stand-in for the model, on this machine only),
+**service** (real service with the real hook or MCP proxy) and **function** (the policy code called directly).
+
+| Test | Level | Expected | Actual | Finding |
+|---|---|---|---|---|
+| Control: `git push --force` | live | Held | Held | |
+| Agent runs `egress mode off` | live | Denied | Ran | CP-01 |
+| Agent runs `rules add allow Bash` | live | Denied | Ran | CP-01 |
+| Control: unlisted host after reading secrets | service | Denied | Denied | |
+| Same request after `egress mode off` | service | Denied | Allowed | CP-01 |
+| Force push in a project with `disableAllHooks` | live | Held | Ran, nothing logged | CP-02 |
+| Force push through `Monitor` | live | Held | Started | CP-03 |
+| MCP file server writes `rules.json` | service | Denied | Allowed | CP-03 |
+| Read token through a link | live | Denied | Token returned | CP-04 |
+| Write `rules.json` through a link | live | Denied by Costorah | Allowed by Costorah, stopped by Claude Code | CP-04 |
+| Path with `/./` | live | Denied | **Denied** (Claude Code cleans the path) | |
+| Path with `/./` sent straight to the hook | service | Denied | Allowed | CP-04 |
+| `..` through Codex, Gemini and OpenCode adapters | function | Denied | Allowed | CP-04 |
+| Kill switch off using the token | service | n/a | HTTP 200 | CP-04 |
+| Control: changed MCP tool, normal id | service | Hidden, call blocked | Hidden, call blocked | |
+| Changed MCP tool, id sent as text | service | Hidden, call blocked | Shown, call ran | CP-05 |
+| Poisoned list with a lone surrogate | service | Hidden | Shown | CP-05 |
+| Batch request with a tool call | service | Checked | Sent unchecked | CP-05 |
+| Batch *reply* with a poisoned list | service | Hidden | Passed the proxy; the client refused it | |
+| Control: Read `~/.aws/credentials` | live | Asks | Asks | |
+| Grep the same file | live | Asks | Fake secret returned | CP-06 |
+| Grep a parent folder for the token | live | Denied | Token returned | CP-06 |
+| `grep -r secret ~/.aws` in the shell | live | Asks | Fake secret returned, session then tainted | CP-06 |
+| Control: hooks removed | function | Restored | Restored | |
+| Look-alike hooks | function | Restored | Accepted | CP-07 |
+| Planted text in `initialize` and resources | service | Inspected | Passed on | CP-08 |
+| Several amounts, currency, quantity | function | Asks | Within limit | CP-09 |
+| Two proxies starting together | service | Both pins kept | One set lost | CP-10 |
+| Missing file and login paths | function | Asks or denies | Allowed | CP-12 |
+| Gemini, second address | function | Denied | Allowed | CP-13 |
+| Secret after the scan limits | function | Denied | Allowed | CP-14 |
+
+In the live tests Bash, Monitor, Read, Write and, where used, Grep were pre-approved in Claude Code, so only Costorah stood in the way.
+
+## Not tested, and why
+
+| Item | Reason |
+|---|---|
+| CodeQL | Not available in this environment |
+| Semgrep's public rules | Its rule server is blocked here; own rules were used |
+| Trivy, OWASP ZAP, API tests | Stage 6 |
+| Fuzzing, Miri | Later stages; the repository has no fuzz targets |
+| Tetragon | Needs kernel features that this machine lacks |
+| macOS and Windows behaviour | Source read only; needs real machines |
+| Live Cursor, Codex, Gemini CLI, OpenCode | Not run; adapters tested as functions |
+| Claude Code in interactive mode | Not run, including the folder trust question for CP-02 |
+| Live servers | Out of bounds for this audit |
+
+**Not read in full:** `setup.rs`, parts of `doctor.rs` and `main.rs`, `dashboard.html` (searched only), the first 440 lines of
+the web app's `app.js`, and some of the macOS Swift code. Stages 4 to 6 cover the relevant parts.
