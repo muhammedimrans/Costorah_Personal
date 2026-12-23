@@ -1,19 +1,20 @@
 # Pre-beta security audit of Costorah Personal
 
-- Audited code: `3fb54c7` in stage 2, `53c6286` (`main` with the first fixes) in stage 3.
-- Status: **stage 3 of 8 complete** (2026-12-23). This is not the final assessment.
+- Audited code: `3fb54c7` in stage 2, `53c6286` in stage 3, `798691e` (`main`, with the CP-18 fix) in stage 4.
+- Status: **stage 4 of 8 complete** (2026-12-23). This is not the final assessment.
 - The audit itself changed no product code. The fixes for the six High findings were approved by the owner afterwards.
 - No live system or production configuration was touched. Attack tests used throwaway home folders.
 
 ## Result so far
 
-**Not ready for public beta.** Stages 2 and 3 confirmed 7 High, 10 Medium, 6 Low and 1 Informational finding, and no
+**Not ready for public beta.** Stages 2 to 4 confirmed 7 High, 12 Medium, 7 Low and 1 Informational finding, and no
 Critical one. Five High findings are fixed and merged (PR 45) but not yet released. CP-02 is partly fixed: one case
 needs managed settings. CP-18, new in stage 3, is High and fixed in PR 46.
 
 Stage 3 found that Costorah handles ordinary web requests well once it knows a conversation is risky. The gaps are in
 noticing the risk (CP-20) and in ways out that do not look like web requests (CP-19). The hard lock closed every direct way out that was
-tried, but it leaves credentials readable (CP-21).
+tried, but it leaves credentials readable (CP-21). Stage 4 then tested the hard lock itself on Linux and found it
+strong: every escape tried was refused. Two smaller weaknesses turned up (CP-25, CP-26), neither a blocker.
 
 The High findings from stage 2 share one theme: the checks on the laptop are good at spotting a dangerous *command*, but an agent has
 several other ordinary ways to do the same thing.
@@ -44,9 +45,12 @@ several other ordinary ways to do the same thing.
 | CP-22 | Low | A new conversation starts with a clean record | Open |
 | CP-23 | Medium | Common password forms stay in the log and the phone approval text | Open |
 | CP-24 | Low | Decoy credentials miss simple disguises | Open |
+| CP-25 | Medium | The hard lock's proxy can reach private and internal network addresses | Open |
+| CP-26 | Low | On Linux a protected settings file that does not exist yet can be written inside the box | Open |
 
 Details, reproduction and fixes: [VULNERABILITY_REGISTER.md](VULNERABILITY_REGISTER.md).
 Where data can leave: [DATA_LEAKAGE_ASSESSMENT.md](DATA_LEAKAGE_ASSESSMENT.md).
+Inside the hard lock: [OS_ENFORCEMENT_ASSESSMENT.md](OS_ENFORCEMENT_ASSESSMENT.md).
 Evidence, and what was not tested: [SECURITY_TEST_RESULTS.md](SECURITY_TEST_RESULTS.md).
 How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 
@@ -58,7 +62,7 @@ How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MOD
 - **Why not Critical.** When Costorah raises no objection, the agent's own permission prompt still applies in its default
   mode. In auto-accept or bypass modes, or for tools the person has already allowed, nobody is asked.
 - **Known limit.** Hooks are cooperative, as the README says. A program running as the same user can always reach
-  these files directly. The hard lock (`aineb-run`) is the stronger control and is tested in stage 4.
+  these files directly. The hard lock (`aineb-run`) is the stronger control and was tested in stage 4 (strong on Linux; see below).
 
 ## Release blockers
 
@@ -70,7 +74,7 @@ How this compares with the documented threat model: [THREAT_MODEL.md](THREAT_MOD
 
 1. CP-11.
 2. CP-20, CP-19 and CP-23: the leak routes.
-3. CP-21 in the hard lock, together with what stage 4 finds.
+3. CP-21 and CP-25 in the hard lock, and CP-26.
 4. CP-08 and CP-10 in the MCP proxy, and CP-07 in the config guard.
 5. CP-12 and CP-09, then the Low findings.
 
@@ -83,11 +87,11 @@ Several of these change enforcement behaviour, so each needs the owner's approva
 | 1. Discovery and architecture | Done |
 | 2. Source code and dependencies | Done |
 | 3. Data leakage and agent attacks | Done |
-| 4. OS enforcement and bypass | Not started |
+| 4. OS enforcement and bypass | Done |
 | 5. Identity, signing, policy engine | Not started |
 | 6. API, database, infrastructure | Not started |
 | 7. Failure, resilience, regression | Not started |
 | 8. Final report | Not started |
 
-`OS_ENFORCEMENT_ASSESSMENT.md` will be added by stage 4. No readiness percentage is
+No readiness percentage is
 given yet, because most areas are untested.
