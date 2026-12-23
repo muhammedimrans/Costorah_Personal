@@ -2,12 +2,14 @@
   "name": "costorah",
   "version": "0.0.0-dev",
   "description": "Costorah Personal: a local guard for the AI agents on your laptop. Downloads the prebuilt aineb-agent and starts its guided setup.",
+  "license": "SEE LICENSE IN LICENSE",
   "bin": {
     "costorah": "bin/costorah.js"
   },
   "files": [
     "bin/",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=18"

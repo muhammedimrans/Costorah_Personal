@@ -11,8 +11,10 @@
    secret, install.sh, install.ps1 and the npm package expect a signature the release does not have, and refuse to install.
    Until both are set, releases are unsigned: the installers check only the SHA-256 and say so, and built-in updates
    refuse them.
-3. Choose a licence (open question). The Homebrew formula's `license` line is a placeholder until then, and the npm
-   package has no `license` field (npm warns when you publish).
+3. Licence: PolyForm Strict 1.0.0 (`LICENSE`). It is not on the SPDX list, so the Homebrew formula says
+   `license :cannot_represent` (copy that line into the homebrew-costorah tap's formula too), the npm package says
+   `"license": "SEE LICENSE IN LICENSE"` (the Release workflow copies `LICENSE` into the package), Cargo uses
+   `license-file`, and the `.deb` installs it as `/usr/share/doc/costorah/copyright`.
 4. For `npx costorah`: an npm account with two-factor sign-in, which owns the package name `costorah` once you
    publish it (the name was free on 19 Dec 2026).
 

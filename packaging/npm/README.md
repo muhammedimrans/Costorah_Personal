@@ -22,3 +22,8 @@ cache. To remove it: `aineb-agent uninstall claude-code`, `aineb-agent uninstall
 stop the service (`systemctl --user disable --now costorah-agent` on Linux,
 `launchctl bootout gui/$(id -u)/com.costorah.agent` on macOS, `schtasks /Delete /TN Costorah\Agent /F` on Windows),
 then delete `~/.local/bin/aineb-agent` (on Windows, the `Costorah` folder in `%LOCALAPPDATA%\Programs`).
+
+## Licence
+
+Source-available under the [PolyForm Strict License 1.0.0](https://github.com/muhammedimrans/Costorah_Personal/blob/main/LICENSE):
+personal, non-commercial use only; no copying, changing or redistributing the code.

@@ -42,7 +42,9 @@ Our privacy policy [LINK] says what we keep. Your rules and settings remain your
 
 ## 6. Software and updates
 
-[LICENCE: to be decided.] The agent can update itself from signed releases if you turn that on.
+The agent's software is licensed to you under the PolyForm Strict License 1.0.0 (the LICENSE file in its
+repository): you may use it for personal, non-commercial purposes, but not change, copy or redistribute it. Use for a
+business needs written permission. [LAWYER: confirm this wording.] The agent can update itself from signed releases if you turn that on.
 
 ## 7. Availability
 

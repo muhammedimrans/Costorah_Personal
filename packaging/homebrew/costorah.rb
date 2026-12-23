@@ -5,7 +5,8 @@ class Costorah < Formula
   desc "Local guard for AI coding agents (Claude Code, Cursor, MCP servers)"
   homepage "https://github.com/muhammedimrans/Costorah_Personal"
   version "@VERSION@"
-  license "@LICENSE@"
+  # PolyForm Strict 1.0.0 (LICENSE in the repository) is not on the SPDX list Homebrew uses
+  license :cannot_represent
 
   on_macos do
     on_arm do

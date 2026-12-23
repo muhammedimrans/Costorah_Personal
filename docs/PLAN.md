@@ -164,5 +164,5 @@ corporate product).
 - What "monetizing the autonomous AI agent" means: paid plans with spending limits (this plan), or agents earning money.
 - Pricing and currency (USD, INR or both).
 - Hosting provider for the cloud.
-- Licence for the personal edition (the corporate repo has no licence file).
+- Licence for the personal edition: decided on 23 Dec 2026, PolyForm Strict 1.0.0 (`LICENSE`, `CONTRIBUTING.md`).
 - Should "ask" ever become "deny" when nobody answers (for unattended runs)? Today it waits on the agent's prompt.
