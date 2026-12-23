@@ -25,14 +25,14 @@ pub struct T {
 impl T {
     pub fn new() -> T {
         let mailer = Mailer::memory();
-        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
         let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
     pub fn with_billing(stripe: costorah_cloud::billing::Stripe) -> T {
         let mailer = Mailer::memory();
-        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
         let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_billing(Some(stripe)));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
@@ -255,13 +255,14 @@ async fn device_enrolment_and_signed_policy() {
     assert_eq!(t.get("/v1/device/policy").await.0, StatusCode::UNAUTHORIZED);
     t.cookie = saved;
 
-    // heartbeat reports pause; removing the device cuts it off
+    // renaming works; the Pause button that did nothing is gone (CP-38); removing the device cuts it off
     let (_, me) = t.get("/v1/me").await;
     let id = me["devices"][0]["id"].as_str().unwrap().to_string();
-    assert_eq!(t.req("PATCH", &format!("/v1/devices/{id}"), Some(json!({ "paused": true })), &[]).await.0, StatusCode::OK);
+    assert_eq!(t.req("PATCH", &format!("/v1/devices/{id}"), Some(json!({ "paused": true })), &[]).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(t.req("PATCH", &format!("/v1/devices/{id}"), Some(json!({ "name": "work" })), &[]).await.0, StatusCode::OK);
     let (s, hb) = t.signed(&key, &dev, "POST", "/v1/device/heartbeat", Some(json!({})), "22222222222222222222222222222222").await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(hb["paused"], true);
+    assert!(hb.get("paused").is_none() && hb["policy_version"].is_i64(), "{hb}");
     assert_eq!(t.req("DELETE", &format!("/v1/devices/{id}"), None, &[]).await.0, StatusCode::OK);
     let (s, v) = t.signed(&key, &dev, "POST", "/v1/device/heartbeat", Some(json!({})), "33333333333333333333333333333333").await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
@@ -473,6 +474,7 @@ async fn fake_stripe() -> (String, Arc<std::sync::Mutex<Vec<(String, String)>>>)
     let seen = Arc::new(std::sync::Mutex::new(vec![]));
     let s1 = seen.clone();
     let s2 = seen.clone();
+    let s3 = seen.clone();
     let app = axum::Router::new()
         .route("/v1/checkout/sessions", post(move |body: String| async move {
             s1.lock().unwrap().push(("checkout".into(), body));
@@ -481,6 +483,10 @@ async fn fake_stripe() -> (String, Arc<std::sync::Mutex<Vec<(String, String)>>>)
         .route("/v1/billing_portal/sessions", post(move |body: String| async move {
             s2.lock().unwrap().push(("portal".into(), body));
             axum::Json(json!({ "url": "https://billing.stripe.com/p/session/test_1" }))
+        }))
+        .route("/v1/subscriptions/{id}", axum::routing::delete(move |axum::extract::Path(id): axum::extract::Path<String>| async move {
+            s3.lock().unwrap().push(("cancel".into(), id.clone()));
+            if id == "sub_down" { (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({}))) } else { (StatusCode::OK, axum::Json(json!({ "id": id, "status": "canceled" }))) }
         }));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
@@ -606,7 +612,7 @@ async fn without_billing_everything_is_on() {
 
 fn beta_state(mode: costorah_cloud::beta::Signup) -> T {
     let mailer = Mailer::memory();
-    let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+    let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
     let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_signup(mode));
     T { app: router(st.clone()), st, mailer, cookie: None }
 }
@@ -872,7 +878,7 @@ async fn cp34_a_passkey_can_be_removed_and_other_browsers_signed_out() {
     let mut new = soft();
     let cred = new.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
     assert_eq!(t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "new" })).await.0, StatusCode::OK);
-    let here = t.cookie.clone();
+    let here = t.cookie.take();
     assert_eq!(t.login("khan@example.com", &mut old).await.0, StatusCode::OK);
     let thief = t.cookie.clone();
     let (_, v) = t.post("/v1/login/start", json!({ "email": "khan@example.com" })).await;
@@ -1010,4 +1016,198 @@ async fn cp35_unfinished_sign_ins_do_not_keep_the_owner_out() {
         assert_eq!(t.post("/v1/login/start", email.clone()).await.0, StatusCode::OK);
     }
     assert_eq!(t.login("khan@example.com", &mut k).await.0, StatusCode::OK);
+}
+
+/// Make every session of the account look `secs` older.
+fn age(t: &T, secs: i64) {
+    t.st.db().execute("UPDATE sessions SET created_at=created_at-?1", [secs]).unwrap();
+}
+
+/// CP-37: removing or joining a laptop and changing the rules need a fresh sign-in, and the owner is told.
+#[tokio::test]
+async fn cp37_an_old_session_cannot_change_laptops_or_rules() {
+    let mut t = T::new();
+    let mut a = soft();
+    t.signup("khan@example.com", &mut a).await;
+    let key = SigningKey::from_bytes(&[51u8; 32]);
+    let dev = t.enroll(&key, "laptop").await["device_id"].as_str().unwrap().to_string();
+    assert!(t.mailer.last_to("khan@example.com").unwrap().contains("\"laptop\" was just connected"));
+    let k2 = SigningKey::from_bytes(&[52u8; 32]);
+    let pk2 = b64(&k2.verifying_key().to_bytes());
+    let (_, code) = t.post("/v1/device/code", json!({ "public_key": pk2, "name": "two", "platform": "linux", "proof": cloudproto::sign_b64(&k2, &cloudproto::code_message(&pk2, "two", "linux")) })).await;
+
+    age(&t, 3600);
+    let policy = json!({ "rules": [{ "tool": "Bash", "match": "^deploy", "action": "deny" }], "limits": [] });
+    for (m, p, b) in [
+        ("DELETE", format!("/v1/devices/{dev}"), None),
+        ("PUT", "/v1/policy".to_string(), Some(policy.clone())),
+        ("POST", "/v1/device/approve".to_string(), Some(json!({ "user_code": code["user_code"], "approve": true }))),
+        ("DELETE", "/v1/account".to_string(), Some(json!({ "email": "khan@example.com" }))),
+    ] {
+        let (s, v) = t.req(m, &p, b, &[]).await;
+        assert_eq!((s, v["sign_in_again"].as_bool()), (StatusCode::FORBIDDEN, Some(true)), "{m} {p} {v}");
+    }
+    assert_eq!(t.get("/v1/me").await.1["devices"].as_array().unwrap().len(), 1);
+    // refusing a laptop and stopping agents never wait for a passkey
+    assert_eq!(t.post("/v1/kill", json!({ "on": true })).await.0, StatusCode::OK);
+
+    // the passkey again, in the same browser: it takes the place of the old session
+    assert_eq!(t.login("khan@example.com", &mut a).await.0, StatusCode::OK);
+    assert_eq!(t.get("/v1/me").await.1["sessions"], 1);
+    assert_eq!(t.req("PUT", "/v1/policy", Some(policy.clone()), &[]).await.0, StatusCode::OK);
+    assert!(t.mailer.last_to("khan@example.com").unwrap().contains("rules for all your laptops were just changed"));
+    assert_eq!(t.req("DELETE", &format!("/v1/devices/{dev}"), None, &[]).await.0, StatusCode::OK);
+    assert!(t.mailer.last_to("khan@example.com").unwrap().contains("\"laptop\" was just removed"));
+}
+
+/// CP-39: patterns that take long to prepare are refused quickly, and saving has a limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cp39_slow_patterns_do_not_hold_up_the_server() {
+    let mut t = T::new();
+    t.signup("khan@example.com", &mut soft()).await;
+    let rules = |p: &str, n: usize| json!({ "rules": (0..n).map(|_| json!({ "tool": "Bash", "match": p, "action": "ask" })).collect::<Vec<_>>(), "limits": [] });
+    let started = std::time::Instant::now();
+    for p in [r"\w{190}", r"((\w{99}){99}){99}", r"(\p{L}{50}){50}"] {
+        let (s, v) = t.req("PUT", "/v1/policy", Some(rules(p, 200)), &[]).await;
+        assert!(s == StatusCode::BAD_REQUEST && v["error"].as_str().unwrap().contains("too large"), "{p}: {v}");
+    }
+    let (s, v) = t.req("PUT", "/v1/policy", Some(rules(&"a".repeat(900), 200)), &[]).await;
+    assert!(s == StatusCode::BAD_REQUEST && v["error"].as_str().unwrap().contains("too long"), "{v}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    assert_eq!(t.req("PUT", "/v1/policy", Some(rules(r"\bgit\s+push\b.*--force", 200)), &[]).await.0, StatusCode::OK);
+    let mut last = StatusCode::OK;
+    for _ in 0..costorah_cloud::SAVES_PER_HOUR {
+        last = t.req("PUT", "/v1/policy", Some(rules("x", 1)), &[]).await.0;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+}
+
+async fn billing_account(sub: &str) -> (T, String, Arc<std::sync::Mutex<Vec<(String, String)>>>) {
+    let (api, seen) = fake_stripe().await;
+    let stripe = costorah_cloud::billing::Stripe { secret: "sk_test_x".into(), webhook_secret: WHSEC.into(), price_pro: "price_pro".into(), price_power: None, api, live: false };
+    let mut t = T::with_billing(stripe);
+    t.signup("khan@example.com", &mut soft()).await;
+    let account = t.st.account_for_test("khan@example.com").unwrap();
+    let done = json!({ "id": "evt_paid", "type": "checkout.session.completed", "created": 1000,
+        "data": { "object": { "client_reference_id": account, "customer": "cus_1", "subscription": sub, "payment_status": "paid", "metadata": { "plan": "pro" } } } });
+    assert_eq!(hook(&mut t, done).await.1["handled"], true);
+    (t, account, seen)
+}
+
+/// CP-40: an event that could not be applied is applied on the next try, and old or foreign events change nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cp40_payment_events_are_applied_once_and_in_order() {
+    let (mut t, account, _) = billing_account("sub_1").await;
+    let ev = |id: &str, kind: &str, sub: &str, status: &str, created: i64| json!({ "id": id, "type": format!("customer.subscription.{kind}"), "created": created,
+        "data": { "object": { "id": sub, "customer": "cus_1", "status": status, "metadata": { "account": account }, "items": { "data": [{ "price": { "id": "price_pro" } }] } } } });
+    async fn plan(t: &mut T) -> String { t.get("/v1/billing").await.1["plan"].as_str().unwrap().to_string() }
+
+    // a second subscription that was never paid runs out: not ours
+    assert_eq!(hook(&mut t, ev("e1", "created", "sub_2", "incomplete", 1100)).await.1["handled"], false);
+    assert_eq!(hook(&mut t, ev("e2", "updated", "sub_2", "incomplete_expired", 1200)).await.1["handled"], false);
+    assert_eq!(hook(&mut t, ev("e3", "deleted", "sub_2", "canceled", 1300)).await.1["handled"], false);
+    assert_eq!(plan(&mut t).await, "pro");
+    // older news about ours comes late
+    assert_eq!(hook(&mut t, ev("e4", "created", "sub_1", "incomplete", 900)).await.1["handled"], false);
+    assert_eq!(plan(&mut t).await, "pro");
+
+    // the database refuses the change once: Stripe's next try works
+    t.st.db().execute_batch("CREATE TRIGGER no BEFORE UPDATE OF plan ON accounts BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    let del = ev("e5", "deleted", "sub_1", "canceled", 2000);
+    assert_eq!(hook(&mut t, del.clone()).await.0, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(plan(&mut t).await, "pro");
+    t.st.db().execute_batch("DROP TRIGGER no;").unwrap();
+    assert_eq!(hook(&mut t, del.clone()).await.1["handled"], true);
+    assert_eq!(hook(&mut t, del).await.1["duplicate"], true);
+    assert_eq!(plan(&mut t).await, "free");
+    // an "active" event from before, or from the same second, does not bring the plan back; nor does the old checkout
+    assert_eq!(hook(&mut t, ev("e6", "updated", "sub_1", "active", 1500)).await.1["handled"], false);
+    assert_eq!(hook(&mut t, ev("e7", "updated", "sub_1", "active", 2000)).await.1["handled"], false);
+    let again = json!({ "id": "e8", "type": "checkout.session.completed", "created": 2001, "data": { "object": { "client_reference_id": account, "customer": "cus_1", "subscription": "sub_1", "payment_status": "paid", "metadata": { "plan": "pro" } } } });
+    assert_eq!(hook(&mut t, again).await.1["handled"], false);
+    assert_eq!(plan(&mut t).await, "free");
+    // a new, paid subscription works, whichever event comes first
+    assert_eq!(hook(&mut t, ev("e9", "updated", "sub_3", "active", 3000)).await.1["handled"], true);
+    assert_eq!(plan(&mut t).await, "pro");
+}
+
+/// CP-41: a crash while a request holds the database does not stop the ones after it.
+#[tokio::test]
+async fn cp41_a_crash_does_not_stop_the_server() {
+    let mut t = T::new();
+    t.signup("khan@example.com", &mut soft()).await;
+    let st = t.st.clone();
+    let _ = std::thread::spawn(move || {
+        let mut c = st.db();
+        let tx = c.transaction().unwrap();
+        tx.execute("DELETE FROM accounts", []).unwrap();
+        panic!("simulated crash");
+    })
+    .join();
+    let (s, me) = t.get("/v1/me").await;
+    assert_eq!((s, me["email"].as_str()), (StatusCode::OK, Some("khan@example.com")), "and the half-done change is undone");
+    assert_eq!(t.get("/healthz").await.0, StatusCode::OK);
+    t.st.db().execute_batch("PRAGMA foreign_keys=OFF; ALTER TABLE accounts RENAME TO gone;").unwrap();
+    assert_eq!(t.get("/healthz").await.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// CP-42: a lost signing key stops the server instead of being replaced silently.
+#[test]
+fn cp42_a_missing_signing_key_is_refused_when_there_are_accounts() {
+    let d = tempfile::tempdir().unwrap();
+    let start = |new_key| {
+        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: d.path().join("c.db").to_string_lossy().into(), key_path: Some(d.path().join("c.key")), mail_from: "x@example.com".into(), new_key };
+        AppState::new(cfg, Mailer::memory())
+    };
+    let first = start(false).unwrap();
+    let key = first.server_pubkey();
+    first.db().execute("INSERT INTO accounts (id, email, created_at) VALUES ('a', 'khan@example.com', 1)", []).unwrap();
+    drop(first);
+    assert_eq!(start(false).unwrap().server_pubkey(), key);
+    std::fs::remove_file(d.path().join("c.key")).unwrap();
+    assert!(start(false).err().unwrap().contains("signing key"));
+    assert!(!d.path().join("c.key").exists());
+    assert_ne!(start(true).unwrap().server_pubkey(), key);
+}
+
+/// CP-16: deleting the account deletes everything kept about it and ends the subscription; a failure deletes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cp16_an_account_can_be_deleted() {
+    let (mut t, account, seen) = billing_account("sub_down").await;
+    let key = SigningKey::from_bytes(&[61u8; 32]);
+    let dev = t.enroll(&key, "laptop").await["device_id"].as_str().unwrap().to_string();
+    let ask = json!({ "id": "req_delete_test_0000001", "tool": "Bash", "summary": "Bash: ls", "action_hash": "ab".repeat(32), "expires_in": 30 });
+    assert_eq!(t.signed(&key, &dev, "POST", "/v1/device/approvals", Some(ask), &"d1".repeat(16)).await.0, StatusCode::OK);
+    assert_eq!(t.post("/v1/kill", json!({ "on": true })).await.0, StatusCode::OK);
+    // someone else's account stays
+    let mine = t.cookie.take();
+    t.signup("other@example.com", &mut soft()).await;
+    t.cookie = mine;
+
+    let del = |e: &str| Some(json!({ "email": e }));
+    assert_eq!(t.req("DELETE", "/v1/account", del("other@example.com"), &[]).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.req("DELETE", "/v1/account", del("khan@example.com"), &[]).await.0, StatusCode::BAD_GATEWAY, "Stripe is down");
+    assert_eq!(t.get("/v1/me").await.0, StatusCode::OK);
+    t.st.db().execute("UPDATE accounts SET stripe_sub='sub_ok' WHERE id=?1", [&account]).unwrap();
+    assert_eq!(t.req("DELETE", "/v1/account", del("Khan@example.com"), &[]).await.0, StatusCode::OK);
+    assert!(seen.lock().unwrap().contains(&("cancel".into(), "sub_ok".into())));
+    assert!(t.mailer.last_to("khan@example.com").unwrap().contains("were just deleted"));
+    assert!(t.cookie.is_none());
+
+    // nothing is left in any table but the record of mails sent, which goes after 24 hours
+    let c = t.st.db();
+    let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type='table'").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+    for tb in tables.iter().filter(|x| *x != "email_sends") {
+        let mut q = c.prepare(&format!("SELECT * FROM {tb}")).unwrap();
+        let n = q.column_count();
+        let mut rows = q.query([]).unwrap();
+        while let Some(r) = rows.next().unwrap() {
+            for i in 0..n {
+                let v = format!("{:?}", r.get_ref(i).unwrap());
+                let text = r.get_ref(i).unwrap().as_str().unwrap_or("").to_string();
+                assert!(text != account && text != dev && !text.contains("khan@example.com"), "{tb}: {v}");
+            }
+        }
+    }
+    assert_eq!(c.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
 }

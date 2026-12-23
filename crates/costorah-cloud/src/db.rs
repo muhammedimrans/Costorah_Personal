@@ -149,10 +149,13 @@ pub fn open(path: &str) -> Result<Connection, String> {
     // was a mail really sent (all rows from before were), and which client started a passkey ceremony
     let _ = c.execute_batch("ALTER TABLE email_sends ADD COLUMN mailed INTEGER NOT NULL DEFAULT 1;");
     let _ = c.execute_batch("ALTER TABLE ceremonies ADD COLUMN client TEXT NOT NULL DEFAULT '';");
-    // Phase 5 columns
-    for col in ["plan TEXT NOT NULL DEFAULT 'free'", "plan_status TEXT", "plan_until INTEGER", "stripe_customer TEXT", "stripe_sub TEXT"] {
+    // Phase 5 columns; stripe_event_at: when the last applied subscription event was made; stripe_ended: the
+    // subscription that ended last, whose late events count for nothing (CP-40)
+    for col in ["plan TEXT NOT NULL DEFAULT 'free'", "plan_status TEXT", "plan_until INTEGER", "stripe_customer TEXT", "stripe_sub TEXT", "stripe_event_at INTEGER NOT NULL DEFAULT 0", "stripe_ended TEXT"] {
         let _ = c.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {col};"));
     }
+    // the web had a Pause button that did nothing (CP-38); the column stays so that older databases keep working
+    let _ = c.execute("UPDATE devices SET paused=0 WHERE paused<>0", []);
     #[cfg(unix)]
     if path != ":memory:" {
         use std::os::unix::fs::PermissionsExt;

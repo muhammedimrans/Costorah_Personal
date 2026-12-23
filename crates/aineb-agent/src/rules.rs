@@ -85,7 +85,7 @@ pub fn exact(subject: &str) -> String {
 
 /// The most memory one pattern may need, and how many rules and how much pattern text one file may have. A pattern
 /// such as `((\\w{99}){99}){99}` would otherwise hold up every tool call.
-const PATTERN_MEMORY: usize = 512 << 10;
+const PATTERN_MEMORY: usize = aineb_core::cloudproto::PATTERN_SIZE;
 const MAX_RULES: usize = 500;
 const MAX_PATTERN_TEXT: usize = 128 << 10;
 

@@ -312,7 +312,7 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     // cloud
     match &c.cloud {
         None => out.push(ok("cloud: not connected (local protection works without it)")),
-        Some(Ok(v)) if v["paused"] == true => out.push(warn("cloud: this laptop is paused on the web, so web rules and phone approvals are off", "resume it on the web")),
+        Some(Err(e)) if e.contains("not enrolled") => out.push(fail("cloud: your account no longer knows this laptop, so the web kill switch, your web rules and phone approvals do not reach it", "check your account on the web if you did not remove it, then aineb-agent login")),
         Some(Ok(_)) => out.push(ok("cloud: connected and answering")),
         Some(Err(e)) => out.push(warn(format!("cloud: connected, but the cloud did not answer ({e})"), "check the network; the service retries every minute")),
     }

@@ -23,7 +23,7 @@ fn enrolled() -> Cloud {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let origin = format!("http://localhost:{}", listener.local_addr().unwrap().port());
-    let cfg = costorah_cloud::Config { origin: url::Url::parse(&origin).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "t <t@localhost>".into() };
+    let cfg = costorah_cloud::Config { origin: url::Url::parse(&origin).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "t <t@localhost>".into(), new_key: false };
     let st = Arc::new(costorah_cloud::AppState::new(cfg, costorah_cloud::mail::Mailer::memory()).unwrap());
     let app = costorah_cloud::router(st.clone());
     rt.spawn(async move { axum::serve(listener, app).await.unwrap() });

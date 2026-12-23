@@ -116,7 +116,7 @@ async fn device_approval_new(State(st): St, method: Method, uri: Uri, headers: H
     let t = now();
     let exp = t + r.expires_in.clamp(10, APPROVAL_MAX_SECS);
     {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         billing::check_phone(&st, &c, &d.account)?;
         let pending: i64 = c.query_row("SELECT COUNT(*) FROM approvals WHERE device_id=?1 AND status='pending' AND expires_at>?2", params![d.id, t], |r| r.get(0)).map_err(internal)?;
         if pending >= MAX_PENDING_PER_DEVICE {
@@ -159,13 +159,13 @@ fn approval_state(c: &Connection, device: &str, id: &str) -> R<(bool, Value)> {
 
 async fn device_approval_get(State(st): St, method: Method, uri: Uri, headers: HeaderMap, Path(id): Path<String>, Query(q): Query<WaitQ>, body: Bytes) -> R<Json<Value>> {
     let d = device_auth(&st, &method, &uri, &headers, &body)?;
-    long_poll(&st, q.wait, || approval_state(&st.db.lock().unwrap(), &d.id, &id)).await
+    long_poll(&st, q.wait, || approval_state(&st.db(), &d.id, &id)).await
 }
 
 async fn device_approval_cancel(State(st): St, method: Method, uri: Uri, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> R<Json<Value>> {
     let d = device_auth(&st, &method, &uri, &headers, &body)?;
     let v = {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         c.execute("UPDATE approvals SET status='cancelled', decided_at=?1 WHERE id=?2 AND device_id=?3 AND status='pending'", params![now(), id, d.id]).map_err(internal)?;
         approval_state(&c, &d.id, &id)?.1
     };
@@ -200,7 +200,7 @@ fn kill_state(c: &Connection, account: &str) -> R<Option<Value>> {
 async fn device_events(State(st): St, method: Method, uri: Uri, headers: HeaderMap, Query(q): Query<EventsQ>, body: Bytes) -> R<Json<Value>> {
     let d = device_auth(&st, &method, &uri, &headers, &body)?;
     long_poll(&st, q.wait, || {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         let kill = kill_state(&c, &d.account)?;
         let pv: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&d.account], |r| r.get(0)).map_err(internal)?;
         let kseq = kill.as_ref().and_then(|k| k["seq"].as_i64()).unwrap_or(0);
@@ -213,7 +213,7 @@ async fn device_events(State(st): St, method: Method, uri: Uri, headers: HeaderM
 
 async fn approvals_list(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let t = now();
     let mut q = c
         .prepare(
@@ -264,7 +264,7 @@ pub fn decide(st: &AppState, account: &str, id: &str, decision: &str, assertion:
         return Err(bad("decision must be approve or deny"));
     }
     {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         let row: Option<(String, String, String, i64)> = c
             .query_row("SELECT device_id, action_hash, status, expires_at FROM approvals WHERE id=?1 AND account_id=?2", params![id, account], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .optional()
@@ -294,7 +294,7 @@ pub fn decide(st: &AppState, account: &str, id: &str, decision: &str, assertion:
 
 async fn kill_get(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let k = kill_state(&c, &account)?;
     let seq = k.as_ref().and_then(|k| k["seq"].as_i64()).unwrap_or(0);
     let on = k.as_ref().map(|k| k["on"] == true).unwrap_or(false);
@@ -310,7 +310,7 @@ struct KillReq {
 /// Set the kill switch for every device of `account`. Turning it off needs `assertion` over the next kill state.
 pub fn set_kill(st: &AppState, account: &str, on: bool, assertion: Option<&Assertion>) -> R<Value> {
     let v = {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         let seq: i64 = c.query_row("SELECT seq FROM kill_state WHERE account_id=?1", [account], |r| r.get(0)).optional().map_err(internal)?.unwrap_or(0) + 1;
         let aj = if on {
             None
@@ -355,7 +355,7 @@ async fn push_subscribe(State(st): St, headers: HeaderMap, Json(r): Json<SubReq>
     if !st.pusher.allowed(&r.endpoint) {
         return Err(bad("this browser's push service is not supported yet"));
     }
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     billing::check_phone(&st, &c, &account)?;
     let n: i64 = c.query_row("SELECT COUNT(*) FROM push_subs WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     if n >= 10 {
@@ -368,7 +368,7 @@ async fn push_subscribe(State(st): St, headers: HeaderMap, Json(r): Json<SubReq>
 
 async fn push_unsubscribe(State(st): St, headers: HeaderMap, Json(r): Json<SubReq>) -> R<Json<Value>> {
     let account = session_write(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     c.execute("DELETE FROM push_subs WHERE endpoint=?1 AND account_id=?2", params![r.endpoint, account]).map_err(internal)?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -386,7 +386,7 @@ fn vapid_subject(st: &AppState) -> String {
 /// Wake every phone of the account (in the background; a failed push never blocks the laptop).
 pub fn notify_phones(st: Arc<AppState>, account: String) {
     let endpoints: Vec<String> = {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         let Ok(mut q) = c.prepare("SELECT endpoint FROM push_subs WHERE account_id=?1") else { return };
         q.query_map([&account], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     };
@@ -399,11 +399,11 @@ pub fn notify_phones(st: Arc<AppState>, account: String) {
             match push::send(&st.pusher, &st.vapid, &e, &subject, now()) {
                 push::Sent::Ok => {}
                 push::Sent::Gone => {
-                    let _ = st.db.lock().unwrap().execute("DELETE FROM push_subs WHERE endpoint=?1", [&e]);
+                    let _ = st.db().execute("DELETE FROM push_subs WHERE endpoint=?1", [&e]);
                 }
                 push::Sent::Failed(err) => {
                     eprintln!("costorah-cloud: push failed: {err}");
-                    let c = st.db.lock().unwrap();
+                    let c = st.db();
                     let _ = c.execute("UPDATE push_subs SET failures=failures+1 WHERE endpoint=?1", [&e]);
                     let _ = c.execute("DELETE FROM push_subs WHERE endpoint=?1 AND failures>=20", [&e]);
                 }

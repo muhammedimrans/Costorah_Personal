@@ -25,21 +25,21 @@ pub struct T {
 impl T {
     pub fn new() -> T {
         let mailer = Mailer::memory();
-        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
         let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
     pub fn with_limits(l: Limits) -> T {
         let mailer = Mailer::memory();
-        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
         let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_limits(l));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
 
     pub fn with_billing(stripe: costorah_cloud::billing::Stripe) -> T {
         let mailer = Mailer::memory();
-        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+        let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
         let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_billing(Some(stripe)));
         T { app: router(st.clone()), st, mailer, cookie: None }
     }
@@ -398,7 +398,7 @@ async fn c7_cross_account_and_assertion_replay() {
 async fn c8_invite_abuse() {
     use costorah_cloud::beta::{self, Signup};
     let mailer = Mailer::memory();
-    let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into() };
+    let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
     let st = Arc::new(AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_signup(Signup::Invite));
     let mut t = T { app: router(st.clone()), st, mailer, cookie: None };
     let code = { let c = t.st.db.lock().unwrap(); beta::create(&c, 1, 1, 7, "t", costorah_cloud::now()).unwrap().remove(0) };
@@ -463,7 +463,7 @@ async fn c10_security_headers() {
     }
     accepted("C10 header x-frame-options", h.get("x-frame-options").is_some(), &show(h, "x-frame-options"), "the CSP's frame-ancestors 'none' does the same job in every current browser");
     // HSTS only makes sense on an https origin
-    let cfg = Config { origin: Url::parse("https://app.costorah.example").unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "x@example.com".into() };
+    let cfg = Config { origin: Url::parse("https://app.costorah.example").unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "x@example.com".into(), new_key: false };
     let st = Arc::new(AppState::new(cfg, Mailer::memory()).unwrap());
     let res = router(st).oneshot(Request::builder().uri("/").body(Body::empty()).unwrap()).await.unwrap();
     report("C10 header strict-transport-security (https origin)", res.headers().get("strict-transport-security").is_some(), &show(res.headers(), "strict-transport-security"));

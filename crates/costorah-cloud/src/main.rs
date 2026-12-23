@@ -7,7 +7,8 @@
 //!   COSTORAH_CLOUD_DB       SQLite file (default ./costorah-cloud.db)
 //!   COSTORAH_PUSH_HOSTS     extra Web Push hosts to allow, comma-separated (browser push services are allowed already)
 //!   COSTORAH_CLOUD_KEY      the cloud's Ed25519 signing key, created with mode 0600 if missing (default ./costorah-cloud.key)
-//!   COSTORAH_MAIL           stderr (default) or command:/usr/sbin/sendmail -t
+//!   COSTORAH_CLOUD_NEW_KEY  yes for one start: make a new signing key although accounts exist (the old one is lost)
+//!   COSTORAH_MAIL           stderr (default on localhost; elsewhere it must be set) or command:/usr/sbin/sendmail -t
 //!   COSTORAH_MAIL_FROM      From address of sign-up e-mails (default Costorah <no-reply@HOST>)
 //!   COSTORAH_STRIPE_SECRET  Stripe secret key; without it billing is off and every account has every feature
 //!   COSTORAH_STRIPE_WEBHOOK_SECRET, COSTORAH_STRIPE_PRICE_PRO, COSTORAH_STRIPE_PRICE_POWER
@@ -70,6 +71,32 @@ fn admin(args: &[String], env: &dyn Fn(&str) -> Option<String>) {
     }
 }
 
+/// Under systemd with WatchdogSec= (deploy/gcp/provision.sh), say "still alive" for as long as the server runs and its
+/// database answers. When it stops, systemd restarts the server (CP-41).
+fn spawn_watchdog(st: Arc<AppState>) {
+    #[cfg(unix)]
+    {
+        let Some(every) = std::env::var("WATCHDOG_USEC").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0) else { return };
+        let Some(sock) = std::env::var_os("NOTIFY_SOCKET") else { return };
+        tokio::spawn(async move {
+            loop {
+                let (st, sock) = (st.clone(), sock.clone());
+                // both through a request worker and a blocking one, so a stuck pool counts too
+                let _ = tokio::task::spawn_blocking(move || match st.healthy() {
+                    Ok(()) => {
+                        let _ = std::os::unix::net::UnixDatagram::unbound().and_then(|s| s.send_to(b"WATCHDOG=1", &sock));
+                    }
+                    Err(e) => eprintln!("costorah-cloud: the database does not answer: {e}"),
+                })
+                .await;
+                tokio::time::sleep(std::time::Duration::from_micros(every / 3)).await;
+            }
+        });
+    }
+    #[cfg(not(unix))]
+    let _ = st;
+}
+
 #[tokio::main]
 async fn main() {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -90,7 +117,14 @@ async fn main() {
         db_path: env("COSTORAH_CLOUD_DB").unwrap_or_else(|| "costorah-cloud.db".into()),
         key_path: Some(env("COSTORAH_CLOUD_KEY").unwrap_or_else(|| "costorah-cloud.key".into()).into()),
         mail_from: env("COSTORAH_MAIL_FROM").unwrap_or_else(|| format!("Costorah <no-reply@{host}>")),
+        new_key: env("COSTORAH_CLOUD_NEW_KEY").as_deref() == Some("yes"),
     };
+    // printing sign-up and recovery codes to the log is for a test of your own, never by accident
+    match env("COSTORAH_MAIL").as_deref() {
+        None if cfg.origin.scheme() == "https" => die("set COSTORAH_MAIL: command:/usr/sbin/sendmail -t (or another mail command), or stderr to write the codes to this log while you test"),
+        Some("stderr") => eprintln!("costorah-cloud: WARNING: mail is not set up; sign-up and recovery codes are written to this log"),
+        _ => {}
+    }
     let mailer = mail::from_env(env("COSTORAH_MAIL").as_deref()).unwrap_or_else(|e| die(&e));
     let stripe = costorah_cloud::billing::Stripe::from_env(&env).unwrap_or_else(|e| die(&e));
     if let Some(s) = &stripe {
@@ -107,9 +141,10 @@ async fn main() {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            let c = sweeper.db.lock().unwrap();
+            let c = sweeper.db();
             costorah_cloud::db::sweep(&c, costorah_cloud::now());
         }
     });
+    spawn_watchdog(st.clone());
     axum::serve(l, router(st)).with_graceful_shutdown(async { let _ = tokio::signal::ctrl_c().await; }).await.unwrap_or_else(|e| die(&e.to_string()));
 }

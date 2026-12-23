@@ -320,6 +320,9 @@ impl Service {
         if now() < self.careful_until.load(SeqCst) {
             found.push("the saved conversations were damaged, so every conversation counts as having read outside content until tomorrow".into());
         }
+        if crate::cloud::load(&self.dir).is_some() && self.cloud_state.lock().unwrap().1.as_deref().is_some_and(|e| e.contains("not enrolled")) {
+            found.push("your Costorah account no longer knows this laptop, so the web kill switch, your web rules and phone approvals do not reach it. If you did not remove it, someone else may be in your account: check it on the web. Then run `aineb-agent login` to connect again, or `aineb-agent logout`".into());
+        }
         let before = std::mem::replace(&mut *self.problems.lock().unwrap(), found.clone());
         for f in found.iter().filter(|f| !before.contains(f)) {
             self.audit_plain("service", "settings", "error", f);

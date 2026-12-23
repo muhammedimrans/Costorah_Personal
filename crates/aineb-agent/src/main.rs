@@ -636,7 +636,7 @@ fn main() {
                 let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
                 match cloud::heartbeat(&state::state_dir(), &k) {
                     Ok(v) => {
-                        println!("{}", if v["paused"] == true { "The cloud reports this device as paused." } else { "The cloud answers." });
+                        println!("{}", "The cloud answers.");
                         let manage = cloud::account_url(&e.server).map(|u| format!(" Make new ones on the web, after signing in with your passkey: {u}")).unwrap_or_default();
                         match cloud::recovery_count(&v) {
                             Some((0, _)) => println!("No account recovery codes left: if you lose every passkey you cannot get back in.{manage}"),

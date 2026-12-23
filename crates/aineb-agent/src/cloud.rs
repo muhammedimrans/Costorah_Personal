@@ -300,7 +300,7 @@ pub fn sync(dir: &Path, keys: &Keys) -> Result<Synced, String> {
     apply_policy(dir, &mut e, &sp)
 }
 
-/// Tell the cloud this laptop is alive. Returns the cloud's answer (paused, policy version).
+/// Tell the cloud this laptop is alive. Returns the cloud's answer (its policy version).
 pub fn heartbeat(dir: &Path, keys: &Keys) -> Result<Value, String> {
     let e = load(dir).ok_or("not connected")?;
     let (code, v) = signed(&e, keys, "POST", "/v1/device/heartbeat", Some(&json!({})))?;
@@ -649,7 +649,7 @@ mod tests {
         let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
         let addr = listener.local_addr().unwrap();
         let origin = format!("http://localhost:{}", addr.port());
-        let cfg = costorah_cloud::Config { origin: url::Url::parse(&origin).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "t <t@localhost>".into() };
+        let cfg = costorah_cloud::Config { origin: url::Url::parse(&origin).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "t <t@localhost>".into(), new_key: false };
         let st = Arc::new(costorah_cloud::AppState::new(cfg, costorah_cloud::mail::Mailer::memory()).unwrap());
         let app = costorah_cloud::router(st.clone());
         rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -686,7 +686,7 @@ mod tests {
         let hit = crate::rules::evaluate(&rules, "Bash", "terraform destroy -auto-approve").expect("web rule matches");
         assert_eq!(hit.action, crate::rules::Action::Deny);
         assert!(std::fs::read_to_string(d.path().join("cloud-limits.json")).unwrap().contains("stripe_charge"));
-        assert_eq!(heartbeat(d.path(), &keys).unwrap()["paused"], false);
+        assert!(heartbeat(d.path(), &keys).unwrap()["policy_version"].is_i64());
 
         // Phase 4: a passkey on the account reaches this laptop inside the signed policy
         let pk = aineb_core::passkey::TestPasskey::new(7);
