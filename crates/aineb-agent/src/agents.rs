@@ -762,7 +762,7 @@ pub fn codex_mcp_rewrite(text: &str, exe: &str, wrap: bool) -> Result<(String, V
         let args: Vec<String> = t.get("args").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
         let full = args;
         let args = crate::mcpproxy::own_args(&full).to_vec();
-        let wrapped = cmd.ends_with("aineb-agent") && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
+        let wrapped = crate::mcpproxy::runs_costorah(&cmd) && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
         let (new_cmd, new_args) = match (wrap, wrapped) {
             (true, false) if cmd != exe => {
                 let mut a = launch_args();
@@ -802,7 +802,7 @@ pub fn opencode_mcp_rewrite(v: &mut Value, exe: &str, wrap: bool) -> Vec<String>
             continue;
         }
         let args = crate::mcpproxy::own_args(&cmd[1..]);
-        let wrapped = cmd[0].ends_with("aineb-agent") && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
+        let wrapped = crate::mcpproxy::runs_costorah(&cmd[0]) && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
         let new: Vec<String> = match (wrap, wrapped) {
             (true, false) if cmd[0] != exe => [exe.to_string()].into_iter().chain(launch_args()).chain(["mcp".into(), "run".into(), "--name".into(), name.clone(), "--".into()]).chain(cmd).collect(),
             (false, true) => args[5..].to_vec(),

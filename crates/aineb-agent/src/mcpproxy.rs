@@ -623,9 +623,15 @@ pub fn own_args<T: PartialEq<str>>(args: &[T]) -> &[T] {
     }
 }
 
+/// Is this program Costorah's own? On Windows it is called aineb-agent.exe.
+pub fn runs_costorah(program: &str) -> bool {
+    let p = program.to_ascii_lowercase();
+    p.strip_suffix(".exe").unwrap_or(&p).ends_with("aineb-agent")
+}
+
 fn is_wrapped(s: &Value) -> bool {
     let args = s.get("args").and_then(|a| a.as_array()).map(|a| own_args(a));
-    s["command"].as_str().unwrap_or("").ends_with("aineb-agent")
+    runs_costorah(s["command"].as_str().unwrap_or(""))
         && args.map(|a| a.len() >= 6 && a[0] == "mcp" && a[1] == "run" && a[2] == "--name" && (a[4] == "--" || a[4] == "--url")).unwrap_or(false)
 }
 
@@ -795,6 +801,9 @@ mod tests {
         let w = wrap_servers(&mut m, "/usr/local/bin/aineb-agent");
         assert_eq!(w, vec!["bare", "fs"]);
         assert_eq!(m["fs"]["command"], "/usr/local/bin/aineb-agent");
+        for (program, ours) in [("/usr/bin/aineb-agent", true), (r"C:\Users\a b\Costorah\aineb-agent.exe", true), ("npx", false), ("aineb-agent-tools.exe", false)] {
+            assert_eq!(runs_costorah(program), ours, "{program}");
+        }
         assert_eq!(m["fs"]["args"], json!(["mcp", "run", "--name", "fs", "--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"]));
         assert_eq!(m["fs"]["env"]["A"], "1");
         assert_eq!(m["remote"], orig["remote"]);

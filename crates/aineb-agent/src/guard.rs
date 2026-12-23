@@ -182,7 +182,7 @@ fn commands(v: &Value) -> Vec<String> {
 pub fn any_wrapped(v: &Value) -> bool {
     let mut found = false;
     let mut look = |m: &serde_json::Map<String, Value>| {
-        found |= m.values().any(|s| s["command"].as_str().map(|c| c.ends_with("aineb-agent")).unwrap_or(false) && s["args"].as_array().map(|a| crate::mcpproxy::own_args(a).starts_with(&[json!("mcp"), json!("run")])).unwrap_or(false));
+        found |= m.values().any(|s| crate::mcpproxy::runs_costorah(s["command"].as_str().unwrap_or("")) && s["args"].as_array().map(|a| crate::mcpproxy::own_args(a).starts_with(&[json!("mcp"), json!("run")])).unwrap_or(false));
     };
     if let Some(m) = v.get("mcpServers").and_then(|m| m.as_object()) {
         look(m);
