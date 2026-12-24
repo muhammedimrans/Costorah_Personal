@@ -80,7 +80,7 @@ When Costorah has no objection, your agent's own permission prompts stay in char
 | The worry | What Costorah does |
 |---|---|
 | 💥 The agent runs something destructive (`rm -rf ~`, a force push, dropping a database) | Blocks the worst outright and asks you about the rest |
-| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files in web requests, uploads, name lookups, raw connections and mail |
+| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Shows Claude Code the names of your keys, not their values. Blocks known key formats and credential files in web requests, uploads, name lookups, raw connections and mail |
 | 🕵️ A web page or tool output hijacks it (prompt injection) | Marks the session; from then on risky actions need your OK |
 | 💳 It spends money | Payment APIs and money-moving MCP tools need your OK. You can set limits, and unclear amounts ask you |
 | 🔌 An MCP server changes a tool after you trusted it | The changed tool is held back until you approve it |

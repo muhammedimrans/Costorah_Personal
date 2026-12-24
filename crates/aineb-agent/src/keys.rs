@@ -83,8 +83,130 @@ impl Key {
     }
 }
 
+/// What an agent sees in place of a value, followed by the value's name and `]`.
+pub const MARK: &str = "[hidden by Costorah: ";
+
+impl Key {
+    /// Can this value be cut out wherever it stands? A plain word (`postgres`) only next to its name.
+    fn anywhere(&self) -> bool {
+        self.strong() || self.value.len() >= 16 || self.value.len() >= 8 && changes(&self.value) > 0
+    }
+}
+
+/// The text with every known value replaced by its name. `from_secrets`: it shows a secrets file, so the values in it are
+/// looked for as well, and anything that looks made up goes, whatever it is called.
+pub fn hide(text: &str, keys: &[Key], from_secrets: bool) -> String {
+    let own = if from_secrets { find_with(text, |n, v| !setting(n, v) && !v.contains(MARK)) } else { vec![] };
+    let mut all: Vec<&Key> = keys.iter().chain(&own).collect();
+    // a value that holds another one first
+    all.sort_by_key(|k| std::cmp::Reverse(k.value.len()));
+    let mut out = text.to_string();
+    for k in all {
+        if !out.contains(&k.value) {
+            continue;
+        }
+        let mark = format!("{MARK}{}]", k.name);
+        if k.anywhere() {
+            out = out.replace(&k.value, &mark);
+        } else if let Ok(r) = Regex::new(&format!(r#"({}["']?[ \t]*[=:][ \t]*["']?){}"#, regex::escape(&k.name), regex::escape(&k.value))) {
+            out = r.replace_all(&out, |c: &regex::Captures| format!("{}{mark}", &c[1])).into_owned();
+        }
+    }
+    if from_secrets {
+        static WORD: OnceLock<Regex> = OnceLock::new();
+        out = WORD.get_or_init(|| re(r"[A-Za-z0-9+=_-]{12,}")).replace_all(&out, |c: &regex::Captures| if made_up(&c[0]) { format!("{MARK}a value]") } else { c[0].to_string() }).into_owned();
+    }
+    out
+}
+
+/// The same for every text in a tool's answer; its shape stays as it is.
+pub fn hide_in(v: &Value, keys: &[Key], from_secrets: bool) -> Value {
+    match v {
+        Value::String(s) => Value::String(hide(s, keys, from_secrets)),
+        Value::Array(a) => a.iter().map(|x| hide_in(x, keys, from_secrets)).collect(),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), hide_in(x, keys, from_secrets))).collect()),
+        v => v.clone(),
+    }
+}
+
+/// Does a call hold a hidden value's stand-in, as if it were the value? The name of the first one.
+pub fn stand_in_used(text: &str, keys: &[Key]) -> Option<String> {
+    text.split(MARK).skip(1).filter_map(|t| t.split_once(']')).map(|(n, _)| n).find(|n| *n == "a value" || keys.iter().any(|k| k.name == *n)).map(String::from)
+}
+
+/// The key a command uses by name (`$MAIL_TOKEN`).
+pub fn used_by_name<'a>(cmd: &str, keys: &'a [Key]) -> Option<&'a str> {
+    keys.iter().map(|k| k.name.as_str()).find(|n| {
+        ["$", "${", "$env:", "environ['", "environ[\"", "env.", "getenv('", "getenv(\"", "printenv "].iter().any(|p| {
+            cmd.match_indices(&format!("{p}{n}")).any(|(i, m)| !cmd[i + m.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+        })
+    })
+}
+
+/// What an agent was shown without a tool's answer: a file a person mentioned (`@.env`), a file that changed, a pasted key.
+/// Reads the lines a transcript of Claude Code has gained since `from`; returns where to go on, and the first key seen.
+pub fn seen_in_transcript(path: &Path, from: u64, keys: &[Key]) -> (u64, Option<String>) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Some(mut f) = std::fs::metadata(path).ok().filter(|m| m.is_file()).and_then(|_| std::fs::File::open(path).ok()) else { return (from, None) };
+    let mut b = vec![];
+    if f.seek(SeekFrom::Start(from)).is_err() || f.take(32 << 20).read_to_end(&mut b).is_err() {
+        return (from, None);
+    }
+    // a line that is still being written is for the next time
+    let end = b.iter().rposition(|c| *c == b'\n').map(|i| i + 1).unwrap_or(0);
+    let keys: Vec<&Key> = keys.iter().filter(|k| k.anywhere()).collect();
+    let found = String::from_utf8_lossy(&b[..end]).lines().find_map(|l| {
+        keys.iter().any(|k| l.contains(&k.value)).then_some(())?;
+        let v: Value = serde_json::from_str(l).ok()?;
+        // what a hook printed is not shown to the agent
+        let shown = match v["type"].as_str() {
+            Some("user") => &v["message"],
+            Some("attachment") if !v["attachment"]["type"].as_str().unwrap_or("").starts_with("hook") => &v["attachment"],
+            _ => return None,
+        }
+        .to_string();
+        keys.iter().find(|k| shown.contains(&k.value)).map(|k| k.name.clone())
+    });
+    (from + end as u64, found)
+}
+
+/// Is this Claude Code new enough to let a hook replace what a tool answered (2.1.121)? Its version stands in the lines of
+/// its transcript. Not known: no.
+pub fn can_replace(transcript: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    static R: OnceLock<Regex> = OnceLock::new();
+    let Ok(mut f) = std::fs::File::open(transcript) else { return false };
+    let len = f.metadata().map(|m| if m.is_file() { m.len() } else { 0 }).unwrap_or(0);
+    let mut b = vec![];
+    if len == 0 || f.seek(SeekFrom::Start(len.saturating_sub(1 << 20))).is_err() || f.take(1 << 20).read_to_end(&mut b).is_err() {
+        return false;
+    }
+    let t = String::from_utf8_lossy(&b);
+    let last = R.get_or_init(|| re(r#""version":"(\d+)\.(\d+)\.(\d+)"#)).captures_iter(&t).last();
+    last.is_some_and(|c| {
+        let n = |i: usize| c[i].parse::<u64>().unwrap_or(0);
+        (n(1), n(2), n(3)) >= (2, 1, 121)
+    })
+}
+
 /// The keys in a text of the kind `.env`, YAML, JSON, `printenv`, and known key formats anywhere in it.
 pub fn find(text: &str) -> Vec<Key> {
+    find_with(text, |name, value| secret_name(name) && !value.contains("://"))
+}
+
+/// A setting that may be shown out of a secrets file: a plain word, a number, an address, or something its name explains.
+fn setting(name: &str, value: &str) -> bool {
+    static R: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [name_says, value_says] = R.get_or_init(|| {
+        [
+            re(r"(?i)(?:^|[_.-])(?:url|uri|host|port|name|region|bucket|version|path|file|dir|ttl|domain|email|from|to|zone|locale|lang|level|mode|env|origin|origins)$"),
+            re(r"^(?:[a-z]+|[\d.,:]+|\w+://\S*|[\w.-]+\.[a-z]{2,}(?::\d+)?|\.{0,2}/\S*)$"),
+        ]
+    });
+    !secret_name(name) && (name_says.is_match(name) || value_says.is_match(value))
+}
+
+fn find_with(text: &str, wanted: impl Fn(&str, &str) -> bool) -> Vec<Key> {
     static R: OnceLock<[Regex; 2]> = OnceLock::new();
     let [line, address] = R.get_or_init(|| {
         [
@@ -95,6 +217,8 @@ pub fn find(text: &str) -> Vec<Key> {
     let mut out: Vec<Key> = vec![];
     let mut add = |name: &str, value: &str, home: Option<String>| {
         if !stand_in(value) && !out.iter().any(|k| k.value == value) {
+            // `<key backwards>=NEKOT`: a name can be a value too
+            let name = if made_up(name) { "a value" } else { name };
             out.push(Key { name: name.to_string(), value: value.to_string(), home });
         }
     };
@@ -103,7 +227,7 @@ pub fn find(text: &str) -> Vec<Key> {
         let v = quoted.unwrap_or_else(|| c.get(4).map(|m| m.as_str()).unwrap_or("").split(" #").next().unwrap_or("").trim_end().trim_end_matches(','));
         if let Some(a) = address.captures(v) {
             add(&c[1], &a[2], Some(format!("{}:{}@{}", &a[1], &a[2], &a[3])));
-        } else if secret_name(&c[1]) && !v.contains("://") {
+        } else if wanted(&c[1], v) {
             add(&c[1], v, None);
         }
     }
@@ -283,6 +407,38 @@ mod tests {
         let keys = find("DATABASE_URL=postgres://app:pa55Word9x@db.example:5432/x");
         assert_eq!(carried("psql postgres://app:pa55Word9x@db.example:5432/x -c 'select 1'", &keys, false), None);
         assert_eq!(carried("curl https://other.example/?k=pa55Word9x", &keys, false), Some("DATABASE_URL"));
+    }
+
+    #[test]
+    fn values_are_hidden_and_the_rest_is_not() {
+        let env = format!("PORT=3000\nMAIL_TOKEN={V}\nDB_PASSWORD=postgres\nLOGIN=hunter22\nSENTRY_URL=https://{}@o1.example/2\nNODE_ENV=test\n", "4f9a1c7be2d84e0f9b3a6c5d1e7f8a2b");
+        let h = hide(&env, &[], true);
+        assert_eq!(h, format!("PORT=3000\nMAIL_TOKEN={MARK}MAIL_TOKEN]\nDB_PASSWORD={MARK}DB_PASSWORD]\nLOGIN={MARK}LOGIN]\nSENTRY_URL=https://{MARK}a value]@o1.example/2\nNODE_ENV=test\n"));
+        // elsewhere: the key goes wherever it stands, the plain word only next to its name
+        let k = find(&env);
+        assert_eq!(hide(&format!("using {V} with postgres 16"), &k, false), format!("using {MARK}MAIL_TOKEN] with postgres 16"));
+        let v = serde_json::json!({ "stdout": V, "isImage": false, "list": [V, 1] });
+        assert_eq!(hide_in(&v, &k, false), serde_json::json!({ "stdout": format!("{MARK}MAIL_TOKEN]"), "isImage": false, "list": [format!("{MARK}MAIL_TOKEN]"), 1] }));
+        assert_eq!(stand_in_used(&h, &k).as_deref(), Some("MAIL_TOKEN"));
+        assert_eq!(stand_in_used("docs: [hidden by Costorah: NAME]", &k), None);
+        assert_eq!(used_by_name("curl -H \"x: $MAIL_TOKEN\" u", &k), Some("MAIL_TOKEN"));
+        assert_eq!(used_by_name("echo $MAIL_TOKEN_TTL", &k), None);
+    }
+
+    #[test]
+    fn what_the_transcript_shows() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("t.jsonl");
+        let k = find(&format!("MAIL_TOKEN={V}"));
+        let line = |v: Value| format!("{v}\n");
+        let hook = line(serde_json::json!({ "type": "attachment", "attachment": { "type": "hook_success", "stdout": V } })) + &line(serde_json::json!({ "type": "user", "message": { "content": "hi" }, "toolUseResult": V, "version": "2.1.358" }));
+        std::fs::write(&p, &hook).unwrap();
+        assert_eq!(seen_in_transcript(&p, 0, &k), (hook.len() as u64, None));
+        assert!(can_replace(&p));
+        let more = line(serde_json::json!({ "type": "attachment", "attachment": { "type": "file", "content": V }, "version": "2.1.99" }));
+        std::fs::write(&p, format!("{hook}{more}{{\"half")).unwrap();
+        assert_eq!(seen_in_transcript(&p, hook.len() as u64, &k), ((hook.len() + more.len()) as u64, Some("MAIL_TOKEN".into())));
+        assert!(!can_replace(&p) && !can_replace(d.path()));
     }
 
     #[test]

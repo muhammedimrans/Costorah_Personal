@@ -74,12 +74,21 @@ pub fn claude_output(decision: &str, reason: &str) -> Option<Value> {
     }}))
 }
 
-/// Claude Code's PostToolUse output that adds a note to the tool result. None = print nothing.
-pub fn post_output(context: &str) -> Option<Value> {
-    if context.is_empty() {
+/// Claude Code's output after a call: a note next to the tool's result, and the result to show in its place
+/// (`updatedToolOutput`, the same shape as what came in; not for a call that failed). None = print nothing.
+pub fn post_output(event: &str, context: &str, shown: Option<&Value>) -> Option<Value> {
+    let shown = shown.filter(|v| !v.is_null() && event == "PostToolUse");
+    if context.is_empty() && shown.is_none() {
         return None;
     }
-    Some(json!({ "hookSpecificOutput": { "hookEventName": "PostToolUse", "additionalContext": context } }))
+    let mut o = json!({ "hookEventName": event });
+    if !context.is_empty() {
+        o["additionalContext"] = json!(context);
+    }
+    if let Some(v) = shown {
+        o["updatedToolOutput"] = v.clone();
+    }
+    Some(json!({ "hookSpecificOutput": o }))
 }
 
 /// What the hook refuses by itself when the service does not answer: everything while the kill switch is on, and
@@ -353,7 +362,8 @@ pub fn run(agent: &str, event: &str) {
         }
         if let Ok((200, body)) = result {
             let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            if let Some(c) = post_output(v["context"].as_str().unwrap_or("")) {
+            let event = if read_message(&input).is_ok_and(|i| i["hook_event_name"] == "PostToolUseFailure") { "PostToolUseFailure" } else { "PostToolUse" };
+            if let Some(c) = post_output(event, v["context"].as_str().unwrap_or(""), v.get("shown")) {
                 println!("{c}");
             }
         }

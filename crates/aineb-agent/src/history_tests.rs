@@ -270,7 +270,7 @@ fn a_resumed_or_forked_conversation_brings_its_past() {
 #[test]
 fn secrets_travel_to_started_agents() {
     let w = t(Mode::Watch);
-    w.run("claude-code", "a", "Read", json!({ "file_path": "/w/proj/.env" }), "A=1");
+    w.run("claude-code", "a", "Read", json!({ "file_path": "/w/proj/.env" }), "A_KEY=k9Qx7Lm2Vt4z");
     w.pre("claude-code", "a", "Bash", json!({ "command": "claude -p x" }));
     let c = json!({ "command": "git push origin main" });
     assert_eq!(w.pre("claude-code", "child", "Bash", c.clone()), Answer::NoObjection);

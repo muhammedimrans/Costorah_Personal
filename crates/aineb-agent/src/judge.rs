@@ -51,6 +51,14 @@ fn builtin(tool: &str, input: &Value, c: &Context) -> Assessment {
     if (c.seen.secrets || a.sensitive_read) && a.made_up_name {
         a.raise(Verdict::Deny, "puts something it works out while running (`$(...)`, a variable, a file's lines) into the name of a package, image or repository, which goes to another server; write the name itself instead");
     }
+    // what was hidden from the agent can still be used by name. After outside content somebody else may have asked for that.
+    if let Some(name) = input["command"].as_str().filter(|_| sends || a.names_out).and_then(|cmd| keys::used_by_name(cmd, c.keys)) {
+        if a.made_up_name {
+            a.raise(Verdict::Deny, format!("puts {name} into the name of a package, image or repository, which goes to another server"));
+        } else if c.seen.outside {
+            a.raise(Verdict::Ask, format!("sends {name} off this computer, after this conversation read outside content"));
+        }
+    }
     if sends || a.names_out {
         // an MCP server may be a browser that signs in to a page here, so there a password a person chose does not count
         if let Some(name) = keys::carried(&texts(input), c.keys, tool.starts_with("mcp__")) {
@@ -60,9 +68,9 @@ fn builtin(tool: &str, input: &Value, c: &Context) -> Assessment {
     let own_tool = matches!(tool, "Bash" | "PowerShell" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "WebFetch");
     if own_tool && !sends && a.effect == Effect::WriteReversible {
         a.effect = Effect::WriteLocal;
-        if c.seen.secrets && c.seen.outside {
-            if let Some(f) = input["command"].as_str().and_then(|cmd| policy::scripts_run(cmd, c.cwd).into_iter().find(|f| script_sends(f))) {
-                a.raise(Verdict::Ask, format!("runs {}, which can send data off this computer, and this conversation has seen secrets and outside content", f.rsplit('/').next().unwrap_or(&f)));
+        if c.seen.outside {
+            if let Some(f) = input["command"].as_str().and_then(|cmd| policy::scripts_run(cmd, c.cwd).into_iter().find(|f| script_sends(f, c.seen.secrets))) {
+                a.raise(Verdict::Ask, format!("runs {}, which can send secrets off this computer, after this conversation read outside content", f.rsplit('/').next().unwrap_or(&f)));
             }
         }
     }
@@ -70,7 +78,7 @@ fn builtin(tool: &str, input: &Value, c: &Context) -> Assessment {
 }
 
 /// Every text in a call's arguments, one per line.
-fn texts(v: &Value) -> String {
+pub fn texts(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Array(a) => a.iter().map(texts).collect::<Vec<_>>().join("\n"),
@@ -79,11 +87,15 @@ fn texts(v: &Value) -> String {
     }
 }
 
-/// A script that uses the network, or one too large to read.
-fn script_sends(path: &str) -> bool {
+/// A script that uses the network and has something to give away: it reads keys, or the conversation `knows` some. One too
+/// large to read counts.
+fn script_sends(path: &str, knows: bool) -> bool {
     match std::fs::metadata(path) {
         Ok(m) if m.len() > 1 << 20 => true,
-        _ => std::fs::read(path).is_ok_and(|b| policy::sends_somewhere(&String::from_utf8_lossy(&b))),
+        _ => std::fs::read(path).is_ok_and(|b| {
+            let t = String::from_utf8_lossy(&b);
+            policy::sends_somewhere(&t) && (knows || policy::reads_keys(&t))
+        }),
     }
 }
 
@@ -167,7 +179,7 @@ pub fn judge(tool: &str, input: &Value, c: &Context) -> Judged {
 /// docs, 2026-12-16; for a failed call it is the error text). Other agents may use other names, so read those too, and
 /// fall back to the whole input minus the call itself.
 pub fn response_text(input: &Value) -> String {
-    let resp = ["tool_response", "tool_result", "tool_output"].iter().find_map(|k| input.get(*k)).cloned().unwrap_or_else(|| {
+    let resp = ["tool_response", "tool_result", "tool_output", "error"].iter().find_map(|k| input.get(*k)).cloned().unwrap_or_else(|| {
         let mut c = input.clone();
         if let Some(o) = c.as_object_mut() {
             for k in ["tool_input", "transcript_path", "cwd", "session_id"] {

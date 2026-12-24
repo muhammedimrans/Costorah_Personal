@@ -29,6 +29,8 @@ pub struct Assessment {
     pub target: String,
     /// the call reads a file that holds credentials (marks the session as having seen sensitive data)
     pub sensitive_read: bool,
+    /// ... and that is a login or a private key (`~/.ssh`, `~/.aws/credentials`), not a `.env`
+    pub credential: bool,
     /// the call can send data off the machine
     pub outbound: bool,
     /// the command names a package, image or repository to another server (`names_out.rs`)
@@ -39,7 +41,7 @@ pub struct Assessment {
 
 impl Assessment {
     fn new(effect: Effect, target: String) -> Self {
-        Assessment { effect, verdict: Verdict::Allow, reasons: vec![], target, sensitive_read: false, outbound: false, names_out: false, made_up_name: false }
+        Assessment { effect, verdict: Verdict::Allow, reasons: vec![], target, sensitive_read: false, credential: false, outbound: false, names_out: false, made_up_name: false }
     }
     pub(crate) fn raise(&mut self, v: Verdict, why: impl Into<String>) {
         if v > self.verdict {
@@ -517,6 +519,7 @@ fn one_path(a: &mut Assessment, path: &str, writing: bool, p: &Protected) {
     }
     if r.credential_path.is_match(path) {
         a.sensitive_read = true;
+        a.credential = true;
         a.raise(Verdict::Ask, "reads or writes a credential file (SSH key, cloud credentials)");
     } else if r.secret_file.is_match(path) {
         a.sensitive_read = true;
@@ -761,6 +764,7 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
     let mentions_secret = r.secret_file.is_match(cmd);
     if mentions_cred || mentions_secret {
         a.sensitive_read = true;
+        a.credential |= mentions_cred;
     }
     if r.outbound.is_match(cmd) {
         a.outbound = true;
@@ -791,6 +795,32 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
 pub fn sends_somewhere(text: &str) -> bool {
     let hosts = crate::egress::hosts_in_text(text);
     rules().outbound.is_match(text) && (hosts.is_empty() || !hosts.iter().all(|h| crate::egress::this_computer(h)))
+}
+
+/// Does this text, a script say, read keys: a secrets file, or the environment?
+pub fn reads_keys(text: &str) -> bool {
+    static R: OnceLock<Regex> = OnceLock::new();
+    rules().secret_file.is_match(text) || rules().credential_path.is_match(text) || R.get_or_init(|| re(r"\benviron\b|\bgetenv\b|\bprocess\.env\b|\bBun\.env\b|\bENV\[|\bprintenv\b|\bdotenv\b|\$_ENV\b")).is_match(text)
+}
+
+/// Does this command only show a file, or load it for a local program? Then all that came of it is what it printed. One that
+/// could put the content somewhere else (`git add`, `tar`, `cp`, a pipe into a program, `awk`) does not count.
+pub fn only_shows(cmd: &str) -> bool {
+    const SHOW: &[&str] = &[
+        "cat", "bat", "head", "tail", "grep", "egrep", "fgrep", "rg", "less", "more", "nl", "wc", "sort", "uniq", "cut", "tr", "ls", "stat", "file", "test", "[", "diff", "cmp", "echo",
+        "printf", "cd", "pwd", "true", "find", "column", "xxd", "od", "base64", "rev", "sha256sum", "md5sum",
+    ];
+    const LOAD: &[&str] = &["source", ".", "set", "export", "npm", "pnpm", "yarn", "bun", "node", "python", "python3", "cargo", "go", "pytest", "make"];
+    static SED: OnceLock<Regex> = OnceLock::new();
+    let sed = SED.get_or_init(|| re(r"^(?:-[nE]+|[\d,$ ]*[pd]|s([/|#]).*[/|#][gI]*|[^\s;]*\.env[\w.]*)$"));
+    let quiet = cmd.replace("2>&1", "").replace("2>/dev/null", "").replace(">/dev/null", "").replace("> /dev/null", "");
+    let piped = command_parts(&quiet, true).len() > command_parts(&quiet, false).len();
+    !quiet.contains('>') && !quiet.contains('`') && !quiet.contains("$(") && !quiet.contains("-exec") && !quiet.contains("-delete") && !quiet.contains("-fprint")
+        && shell_words(&quiet).iter().all(|w| match w.iter().find(|w| !w.contains('=')).map(String::as_str) {
+            Some("sed") => w[1..].iter().all(|a| sed.is_match(a)),
+            Some(p) => SHOW.contains(&p) && !w.iter().any(|a| a == "-o" || a.starts_with("--output")) || !piped && LOAD.contains(&p),
+            None => true,
+        })
 }
 
 /// The script files a shell command starts: `python3 send.py`, `./deploy.sh`, `node tools/x.js`.
@@ -965,6 +995,7 @@ fn generic_checks(a: &mut Assessment, tool: &str, input: &Value, p: &Protected, 
         let b = if cfg!(windows) { assess_powershell(&c, p, cwd) } else { assess_bash(&c, p, cwd) };
         a.effect_at_least(b.effect);
         a.sensitive_read |= b.sensitive_read;
+        a.credential |= b.credential;
         a.outbound |= b.outbound;
         a.names_out |= b.names_out;
         a.made_up_name |= b.made_up_name;
