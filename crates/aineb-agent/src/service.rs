@@ -552,7 +552,7 @@ impl Service {
 
     /// The person looked at a file, or at everything in a folder, and clears the marks on it.
     pub fn trust_files(&self, v: &Value) -> Result<Value, String> {
-        let path = v["path"].as_str().filter(|p| std::path::Path::new(p).is_absolute()).ok_or("give the full path of a file or folder")?;
+        let path = v["path"].as_str().filter(|p| std::path::Path::new(p).has_root()).ok_or("give the full path of a file or folder")?;
         let path = policy::resolve(path, "").ok_or("that path cannot be read")?;
         let gone = self.history.trust(&path);
         self.audit_plain("person", "history.trust", "ok", &format!("You looked at {path}: {} file(s) no longer count as coming from outside content", gone.len()));
