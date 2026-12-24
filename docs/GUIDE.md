@@ -66,6 +66,7 @@ aineb-agent doctor          # is the install right? says how to fix what is not
 aineb-agent stats           # how often it asked or blocked this week
 aineb-agent false-alarm last  # that question was not needed (kept on this laptop)
 aineb-agent report          # counts to paste into beta feedback; printed, never sent
+aineb-agent feedback        # something wrong? a report to read and paste into the form on GitHub; never sent for you
 ```
 
 ## Your own rules

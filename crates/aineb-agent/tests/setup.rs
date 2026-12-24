@@ -81,3 +81,23 @@ fn rules_and_check_from_the_terminal() {
     assert!(text(&run(h, &["check", "psql", "-h", "prod-db.example.com"])).contains("ALLOW"));
     assert!(!run(h, &["check"]).status.success());
 }
+
+#[test]
+fn feedback_prints_a_report_and_sends_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let h = d.path();
+    let p = h.join("acme-merger");
+    std::fs::create_dir_all(p.join(".claude")).unwrap();
+    std::fs::create_dir_all(h.join(".claude")).unwrap();
+    std::fs::write(p.join(".claude/settings.json"), r#"{"disableAllHooks":true}"#).unwrap();
+    std::fs::write(h.join(".claude.json"), serde_json::json!({ "projects": { p.to_string_lossy(): {} } }).to_string()).unwrap();
+    // it works on a computer where nothing else does: no service, no log yet
+    let o = run(h, &["feedback"]);
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(t.contains("copy from here") && t.contains(env!("CARGO_PKG_VERSION")) && t.contains("[FAIL] the service is not reachable"), "{t}");
+    assert!(t.contains("Costorah never sends it") && t.contains("public"), "{t}");
+    assert!(t.contains("issues/new?template=bug_report.yml&setup=aineb-agent%20"), "{t}");
+    assert!(!t.contains("[y/N]"), "without a terminal it does not ask, and opens nothing: {t}");
+    assert!(t.contains("in a project") && !t.contains("acme-merger") && !t.contains(&*h.to_string_lossy()), "{t}");
+}

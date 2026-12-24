@@ -14,7 +14,8 @@ decisions or accounts only Khan can make.
 | See how the beta is going | `costorah-cloud stats`: accounts, laptops seen this week, plans, phone approvals, invites used. Counts only |
 | A tester's install is broken | the tester runs `aineb-agent doctor`; it names each problem and the command that fixes it |
 | Find the false alarms | testers run `aineb-agent false-alarm last` (or press "Not needed" on the dashboard) when a question was not needed |
-| Collect feedback | testers run `aineb-agent report` and paste it with their feedback; it holds counts, tool names and program names (`git push`), never arguments, paths or output, and nothing is sent by Costorah |
+| Collect problems and ideas | testers run `aineb-agent feedback` (or use "This laptop" on the dashboard) and send the [form on GitHub](https://github.com/muhammedimrans/Costorah_Personal/issues/new/choose) themselves. The report holds the doctor's checks, counts, tool names and program names (`git push`), never arguments, project folders, rules or output, and nothing is sent by Costorah. Issues are public |
+| Weekly counts | `aineb-agent report` prints the counts alone |
 | Open sign-up at launch | `COSTORAH_SIGNUP=open`; leave `COSTORAH_STRIPE_PRICE_POWER` unset to sell only Free and Pro |
 | Pause new sign-ups | `COSTORAH_SIGNUP=closed`; existing accounts keep working |
 
@@ -50,7 +51,8 @@ cheap to make).
 2. The install line from the release page (or Homebrew / .deb).
 3. Three commands: `aineb-agent install claude-code` (or `cursor`), `aineb-agent service install`, `aineb-agent doctor`.
 4. How to give feedback: when Costorah asks about something it did not need to, run `aineb-agent false-alarm last`;
-   once a week, paste `aineb-agent report` into the feedback form **(Khan: choose the form)**.
+   when something is wrong, run `aineb-agent feedback`. Say that issues on GitHub are public, and that they need a
+   GitHub account.
 
 ## During the beta (4 weeks)
 

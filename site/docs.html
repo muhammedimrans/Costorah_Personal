@@ -88,7 +88,7 @@
           <dt><code>egress mode tainted | ask | deny | off</code></dt><dd>How strictly other hosts are handled. <code>tainted</code> is the default.</dd>
           <dt><code>run -- CMD</code> (or <code>aineb-run CMD</code>)</dt><dd>The hard lock: run an agent in a box. Its only way out is Costorah&rsquo;s proxy to your allowed hosts, and agent settings are read-only. Linux, macOS and Windows 11 24H2 or later. <code>run --check</code> says if your computer can.</dd>
           <dt><code>hardlock enable | disable | status</code></dt><dd>Ubuntu 23.10 and later: let the hard lock run (one sudo step), or undo it.</dd>
-          <dt><code>managed-hooks</code></dt><dd>Print Claude Code hooks for its managed settings, which no project can switch off.</dd>
+          <dt><code>managed-hooks</code></dt><dd>Print Claude Code hooks for its managed settings, which no project can switch off. From v0.1.2, <code>managed-hooks enable | disable | status</code> saves them there, and setup offers it.</dd>
           <dt><code>canary plant | list | remove</code></dt><dd>Decoy credentials. An agent that sends one anywhere is stopped.</dd>
           <dt><code>login [--server URL]</code></dt><dd>Connect this laptop to your account.</dd>
           <dt><code>logout</code></dt><dd>Disconnect it. Local protection stays on.</dd>
@@ -98,6 +98,7 @@
           <dt><code>stats [DAYS]</code></dt><dd>How often Costorah asked or blocked.</dd>
           <dt><code>false-alarm [last|N]</code></dt><dd>Mark a question as not needed. Kept on your laptop.</dd>
           <dt><code>report [DAYS]</code></dt><dd>Counts for beta feedback. Printed, never sent.</dd>
+          <dt><code>feedback</code></dt><dd>From v0.1.2: make a problem report without your project names, and open the form on GitHub if you want. You read it, paste it and send it yourself.</dd>
       </dl>
     </div>
   </section>

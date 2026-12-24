@@ -290,8 +290,10 @@ Better to know the limits up front:
 ## 💬 Help shape the beta
 
 Costorah Personal is new, and your feedback makes it better. When it asks about something it didn't need to, run
-`aineb-agent false-alarm last`. `aineb-agent report` prints counts you can paste into feedback (it is printed, never
-sent). Bugs and ideas are welcome as [GitHub issues](https://github.com/muhammedimrans/Costorah_Personal/issues).
+`aineb-agent false-alarm last`. Something broken? From v0.1.2, `aineb-agent feedback` makes a report without your
+project names, and opens the form if you want. You read it and send it yourself; Costorah never does. Bugs and ideas
+are welcome as
+[GitHub issues](https://github.com/muhammedimrans/Costorah_Personal/issues/new/choose).
 Outside pull requests aren't accepted; [CONTRIBUTING.md](CONTRIBUTING.md) says why and how to suggest a change instead.
 
 ## 📜 Licence

@@ -1,21 +1,34 @@
-name: Bug report
-description: Something didn't work as expected
+name: Problem report
+description: Something didn't work as expected, or Costorah asked when it shouldn't have
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Leave out passwords, keys, and the names of clients or projects you want to keep private.
+        Found a way around Costorah's protection? Please [report it in private](https://github.com/muhammedimrans/Costorah_Personal/blob/main/SECURITY.md) instead.
   - type: textarea
     id: what
     attributes:
       label: What happened?
-      description: What you ran, what you expected and what happened instead. Leave out secrets and tokens.
+      description: What you did, what you expected and what happened instead.
     validations:
       required: true
   - type: textarea
-    id: doctor
+    id: report
     attributes:
-      label: Output of `aineb-agent doctor`
+      label: Report from `aineb-agent feedback`
+      description: Optional, but it often shows the cause. Read it before you paste it and take out what you don't want to share. If Costorah doesn't start at all, paste what it printed.
       render: text
   - type: input
     id: setup
     attributes:
       label: Your setup
-      description: Operating system, agent and Costorah version (`aineb-agent version`).
+      description: Costorah version (`aineb-agent version`) and operating system. `aineb-agent feedback` fills this in.
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Your agent
+      description: For example Claude Code or Cursor, with its version if you know it.

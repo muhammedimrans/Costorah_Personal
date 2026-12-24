@@ -73,6 +73,27 @@ pub fn enable_commands(from: &Path, to: &Path, macos: bool, sudo: bool) -> Vec<V
     )
 }
 
+/// What saving the hooks takes from the person at this terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admin {
+    /// nothing: this already runs as administrator
+    Ready,
+    /// macOS and Linux: their password, once (sudo)
+    Password,
+    /// Windows: another terminal, opened with "Run as administrator"
+    OtherTerminal,
+}
+
+pub fn admin() -> Admin {
+    #[cfg(windows)]
+    return if crate::winsec::elevated() { Admin::Ready } else { Admin::OtherTerminal };
+    #[cfg(not(windows))]
+    if crate::apparmor::is_root() { Admin::Ready } else { Admin::Password }
+}
+
+/// The same in a few words, after a command.
+pub const TAKES: &str = if cfg!(windows) { "in a terminal opened with \"Run as administrator\"" } else { "asks for your password" };
+
 const NEEDS_ADMIN: &str = "this needs an administrator: open a terminal with \"Run as administrator\" and run `aineb-agent managed-hooks";
 
 pub fn enable(exe: &str, out: &mut dyn Write) -> Result<(), String> {

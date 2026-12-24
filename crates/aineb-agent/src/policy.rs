@@ -581,7 +581,7 @@ fn own_cli_reads(args: &[&str]) -> bool {
 
 const OWN_COMMANDS: &[&str] = &[
     "setup", "rules", "serve", "install", "uninstall", "service", "kill", "resume", "log", "mcp", "egress", "ext", "hardlock", "canary",
-    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "hook",
+    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "feedback", "hook",
 ];
 
 /// Does this command use Costorah's own command line for more than looking?

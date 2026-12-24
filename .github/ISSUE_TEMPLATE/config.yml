@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Security problem
+    url: https://github.com/muhammedimrans/Costorah_Personal/blob/main/SECURITY.md
+    about: Found a way around Costorah's protection? Please report it in private, not here.
   - name: How it works
     url: https://personal.costorah.com/how-it-works
     about: Read how Costorah Personal works before asking.
