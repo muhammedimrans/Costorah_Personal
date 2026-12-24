@@ -34,7 +34,7 @@ rand = "0.8"
 base64 = "0.22"
 url = "2"
 regex = "1"
-p256 = { version = "0.13", features = ["ecdsa"] }
+p256 = { version = "0.14", features = ["ecdsa"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
