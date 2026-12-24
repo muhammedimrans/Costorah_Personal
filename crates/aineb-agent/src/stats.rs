@@ -118,6 +118,10 @@ pub struct Stats {
     pub asks_per_200: f64,
     pub top_asks: Vec<(String, u64)>,
     pub top_blocks: Vec<(String, u64)>,
+    /// questions that linked history would have added, had it been on (history.rs)
+    pub would_ask: u64,
+    pub would_ask_per_200: f64,
+    pub top_would_ask: Vec<(String, u64)>,
     pub false_alarm_patterns: Vec<(String, u64)>,
 }
 
@@ -131,7 +135,7 @@ fn top(m: BTreeMap<String, u64>, n: usize) -> Vec<(String, u64)> {
 pub fn compute(lines: &[Line], false_alarms: &[FalseAlarm], now: u64, days: u64) -> Stats {
     let since = now.saturating_sub(days.saturating_mul(86400));
     let mut s = Stats { days, ..Default::default() };
-    let (mut asks, mut blocks, mut fa) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    let (mut asks, mut blocks, mut fa, mut would) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     for l in lines.iter().filter(|l| l.ts >= since) {
         match (l.action.as_str(), l.decision.as_str()) {
             ("action", "allow") | ("action", "deny") | ("action", "sink") | ("action", "deny:rule") | ("action", "deny:killswitch") | ("action", "deny:unreadable") => s.calls += 1,
@@ -139,6 +143,10 @@ pub fn compute(lines: &[Line], false_alarms: &[FalseAlarm], now: u64, days: u64)
                 s.calls += 1;
                 s.asked += 1;
                 *asks.entry(pattern(&l.detail)).or_insert(0) += 1;
+            }
+            ("history", "would-ask" | "would-deny") => {
+                s.would_ask += 1;
+                *would.entry(pattern(&l.detail)).or_insert(0) += 1;
             }
             ("action", "allow:phone") | ("action", "deny:phone") => s.answered_on_phone += 1,
             _ => {}
@@ -152,7 +160,9 @@ pub fn compute(lines: &[Line], false_alarms: &[FalseAlarm], now: u64, days: u64)
         s.false_alarms += 1;
         *fa.entry(f.pattern.clone()).or_insert(0) += 1;
     }
-    s.asks_per_200 = if s.calls == 0 { 0.0 } else { (s.asked as f64) * 200.0 / (s.calls as f64) };
+    let per_200 = |n: u64| if s.calls == 0 { 0.0 } else { (n as f64) * 200.0 / (s.calls as f64) };
+    (s.asks_per_200, s.would_ask_per_200) = (per_200(s.asked), per_200(s.would_ask));
+    s.top_would_ask = top(would, 8);
     s.top_asks = top(asks, 8);
     s.top_blocks = top(blocks, 8);
     s.false_alarm_patterns = top(fa, 8);
@@ -178,6 +188,9 @@ pub fn render(s: &Stats) -> String {
     };
     list(&mut o, "Asked about most:\n", &s.top_asks);
     list(&mut o, "Blocked most:\n", &s.top_blocks);
+    if s.would_ask > 0 {
+        list(&mut o, &format!("Linked history would have added {} question(s), {:.2} per 200 calls (`aineb-agent history` says more):\n", s.would_ask, s.would_ask_per_200), &s.top_would_ask);
+    }
     if s.false_alarms > 0 {
         list(&mut o, &format!("You marked {} question(s) as false alarms:\n", s.false_alarms), &s.false_alarm_patterns);
     } else if s.asked > 0 {

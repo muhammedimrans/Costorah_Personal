@@ -57,6 +57,8 @@ struct Ctx {
     hidden: Mutex<std::collections::HashSet<String>>,
     server: String,
     session: String,
+    /// when this proxy started (unix time)
+    since: u64,
     cfg: Config,
     token: Option<String>,
     /// `clientInfo.name` from the agent's `initialize` request
@@ -74,9 +76,21 @@ impl Ctx {
             _ => None,
         }
     }
+    /// A call in the service's terms. An app whose own hooks Costorah does not see is named, so that its servers share
+    /// one history (history.rs); the others have theirs through their hooks.
+    fn call(&self, tool: &str, args: &Value) -> Value {
+        let client = self.client.lock().unwrap().clone();
+        let mut c = json!({ "session_id": self.session, "tool_name": format!("mcp__{}__{tool}", self.server), "tool_input": args });
+        if !["claude-code", "cursor", "codex", "gemini", "opencode"].iter().any(|h| client.to_ascii_lowercase().contains(h)) {
+            c["app"] = json!(client);
+            c["since"] = json!(self.since);
+        }
+        c
+    }
     /// Tell the service what the server sent the agent. Returns whether it looks like planted instructions.
     fn saw(&self, tool: &str, args: &Value, response: &Value) -> bool {
-        let call = json!({ "session_id": self.session, "tool_name": format!("mcp__{}__{tool}", self.server), "tool_input": args, "tool_response": response });
+        let mut call = self.call(tool, args);
+        call["tool_response"] = response.clone();
         match self.post("/v1/mcp-proxy/post-tool-use", &call) {
             Some(v) => v["injection"] == true,
             None => {
@@ -215,8 +229,7 @@ fn on_request(ctx: &Ctx, pins: &PinStore, msg: &Value, pending: &Pending) -> Res
         ctx.event("call", "deny:pin", &format!("{tool}: {} {}", r.0, r.1));
         return Err(rpc_error(&id, &format!("Costorah blocked this tool call: the tool's definition is not trusted ({}). Run `aineb-agent mcp approve {} {tool}` if the change is expected.", r.0, ctx.server)));
     }
-    let full = format!("mcp__{}__{}", ctx.server, tool);
-    let ask = json!({ "session_id": ctx.session, "tool_name": full, "tool_input": msg["params"]["arguments"] });
+    let ask = ctx.call(tool, &msg["params"]["arguments"]);
     let verdict = ctx.post("/v1/mcp-proxy/pre-tool-use", &ask);
     let (d, reason) = match &verdict {
         Some(v) => (v["decision"].as_str().unwrap_or("").to_string(), v["reason"].as_str().unwrap_or("").to_string()),
@@ -392,7 +405,7 @@ fn new_ctx(server: &str) -> (Arc<Ctx>, Arc<PinStore>) {
     let cfg = Config::load(&state::state_dir());
     let (pins, unreadable) = PinStore::open_or_refuse(pins_path());
     let pins = Arc::new(pins);
-    let ctx = Arc::new(Ctx { hidden: Mutex::new(Default::default()), server: server.to_string(), session: format!("{server}:{}", std::process::id()), cfg, token: read_token().ok(), client: Mutex::new(String::new()), away: false.into() });
+    let ctx = Arc::new(Ctx { hidden: Mutex::new(Default::default()), server: server.to_string(), session: format!("{server}:{}", std::process::id()), since: crate::service::now(), cfg, token: read_token().ok(), client: Mutex::new(String::new()), away: false.into() });
     if let Some(e) = unreadable {
         eprintln!("costorah: {e}; this server's tools are refused until it can be read");
         ctx.event("pins", "error", &format!("the list of trusted tool definitions cannot be read ({e}); this server's tools are hidden and refused until it is repaired or removed"));
@@ -986,7 +999,7 @@ mod tests {
     /// CP-05: what the proxy cannot read, or did not ask for, never reaches the agent
     #[test]
     fn cp05_odd_answers_are_checked_or_dropped() {
-        let ctx = Ctx { hidden: Mutex::new(Default::default()), server: "s".into(), session: "s:1".into(), cfg: Config::default(), token: None, client: Mutex::new(String::new()), away: false.into() };
+        let ctx = Ctx { hidden: Mutex::new(Default::default()), server: "s".into(), session: "s:1".into(), since: 0, cfg: Config::default(), token: None, client: Mutex::new(String::new()), away: false.into() };
         let pins = PinStore::open(None).unwrap();
         let pending: Pending = Mutex::new(HashMap::new());
         let ask = |id: Value| on_request(&ctx, &pins, &json!({ "jsonrpc": "2.0", "id": id, "method": "tools/list" }), &pending).unwrap();

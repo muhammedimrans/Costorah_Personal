@@ -397,6 +397,12 @@
           <ul class="acts-list rule-list" data-approvers></ul>
           <p class="hint">Compare each fingerprint with the Account page of the web app. <code>aineb-agent approvers</code> shows the same list.</p>
         </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Files from outside content</h2><p class="quiet">An agent wrote them after it read the web or an MCP tool</p></div></div>
+          <p class="hint" data-history-mode></p>
+          <ul class="acts-list rule-list" data-history></ul>
+          <div class="dl-row"><button type="button" class="btn btn-go" id="history-switch" hidden></button></div>
+        </section>
         <section class="panel card" data-recovery-card>
           <div class="card-head"><div><h2>Account recovery</h2><p class="quiet">Recovery codes get you back into your account if you lose every passkey</p></div></div>
           <p data-recovery-words>Connect this laptop to your account (<code>aineb-agent login</code>) to see your recovery codes here.</p>
@@ -536,6 +542,10 @@
   // records that are not agent steps, in words (the record keeps the short code, shown on hover)
   var otherWords = {
     'taint.observe:recorded': ['Watching closely', 'chip chip-orange'],
+    // linked history (history.rs): in watch mode nothing is asked, the record says what would have been
+    'history:would-ask': ['Would have asked', 'chip'], 'history:would-deny': ['Would have blocked', 'chip'],
+    'history:linked': ['Linked', 'chip'], 'history:marked': ['Instructions changed', 'chip chip-orange'],
+    'history.mode:ok': ['Setting changed', 'chip'], 'history.trust:ok': ['Looked at', 'chip chip-lime'],
     // approver passkeys (PR 36): a new one waiting for the person, and changes to which ones approve here
     'approver.waiting:ask': ['New passkey waiting', 'chip chip-orange'], 'approver.trusted:ok': ['Passkey trusted', 'chip chip-lime'],
     'approver.confirm:ok': ['Passkey confirmed', 'chip chip-lime'], 'approver.remove:ok': ['Passkey removed', 'chip']
@@ -664,8 +674,10 @@
       c.appendChild(el('span', st.blocked + ' blocked', 'chip chip-red'));
       if (st.answered_on_phone) c.appendChild(el('span', st.answered_on_phone + ' on your phone', 'chip chip-lime'));
       if (st.false_alarms) c.appendChild(el('span', st.false_alarms + ' not needed', 'chip'));
+      wouldAsk = st.would_ask;
       setText('[data-per200]', st.calls ? st.asks_per_200.toFixed(2) + ' questions per 200 steps.' : 'No agent steps yet this week.');
     }).catch(function () {});
+    api('GET', '/v1/history').then(historyCard).catch(function () {});
     api('GET', '/v1/audit?n=100').then(function (rows) {
       rows.reverse();
       var steps = rows.filter(isStep);
@@ -707,6 +719,34 @@
     }).catch(function () {});
   }
   // ---- passkeys this laptop trusts to approve, and new ones waiting for the person to confirm them here
+  // linked history: the files marked as coming from outside content, instruction files first
+  var wouldAsk = 0;
+  function historyCard(h) {
+    var n = h.files.length, count = wouldAsk === 1 ? '1 question' : wouldAsk + ' questions';
+    setText('[data-history-mode]', h.mode === 'on' ? 'A conversation that reads one of these counts as having read outside content, so risky steps need your OK.'
+      : h.mode === 'off' ? 'Not followed. Turn it on again with: aineb-agent history mode watch'
+      : 'Only watching: nothing is asked because of these files yet. Asking would have added ' + count + ' in the last 7 days.');
+    var b = $('history-switch'); b.hidden = h.mode === 'off';
+    b.textContent = h.mode === 'on' ? 'Only watch' : 'Start asking';
+    b.onclick = function () {
+      api('POST', '/v1/history/mode', { mode: h.mode === 'on' ? 'watch' : 'on' }).then(function () { toast(h.mode === 'on' ? 'Costorah only watches now.' : 'Costorah asks from now on.'); refresh(); }).catch(function (e) { toast(e.message, true); });
+    };
+    var ul = one('[data-history]'); ul.textContent = '';
+    h.files.slice().sort(function (a, b) { return b.instructions - a.instructions; }).slice(0, 8).forEach(function (f) {
+      var li = el('li'), txt = el('span', null, 'txt');
+      txt.appendChild(el('span', f.path, 'what'));
+      txt.appendChild(el('span', ago(f.ts) + ' · the conversation ' + f.from + (f.instructions ? ' · agents follow this file as instructions' : ''), 'when'));
+      li.appendChild(txt);
+      var btns = el('div', null, 'btns'), ok = el('button', 'I looked at it', 'chip'); ok.type = 'button';
+      ok.onclick = function () {
+        api('POST', '/v1/history/trust', { path: f.path }).then(function () { toast('It no longer counts as outside content.'); refresh(); }).catch(function (e) { toast(e.message, true); });
+      };
+      btns.appendChild(ok); li.appendChild(btns); ul.appendChild(li);
+    });
+    if (!n) ul.appendChild(el('li', 'No files are marked.', 'empty'));
+    if (n > 8) ul.appendChild(el('li', 'And ' + (n - 8) + ' more: aineb-agent history', 'empty'));
+  }
+
   function approverList(a) {
     var list = one('[data-approvers]'); list.textContent = '';
     var alert = one('[data-approver-alert]');

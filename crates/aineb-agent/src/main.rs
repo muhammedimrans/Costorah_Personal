@@ -11,6 +11,7 @@ mod export;
 mod feedback;
 mod hardlock;
 mod guard;
+mod history;
 mod hook;
 mod install;
 mod judge;
@@ -77,6 +78,10 @@ USAGE:
   aineb-agent egress mode tainted|ask|deny|off   how strictly other hosts are handled (default: tainted)
   aineb-agent egress reset                back to the default list
   aineb-agent ext policy|status           macOS Costorah Guard extensions: their policy (JSON), or whether they are installed
+  aineb-agent history                     files written after an agent read outside content, and the mode
+  aineb-agent history mode watch|on|off   what an agent read follows it into other conversations and agents: only note
+                                          in the log what that would ask (watch, the default), ask, or neither
+  aineb-agent trust PATH                  you looked at this file or folder: it no longer counts as outside content
   aineb-agent run [--allow-host H]... [--allow-private-host H]... [--allow-write DIR]... [--show PATH]...
                   [--pass-env NAME]... [--no-network] -- CMD...
                                           hard lock (Linux, macOS): run an agent in a box (network only through
@@ -725,6 +730,39 @@ fn main() {
             let detail = lines.iter().find(|l| l.seq == f.seq).map(|l| l.detail.as_str()).unwrap_or("");
             if let Some(r) = stats::suggested_rule(detail) {
                 println!("To stop being asked about it, add this rule to {} (or use \"Always allow\" on the dashboard):\n  {r}", dir.join("rules.json").display());
+            }
+        }
+        ["history"] | ["history", "list"] => {
+            let v = call("GET", "/v1/history", b"").unwrap_or_else(|e| die(&e));
+            println!("{}", match v["mode"].as_str() {
+                Some("on") => "Linked history is on: what an agent read counts in the conversations, agents and files it reaches.",
+                Some("off") => "Linked history is off (`aineb-agent history mode watch` turns it on, asking nothing).",
+                _ => "Linked history only watches: it notes in the log what it would have asked (`aineb-agent stats` counts it).\n`aineb-agent history mode on` makes it ask.",
+            });
+            let files = v["files"].as_array().cloned().unwrap_or_default();
+            if files.is_empty() {
+                println!("No files are marked.");
+                return;
+            }
+            println!("\nWritten by a conversation that had read outside content ({}):", files.len());
+            for f in files.iter().take(50) {
+                println!("  {}{}\n      it {}", f["path"].as_str().unwrap_or(""), if f["instructions"] == true { "  (agents follow this file as instructions)" } else { "" }, f["from"].as_str().unwrap_or(""));
+            }
+            if files.len() > 50 {
+                println!("  ... and {} more", files.len() - 50);
+            }
+            println!("\nWhen you have looked at one, or at a whole folder: aineb-agent trust PATH");
+        }
+        ["history", "mode", m] => {
+            call("POST", "/v1/history/mode", serde_json::json!({ "mode": m }).to_string().as_bytes()).unwrap_or_else(|e| die(&e));
+            println!("Linked history is now set to {m}.");
+        }
+        ["trust", path] => {
+            let full = std::path::absolute(path).unwrap_or_else(|e| die(&format!("{path}: {e}")));
+            let v = call("POST", "/v1/history/trust", serde_json::json!({ "path": full }).to_string().as_bytes()).unwrap_or_else(|e| die(&e));
+            match v["files"].as_array().map(Vec::len).unwrap_or(0) {
+                0 => println!("Nothing was marked in {}.", v["path"].as_str().unwrap_or(path)),
+                n => println!("{n} file(s) no longer count as outside content."),
             }
         }
         ["feedback"] => feedback::main(),

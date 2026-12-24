@@ -191,6 +191,35 @@ This reads the text of what an agent asks to do, so it covers the ways out it kn
 in a disguise nobody thought of, can get past any such check. `aineb-run` (Linux and macOS) enforces the list on every
 program inside it, however it connects; use it for work that matters.
 
+## Linked history (watching only, for now)
+
+After a conversation has read a web page or an MCP tool's answer, risky steps in it need your OK. That mark used to stay with
+that one conversation. Linked history follows what the agent read to where it goes next:
+
+- a file the conversation writes, and any conversation or other agent that reads that file
+- `CLAUDE.md`, `AGENTS.md`, rules, skills, saved commands and Claude Code's memory, which later conversations load by themselves
+- an agent it starts (`claude -p`, `codex exec`, ...)
+- a resumed or forked Claude Code conversation
+- the other MCP servers of an app that has no hooks, such as Claude Desktop
+
+**By default it only watches.** Nothing more is asked or refused. The log says what would have been, with the reason, so you
+can see first whether the questions would be worth it:
+
+```sh
+aineb-agent stats                  # how many questions it would have added
+aineb-agent history                # the marked files, and what the agent had read before it wrote them
+aineb-agent trust docs/notes.md    # you looked at this file or folder: it no longer counts
+aineb-agent history mode on        # ask from now on (watch: only note it, off: neither)
+```
+
+The dashboard shows the same under "This laptop". Agents cannot run `trust` or change the mode.
+
+With the mode on, an app without hooks has no prompt of its own, so a question there is refused unless your phone or the open
+dashboard answers it.
+
+It does not see files that a program writes or reads by itself (`python3 build.py`), or web content that such a program fetches.
+It records what an agent was exposed to, not whether it was fooled.
+
 ## Hard lock (`aineb-run`, Linux and macOS)
 
 ```sh
