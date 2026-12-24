@@ -129,7 +129,7 @@
     <div class="card dark">
       <p class="eyebrow">Security audit, December 2026</p>
       <h2>We attacked it ourselves and published everything</h2>
-      <p class="muted-on-dark">We tested for hard-coded secrets, known vulnerabilities, data leaks, misled agents, forged approvals and server attacks. The audit found 49 weaknesses, none of them critical. Of the 9 serious ones, 8 are fixed in v0.1.1 and 1 is partly fixed. 35 smaller ones are still open.</p>
+      <p class="muted-on-dark">We tested for hard-coded secrets, known vulnerabilities, data leaks, misled agents, forged approvals and server attacks. The audit found 49 weaknesses, none of them critical. 46 are fixed in the code, all 9 serious ones included: 13 in v0.1.1, today's download, and 33 more in v0.1.2, which is being tested. The other 3 need a setting or can't be closed by code alone.</p>
       <div class="btns"><a class="btn btn-lime" href="/security">See what we tested</a></div>
     </div>
     <div class="card">
@@ -148,9 +148,9 @@
           <thead><tr><th scope="col">The worry</th><th scope="col" class="hl">What Costorah does</th></tr></thead>
           <tbody>
             <tr><th scope="row">The agent runs something destructive (<code>rm -rf ~</code>, a force push, dropping a database)</th><td class="hl">Blocks the worst outright and asks you about the rest</td></tr>
-            <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td class="hl">Blocks known key formats and credential files in web requests and uploads. <a href="/security#open">Some other ways out are not noticed yet</a></td></tr>
+            <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td class="hl">Blocks known key formats and credential files in web requests and uploads. <a href="/security#next">v0.1.2 covers more ways out</a></td></tr>
             <tr><th scope="row">A web page or tool output hijacks it (prompt injection)</th><td class="hl">Marks the session after a web page, an MCP result or text that looks like an attack; from then on risky actions need your OK</td></tr>
-            <tr><th scope="row">It spends money</th><td class="hl">Payment APIs and money-moving MCP tools need your OK. You can set spending limits, but <a href="/security#open">don't rely on them as a safety control yet</a></td></tr>
+            <tr><th scope="row">It spends money</th><td class="hl">Payment APIs and money-moving MCP tools need your OK. You can set spending limits; <a href="/security#next">wait for v0.1.2</a> before you rely on them</td></tr>
             <tr><th scope="row">An MCP server changes a tool after you trusted it</th><td class="hl">The changed tool is hidden until you approve it</td></tr>
             <tr><th scope="row">"What did it do while I was away?"</th><td class="hl">A signed, hash-chained log in plain words; <code>aineb-agent audit verify</code> checks it</td></tr>
             <tr><th scope="row">"Stop it now"</th><td class="hl">The kill switch, on the laptop or from your phone</td></tr>

@@ -80,9 +80,9 @@ When Costorah has no objection, your agent's own permission prompts stay in char
 | The worry | What Costorah does |
 |---|---|
 | 💥 The agent runs something destructive (`rm -rf ~`, a force push, dropping a database) | Blocks the worst outright and asks you about the rest |
-| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files in web requests and uploads ([some other ways out are missed](#-security)) |
+| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files in web requests and uploads ([v0.1.2 covers more ways out](#-security)) |
 | 🕵️ A web page or tool output hijacks it (prompt injection) | Marks the session; from then on risky actions need your OK |
-| 💳 It spends money | Payment APIs and money-moving MCP tools need your OK. You can set limits, but don't rely on them as a safety control yet |
+| 💳 It spends money | Payment APIs and money-moving MCP tools need your OK. You can set limits; wait for v0.1.2 before you rely on them |
 | 🔌 An MCP server changes a tool after you trusted it | The changed tool is held back until you approve it |
 | 🌐 It sends data to a site you never use | Once it has read outside content, hosts not on your allowed list need your OK; once it has seen secrets, they are refused |
 | 🪤 Something goes after your credentials | Optional decoy keys ("canaries"): if an agent sends one anywhere, that conversation is stopped |
@@ -224,17 +224,21 @@ has reviewed it yet.
 |---|---|
 | **Hard-coded secrets** (Gitleaks, all branches and history) | No real one. 2 alerts, both made-up examples |
 | **Vulnerable dependencies** (Trivy, cargo-audit, cargo-deny) | Trivy found none; 3 cargo-audit notices reviewed and accepted |
-| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and uploads to allowed hosts are not |
-| **Misled agents and hostile projects** | Changing the rules, reaching protected files, stealing saved keys and redirecting the checks are stopped |
-| **Hard lock** (Linux) | Every escape tried was refused. Some logins stay readable inside |
+| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and mail count as sending from v0.1.2 |
+| **Misled agents and hostile projects** | Changing the rules, reaching protected files, stealing saved keys and redirecting the checks are stopped. From v0.1.2, managed hooks stop a project from switching the checks off |
+| **Hard lock** (Linux) | Every escape tried was refused. v0.1.2 hides many more logins inside |
 | **Approvals and signatures** | Forged, changed and replayed ones were refused |
 | **Server** (a local copy, with OWASP ZAP) | No way into another account and no SQL injection found |
 | **The published v0.1.1 for Linux** | Stops the 7 attacks that v0.1.0 let through |
 
-**Good to know:** `claude -p` in a folder Claude Code does not know can run without Costorah if the project
-switches hooks off ([managed hooks](docs/GUIDE.md#when-a-project-switches-hooks-off) close this), spending limits can be
-passed, some password forms stay in the log and in phone questions, and quiet instructions in files are not noticed. For
-work that matters, use `aineb-run`, and keep production keys and real payment tools away.
+**Good to know:** v0.1.1 is today's download. The next version, v0.1.2, is being tested and closes the rest of what the audit
+found, as far as code can ([release notes](docs/releases/v0.1.2.md)). Until it is out, spending limits can be passed, passwords in
+commands can stay in the log, and `claude -p` in a folder Claude Code does not know can run without Costorah unless you save
+[managed hooks](https://github.com/muhammedimrans/Costorah_Personal/blob/v0.1.1/docs/GUIDE.md#when-a-project-switches-hooks-off).
+
+**What code cannot close:** text checks never know every disguise, a host you allow can receive uploads, a broken-into server
+could show you the wrong text on your phone, and a program that runs as you can reach your files. For work that matters, use
+`aineb-run`, and keep production keys away.
 
 More: [security page](https://personal.costorah.com/security) · [final report](security/PRE_BETA_SECURITY_AUDIT.md) ·
 [every test](security/SECURITY_TEST_RESULTS.md). To report a

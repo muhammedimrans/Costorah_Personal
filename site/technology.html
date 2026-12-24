@@ -123,11 +123,11 @@
         <p class="muted">Known API key formats, <code>.env</code> files, SSH keys and cloud credentials are stopped when a command tries to send them to the web.</p>
         <h4>Under the hood</h4>
         <ul class="list">
-          <li>Outbound scan of web requests, uploads and similar commands. <a href="/security#open">Name lookups and raw connections are not recognised yet</a></li>
+          <li>Outbound scan of web requests, uploads and similar commands. <a href="/security#next">From v0.1.2, also name lookups, raw connections and mail</a></li>
           <li>Sending a credential file or your environment variables is blocked; reading a credential file asks</li>
           <li>Known secret formats are replaced with <code>[REDACTED:…]</code> before an approval summary goes to your phone</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: known key formats never reach the approval summary. Some password forms still can.</p>
+        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: known key formats never reach the approval summary. From v0.1.2 passwords in commands are removed too.</p>
       </div>
       <div class="card">
         <h3>MCP tools are pinned</h3>
@@ -148,7 +148,7 @@
           <li>Reads the amount and currency from the tool call</li>
           <li>Daily totals kept on the laptop</li>
           <li>Limits from the web apply together with your local ones</li>
-          <li>Not a safety control yet: the audit found <a href="/security#open">ways past the limits</a></li>
+          <li>The audit found ways past the limits in v0.1.1. <a href="/security#next">v0.1.2 closes them</a></li>
         </ul>
         <p class="muted">An example <code>limits.json</code>. Stripe sends amounts in cents, so <code>minor_units</code> tells Costorah to divide by 100.</p>
         <pre class="code" tabindex="0"><code>{ "limits": [ { "tool": "mcp__stripe__*",
@@ -187,7 +187,7 @@
         <h4>Under the hood</h4>
         <ul class="list">
           <li>SQLite log on your laptop, each entry chained to the last with SHA-256, and its text protected with HMAC-SHA256</li>
-          <li>Checkpoints every 32 entries, signed with your laptop's Ed25519 key. Changes to the newest entries, or with the checkpoint file deleted, can go unnoticed</li>
+          <li>Checkpoints every 32 entries, signed with your laptop's Ed25519 key. From v0.1.2 every entry also has its own seal, and a shortened log is noticed</li>
           <li><code>aineb-agent audit verify</code> checks the whole chain</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: every decision lands in a log that verifies.</p>
