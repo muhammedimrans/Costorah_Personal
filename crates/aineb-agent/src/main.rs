@@ -317,7 +317,7 @@ fn main() {
                         die(&format!("version {} is out; this copy is managed by {how}", m.version));
                     }
                     update::install(&m, &exe).unwrap_or_else(|e| die(&e));
-                    println!("Installed version {}. Restart the service (`aineb-agent service install` does it, or log out and in).", m.version);
+                    println!("Installed version {}. The old version keeps deciding until the service restarts: run `aineb-agent service install`, or restart this computer.", m.version);
                     if apparmor::system_copy().is_some() {
                         println!("The hard lock's root-owned copy is still the old version: run `aineb-agent hardlock enable` to update it (asks for your password).");
                     }
