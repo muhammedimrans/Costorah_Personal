@@ -33,11 +33,13 @@ pub struct Assessment {
     pub outbound: bool,
     /// the command names a package, image or repository to another server (`names_out.rs`)
     pub names_out: bool,
+    /// ... and one of those names is worked out while the command runs
+    pub made_up_name: bool,
 }
 
 impl Assessment {
     fn new(effect: Effect, target: String) -> Self {
-        Assessment { effect, verdict: Verdict::Allow, reasons: vec![], target, sensitive_read: false, outbound: false, names_out: false }
+        Assessment { effect, verdict: Verdict::Allow, reasons: vec![], target, sensitive_read: false, outbound: false, names_out: false, made_up_name: false }
     }
     pub(crate) fn raise(&mut self, v: Verdict, why: impl Into<String>) {
         if v > self.verdict {
@@ -57,9 +59,10 @@ impl Assessment {
 fn rank(e: Effect) -> u8 {
     match e {
         Effect::Read => 0,
-        Effect::WriteReversible => 1,
-        Effect::WriteIrreversible => 2,
-        Effect::Money => 3,
+        Effect::WriteLocal => 1,
+        Effect::WriteReversible => 2,
+        Effect::WriteIrreversible => 3,
+        Effect::Money => 4,
     }
 }
 
@@ -773,13 +776,40 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
     } else if mentions_cred {
         a.raise(Verdict::Ask, "reads a credential file (SSH key, cloud credentials)");
     }
-    if crate::names_out::read(cmd, cwd).sends {
+    let named = crate::names_out::read(cmd, cwd);
+    if named.sends {
         a.names_out = true;
+        a.made_up_name = named.made_up;
         if !a.outbound {
             outbound_dlp(&mut a, cmd);
         }
     }
     a
+}
+
+/// Does this text, a script say, hold something that sends data to another computer?
+pub fn sends_somewhere(text: &str) -> bool {
+    let hosts = crate::egress::hosts_in_text(text);
+    rules().outbound.is_match(text) && (hosts.is_empty() || !hosts.iter().all(|h| crate::egress::this_computer(h)))
+}
+
+/// The script files a shell command starts: `python3 send.py`, `./deploy.sh`, `node tools/x.js`.
+pub fn scripts_run(cmd: &str, cwd: &str) -> Vec<String> {
+    const RUNS: &[&str] = &["python", "node", "bun", "deno", "tsx", "ts-node", "ruby", "perl", "php", "bash", "sh", "zsh", "dash", "fish", "source", ".", "pwsh", "powershell", "lua", "Rscript", "osascript"];
+    let mut out = vec![];
+    for words in shell_words(cmd) {
+        for (i, w) in words.iter().enumerate() {
+            let name = w.rsplit('/').next().unwrap_or(w).trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+            let name = if w == "." { "." } else { name };
+            if RUNS.contains(&name) {
+                // the first word after it that is a file; the rest are the script's own arguments
+                out.extend(words[i + 1..].iter().filter(|w| !w.starts_with('-')).filter_map(|w| resolve(w, cwd)).find(|f| std::path::Path::new(f).is_file()));
+            } else if w.contains('/') && words[..i].iter().all(|b| b.contains('=') || matches!(b.as_str(), "nohup" | "time" | "env" | "exec")) {
+                out.extend(resolve(w, cwd).filter(|f| std::path::Path::new(f).is_file()));
+            }
+        }
+    }
+    out
 }
 
 /// Does every command in this line that can send data out name only addresses on this computer? `curl localhost:3000`
@@ -937,6 +967,7 @@ fn generic_checks(a: &mut Assessment, tool: &str, input: &Value, p: &Protected, 
         a.sensitive_read |= b.sensitive_read;
         a.outbound |= b.outbound;
         a.names_out |= b.names_out;
+        a.made_up_name |= b.made_up_name;
         for why in b.reasons {
             a.raise(b.verdict, why);
         }

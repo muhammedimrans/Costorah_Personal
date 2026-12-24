@@ -124,6 +124,8 @@ pub struct Service {
     dashboard_seen: AtomicU64,
     /// files that an agent filled from a file with credentials (`cat .env > notes.txt`): they count as such too
     secret_files: Mutex<Vec<String>>,
+    /// keys that agents were shown (keys.rs): here only, never written anywhere
+    keys: Mutex<Vec<crate::keys::Key>>,
     /// saved conversations could not be read: until then (unix time) every conversation counts as having read outside
     /// content
     careful_until: AtomicU64,
@@ -185,6 +187,11 @@ pub fn box_route_allowed(method: &str, path: &str) -> bool {
     }
 }
 
+/// Tools that read or change files here and send nothing.
+fn a_file_tool(tool: &str) -> bool {
+    matches!(tool, "Read" | "NotebookRead" | "Grep" | "Glob" | "LS" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit")
+}
+
 impl Service {
     pub fn open(dir: PathBuf, cfg: Config) -> Result<Service, String> {
         let keys = Keys::load_or_create(&dir)?;
@@ -222,6 +229,7 @@ impl Service {
             dashboard_seen: AtomicU64::new(0),
             approvers_noted: Mutex::new(Vec::new()),
             secret_files: Mutex::new(vec![]),
+            keys: Mutex::new(vec![]),
             careful_until: AtomicU64::new(0),
             problems: Mutex::new(vec![]),
         };
@@ -594,7 +602,10 @@ impl Service {
         let shell = policy::shell_input(tool, &tool_input);
         let subject = policy::subject(tool, &tool_input);
         let egress = crate::egress::load(&self.dir);
+        let mut keys = if a_file_tool(tool) { vec![] } else { crate::keys::around(cwd) };
+        keys.extend(self.keys.lock().unwrap().iter().cloned());
         let context = judge::Context {
+            keys: &keys,
             protected: &self.protected,
             egress: &egress,
             seen: crate::egress::Seen { outside: seen.untrusted_seen, secrets: seen.sensitive_seen || from_secrets },
@@ -604,6 +615,7 @@ impl Service {
         };
         let judged = judge::judge(tool, &tool_input, &context);
         let mut a = judged.a;
+        a.target = crate::keys::hidden(&a.target, &keys);
         if a.sensitive_read || from_secrets {
             if let Some(cmd) = shell.as_ref().or((tool == "Bash" || tool == "PowerShell").then_some(&tool_input)).and_then(|i| i["command"].as_str()) {
                 self.remember_secret_files(policy::written_files(cmd, cwd));
@@ -688,7 +700,7 @@ impl Service {
         let tool_input = input.get("tool_input").cloned().unwrap_or(Value::Null);
         let sess = session_key(agent, session_id);
         let text = judge::response_text(input);
-        let judge::Observed { a, outside: untrusted, secrets, injection } = judge::observe(self.cfg.mcp_untrusted, &self.protected, input);
+        let judge::Observed { mut a, outside: untrusted, secrets, injection } = judge::observe(self.cfg.mcp_untrusted, &self.protected, input);
         let cwd = input.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
         let named = policy::named_files(tool, &tool_input, cwd);
         let from_secrets = {
@@ -711,6 +723,22 @@ impl Service {
             if let Some((amt, cur)) = self.spend.record(agent, tool, &tool_input) {
                 self.audit_plain(&sess_label(&sess), "spent", "recorded", &format!("{tool} {amt:.2} {cur} (today: {:.2} {cur})", self.spend.spent_today(&cur)));
             }
+        }
+        if sensitive {
+            let found = crate::keys::find_in(input.get("tool_response").unwrap_or(&Value::String(text.clone())));
+            let mut l = self.keys.lock().unwrap();
+            for k in found {
+                if !l.contains(&k) {
+                    l.push(k);
+                }
+            }
+            let over = l.len().saturating_sub(crate::keys::MOST);
+            l.drain(..over);
+        }
+        if !a_file_tool(tool) {
+            let mut keys = crate::keys::around(cwd);
+            keys.extend(self.keys.lock().unwrap().iter().cloned());
+            a.target = crate::keys::hidden(&a.target, &keys);
         }
         if untrusted || sensitive {
             self.engine.on_tool_response(sess, untrusted, sensitive, now());

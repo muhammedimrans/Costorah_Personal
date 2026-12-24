@@ -94,7 +94,7 @@ pub fn refused_anyway(call: &Value) -> Option<String> {
     let protected = policy::Protected { state_dir: dir.to_string_lossy().into_owned() };
     let user = RuleFile::new(&dir).current().0;
     let web = RuleFile::at(dir.join("cloud-rules.json"), "web rule").current().0;
-    let c = judge::Context { protected: &protected, egress: &crate::egress::load(&dir), seen: Default::default(), user: &user, web: &web, cwd: call["cwd"].as_str().unwrap_or("") };
+    let c = judge::Context { protected: &protected, egress: &crate::egress::load(&dir), seen: Default::default(), user: &user, web: &web, cwd: call["cwd"].as_str().unwrap_or(""), keys: &crate::keys::around(call["cwd"].as_str().unwrap_or("")) };
     let a = judge::judge(tool, input, &c).a;
     if a.verdict != Verdict::Deny {
         return None;

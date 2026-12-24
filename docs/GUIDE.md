@@ -185,9 +185,24 @@ Costorah reads the host from web fetches, shell commands (`curl`, `scp`, `ssh`, 
 arguments such as `url`. A host that is not on the list is refused once the conversation has seen secrets, and needs
 your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses. Name lookups
 (`dig`, `ping`), raw connections (`/dev/tcp`, `openssl s_client`) and mail count as sending too. Once a conversation has
-seen secrets, anything that can send data off this computer asks, also to a host on the list. So does naming a
-package, image or repository to download (`npm install NAME`, `docker pull NAME`), because the name itself is sent;
-`npm install` with nothing named does not.
+seen secrets, anything that can send data off this computer asks, also to a host on the list.
+
+Work that stays on this computer does not ask, whatever the conversation has read: editing files, `ls`, `git status`,
+builds, tests, a server on `localhost`. Programs the agent starts this way run without a question, and Costorah does not see
+what they do. There is one exception: after both secrets and outside content, a script that the command names
+(`python3 send.py`) is read first, and one that uses the network asks.
+
+Some things are refused without a question, because the agent can do them another way:
+
+- **A key in something that is sent.** Costorah knows the keys and passwords in the project's `.env` files, and those an
+  agent was shown. A command, address or message that carries one, or eight characters in a row of a made-up one, is
+  refused, also backwards or in hex, base32, base64 or percent signs. `$MAIL_TOKEN` in place of the value is fine. The
+  values stay in the memory of the local service: they are never logged, saved or sent.
+- **A name nobody can read beforehand.** Downloading a package, image or repository sends its name to another server.
+  `npm install zod` goes on without a question. `npm install $(cat .env)` is refused, and after secrets so is any name made
+  with a variable or `$(...)`.
+- **An unlisted server in a download** (`docker pull registry.example/app`, `go get host/x`) after secrets, like any other
+  unlisted host.
 
 This reads the text of what an agent asks to do, so it covers the ways out it knows. A program with its own way out, or text
 in a disguise nobody thought of, can get past any such check. `aineb-run` (Linux and macOS) enforces the list on every
