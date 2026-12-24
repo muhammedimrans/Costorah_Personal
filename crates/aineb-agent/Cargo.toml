@@ -40,7 +40,7 @@ landlock = "0.4"
 [target.'cfg(windows)'.dependencies]
 # Win32 calls on Windows: the owner-only access list on the state folder, DPAPI for the device key, hiding the
 # service's console window (Microsoft's own bindings, MIT/Apache-2.0)
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_System_Console"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_System_Console"] }
 # the Windows hard lock: Microsoft Execution Containers (ProcessContainer, Windows 11 24H2+), MIT, no admin;
 # built without telemetry routing (.cargo/config.toml)
 mxc-sdk = "1.3"
