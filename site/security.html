@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Security · Costorah Personal</title>
-  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1, what v0.1.2 adds, and what code cannot close.">
+  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 and v0.1.2, and what code cannot close.">
   <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Security · Costorah Personal">
-  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1, what v0.1.2 adds, and what code cannot close.">
+  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 and v0.1.2, and what code cannot close.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -41,39 +41,30 @@
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · updated 24 December 2026</p>
+    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.2 · 24 December 2026</p>
     <h1>We attacked it ourselves. Then we fixed what we found.</h1>
-    <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, which fixes are in the version you can download today and which come with the next one. It was our own audit; nobody outside the project has reviewed it yet.</p>
+    <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, what we fixed and what code cannot close. It was our own audit; nobody outside the project has reviewed it yet.</p>
   </section>
 
   <section class="wrap grid g4" aria-label="The audit in numbers">
     <div class="card stat-card"><h3>Weaknesses found</h3><p class="muted">None critical, 9 high, 26 medium, 13 low and 1 note.</p><p class="big">49</p></div>
-    <div class="card lime stat-card"><h3>Fixed in the code</h3><p>All 9 high ones included. 13 are in v0.1.1, and 33 more come with v0.1.2.</p><p class="big">46</p></div>
+    <div class="card lime stat-card"><h3>Fixed in the code</h3><p>All 9 high ones included: 13 in v0.1.1 and 33 more in v0.1.2.</p><p class="big">46</p></div>
     <div class="card stat-card"><h3>Waiting for a setting</h3><p class="muted">The code is done. We still have to switch on protections in our GitHub project. (<span class="nb">CP-11</span>, <span class="nb">CP-15</span>)</p><p class="big">2</p></div>
     <div class="card stat-card"><h3>Limited, not closed</h3><p class="muted">Code alone can't close this one. <a href="#limits">See the limits</a>. (<span class="nb">CP-28</span>)</p><p class="big">1</p></div>
   </section>
 
-  <section class="wrap block">
-    <div class="card grad">
-      <h2>Today's download is v0.1.1</h2>
-      <p>It has 13 of the fixes. The other 33 are finished in the code and come with v0.1.2, which is being tested now and is not released yet. Until then, <a href="#next">the points below</a> still apply to the version you have.</p>
-    </div>
-  </section>
-
   <section class="wrap block" id="update">
     <div class="card dark">
-      <p class="eyebrow">If you have v0.1.0</p>
-      <h2>Update to v0.1.1 now</h2>
-      <p class="muted-on-dark">Version 0.1.0 came out before the audit and has none of the fixes.</p>
+      <p class="eyebrow">If you have an older version</p>
+      <h2>Update to v0.1.2 now</h2>
+      <p class="muted-on-dark">v0.1.2 has all 46 fixes. v0.1.1 has 13 of them, and v0.1.0 has none.</p>
       <ol class="list on-dark">
         <li>Run <code>aineb-agent update</code>. If you used Homebrew, run <code>brew upgrade costorah</code>. If you used a <code>.deb</code> file, install <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest">the new one</a>.</li>
-        <li><strong>Restart the service.</strong> Until you do, the old version keeps deciding. Restart the computer, or run:
-<pre class="code" tabindex="0"><code># Linux
-systemctl --user restart costorah-agent
-# macOS
-launchctl kickstart -k gui/$(id -u)/com.costorah.agent</code></pre></li>
+        <li>Check that <code>aineb-agent version</code> says 0.1.2 or later.</li>
+        <li><strong>Restart the service</strong> with <code>aineb-agent service install</code>. Until you do, the old version keeps deciding.</li>
+        <li>If you use Claude Code, run <code>aineb-agent managed-hooks enable</code> once. It asks for your password and saves the checks where <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">no project can switch them off</a>. On Windows, use a PowerShell opened as administrator.</li>
         <li>If you use the hard lock on Ubuntu, run <code>aineb-agent hardlock enable</code> again.</li>
-        <li>Check with <code>aineb-agent version</code>, which should say 0.1.1 or later, and <code>aineb-agent doctor</code>. Your rules, log and settings are kept.</li>
+        <li>Finish with <code>aineb-agent doctor</code>. Your rules, log and settings are kept.</li>
       </ol>
     </div>
   </section>
@@ -88,15 +79,15 @@ launchctl kickstart -k gui/$(id -u)/com.costorah.agent</code></pre></li>
         <table class="t3">
           <thead><tr><th scope="col">Area</th><th scope="col">What we tried</th><th scope="col">Result</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Hard-coded secrets</th><td>Gitleaks over every branch and the whole history of the code, run again for v0.1.1</td><td><span class="badge">Clean</span> 2 alerts, both made-up examples: a token in a test and a sample command in our own report. No real password or key.</td></tr>
-            <tr><th scope="row">Known vulnerabilities in dependencies</th><td>Trivy on 385 packages, plus cargo-audit and cargo-deny</td><td><span class="badge">Clean</span> Trivy found none. cargo-audit listed 3 notices; we reviewed them and accepted the risk of each.</td></tr>
-            <tr><th scope="row">Data leaks</th><td>Fake secrets, sent out every way we could think of, with a script in place of a fully misled agent</td><td><span class="badge">Fixed for v0.1.2</span> Uploads to hosts not on your list were refused after secrets were read. Name lookups, raw connections and mail got through in v0.1.1; v0.1.2 refuses them or asks you.</td></tr>
-            <tr><th scope="row">A misled or hostile agent</th><td>Real Claude Code and the real program: loosening the rules, links to protected files, search tools, project settings</td><td><span class="badge">Fixed for v0.1.2</span> 8 serious weaknesses. 7 are fixed in v0.1.1. The last one, a project that switches the checks off, closes in v0.1.2 once you allow managed hooks.</td></tr>
-            <tr><th scope="row">MCP servers</th><td>Changed tools, broken messages and batches from a hostile server</td><td><span class="badge">Fixed for v0.1.2</span> Changed and hidden tools are caught. v0.1.2 also checks server instructions, resources and prompts.</td></tr>
-            <tr><th scope="row">Hard lock (Linux)</th><td>Reading hidden keys, direct network access, breaking out, changing Costorah from inside</td><td><span class="badge">Fixed for v0.1.2</span> Every escape we tried was refused. v0.1.2 also hides many more logins and refuses private network addresses.</td></tr>
+            <tr><th scope="row">Hard-coded secrets</th><td>Gitleaks over every branch and the whole history of the code, run again for v0.1.2</td><td><span class="badge">Clean</span> 3 alerts, all made-up examples: a token in a test, and a sample command in our own report and in a code comment. No real password or key.</td></tr>
+            <tr><th scope="row">Known vulnerabilities in dependencies</th><td>Trivy on 330 packages, plus cargo-audit and cargo-deny, run again for v0.1.2</td><td><span class="badge">Clean</span> Trivy found none. cargo-audit lists 2 notices: a bug in a part our builds do not use, and a package that is no longer maintained. We reviewed both and accepted the risk.</td></tr>
+            <tr><th scope="row">Data leaks</th><td>Fake secrets, sent out every way we could think of, with a script in place of a fully misled agent</td><td><span class="badge">Fixed</span> Uploads to hosts not on your list were refused after secrets were read. Name lookups, raw connections and mail got through until v0.1.2, which refuses them or asks you.</td></tr>
+            <tr><th scope="row">A misled or hostile agent</th><td>Real Claude Code and the real program: loosening the rules, links to protected files, search tools, project settings</td><td><span class="badge">Fixed</span> 8 serious weaknesses, all fixed. For one, a project that switches the checks off, you also need to turn on <a href="#update">managed hooks</a> once.</td></tr>
+            <tr><th scope="row">MCP servers</th><td>Changed tools, broken messages and batches from a hostile server</td><td><span class="badge">Fixed</span> Changed and hidden tools are caught. v0.1.2 also checks server instructions, resources and prompts.</td></tr>
+            <tr><th scope="row">Hard lock (Linux)</th><td>Reading hidden keys, direct network access, breaking out, changing Costorah from inside</td><td><span class="badge">Fixed</span> Every escape we tried was refused. v0.1.2 also hides many more logins and refuses private network addresses.</td></tr>
             <tr><th scope="row">Phone approvals and signatures</th><td>Forged, changed and replayed approvals, and a stand-in for a broken-into server</td><td><span class="badge warn">Limit remains</span> Every forged, changed or replayed approval was refused, and a serious weakness with new passkeys is fixed. A broken-into server could still show you the wrong text.</td></tr>
-            <tr><th scope="row">Accounts and server</th><td>A local copy of the server: other people's accounts, SQL injection, cross-site requests, and an OWASP ZAP scan</td><td><span class="badge">Fixed for v0.1.2</span> No way into another account and no SQL injection found. Three ways to lock people out are fixed. The ways we found to freeze the server are closed in v0.1.2.</td></tr>
-            <tr><th scope="row">When things break</th><td>Service stopped, frozen or crashed, disk full, damaged files</td><td><span class="badge">Fixed for v0.1.2</span> Since v0.1.1, blocks and the kill switch hold with the service stopped, and the kill switch works on a full disk. v0.1.2 also keeps your rules when a settings file is damaged.</td></tr>
+            <tr><th scope="row">Accounts and server</th><td>A local copy of the server: other people's accounts, SQL injection, cross-site requests, and an OWASP ZAP scan</td><td><span class="badge">Fixed</span> No way into another account and no SQL injection found. Three ways to lock people out are fixed. The ways we found to freeze the server are closed in v0.1.2 of the server.</td></tr>
+            <tr><th scope="row">When things break</th><td>Service stopped, frozen or crashed, disk full, damaged files</td><td><span class="badge">Fixed</span> Since v0.1.1, blocks and the kill switch hold with the service stopped, and the kill switch works on a full disk. v0.1.2 also keeps your rules when a settings file is damaged.</td></tr>
             <tr><th scope="row">Odd input</th><td>13.5 million automatic fuzzing runs</td><td><span class="badge">Clean</span> No crash. It was a short run, not proof.</td></tr>
             <tr><th scope="row">This website</th><td>Page source and links, checked on every change</td><td><span class="badge">Clean</span> No scripts, no trackers, no forms and no secrets in the pages.</td></tr>
           </tbody>
@@ -106,14 +97,14 @@ launchctl kickstart -k gui/$(id -u)/com.costorah.agent</code></pre></li>
   </section>
 
   <section class="wrap block-title">
-    <h2 class="section-title">The same attacks on both downloads</h2>
-    <p class="muted">We ran these against the published Linux programs, the files people really download.</p>
+    <h2 class="section-title">The same attacks on every version</h2>
+    <p class="muted">We ran these against the published Linux programs, the files people really download. "Let through" means Costorah had no objection; your agent's own prompt could still ask.</p>
   </section>
   <section class="wrap block">
     <div class="card">
-      <div class="table-wrap" role="region" aria-label="Attacks on v0.1.0 and v0.1.1" tabindex="0">
+      <div class="table-wrap" role="region" aria-label="Attacks on v0.1.0, and on v0.1.1 and v0.1.2" tabindex="0">
         <table class="versions">
-          <thead><tr><th scope="col">Attack</th><th scope="col">v0.1.0</th><th scope="col" class="hl">v0.1.1</th></tr></thead>
+          <thead><tr><th scope="col">Attack</th><th scope="col">v0.1.0</th><th scope="col" class="hl">v0.1.1 and v0.1.2</th></tr></thead>
           <tbody>
             <tr><th scope="row">The agent switches off host checks <span class="small muted">CP-01</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
             <tr><th scope="row">An MCP tool rewrites your rules <span class="small muted">CP-03</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
@@ -122,6 +113,25 @@ launchctl kickstart -k gui/$(id -u)/com.costorah.agent</code></pre></li>
             <tr><th scope="row">A project redirects the checks to another program <span class="small muted">CP-18</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
             <tr><th scope="row">A broken message carries a blocked command (Cursor) <span class="small muted">CP-43</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
             <tr><th scope="row">The same with Gemini CLI <span class="small muted">CP-43</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap block">
+    <div class="card">
+      <div class="table-wrap" role="region" aria-label="Attacks on v0.1.1 and v0.1.2" tabindex="0">
+        <table class="versions">
+          <thead><tr><th scope="col">Attack</th><th scope="col">v0.1.1</th><th scope="col" class="hl">v0.1.2</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">A name lookup carries data out after secrets were read <span class="small muted">CP-19</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+            <tr><th scope="row">A password is sent in a chat message through an MCP tool <span class="small muted">CP-20</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
+            <tr><th scope="row">The agent replaces Costorah's own program <span class="small muted">CP-12</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+            <tr><th scope="row">A payment hides a bigger amount than your limit <span class="small muted">CP-09</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
+            <tr><th scope="row">A dangerous command is chained after one you always allow <span class="small muted">CP-31</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
+            <tr><th scope="row">A password typed in <code>curl -u</code> <span class="small muted">CP-23</span></th><td><span class="badge bad">Stays in the log</span></td><td><span class="badge">Removed</span></td></tr>
+            <tr><th scope="row">The newest log entries and the checkpoints are deleted <span class="small muted">CP-32</span></th><td><span class="badge bad">Not noticed</span></td><td><span class="badge">Noticed</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -162,30 +172,30 @@ launchctl kickstart -k gui/$(id -u)/com.costorah.agent</code></pre></li>
     </div>
   </section>
 
-  <section class="wrap block-title" id="next">
-    <h2 class="section-title">Coming with v0.1.2</h2>
-    <p class="muted">33 more fixes. These are the ones you will notice. We repeated the attacks behind them on Linux, on v0.1.1 and on the new version. The <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/VULNERABILITY_REGISTER.md">full list</a> has every finding with its status.</p>
+  <section class="wrap block-title" id="new">
+    <h2 class="section-title">Fixed in v0.1.2</h2>
+    <p class="muted">33 more fixes. These are the ones you will notice. The <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/VULNERABILITY_REGISTER.md">full list</a> has every finding with its status.</p>
   </section>
   <section class="wrap grid g3">
-    <div class="card"><h3>Projects that switch hooks off</h3><p class="muted">In v0.1.1, <code>claude -p</code> in a folder Claude Code does not know can run without Costorah. In v0.1.2, <code>aineb-agent managed-hooks enable</code> saves the hooks where no project can switch them off. It asks for your password. (<span class="nb">CP-02</span>)</p></div>
-    <div class="card"><h3>Other ways out for data</h3><p class="muted">v0.1.1 misses name lookups, raw connections and mail. v0.1.2 counts them as sending. (<span class="nb">CP-19</span>)</p></div>
-    <div class="card"><h3>After an agent reads secrets</h3><p class="muted">In v0.1.1, quiet instructions in a file could get data sent to a host you allow. In v0.1.2, everything that can send data off your computer asks you first. (<span class="nb">CP-20</span>)</p></div>
-    <div class="card"><h3>Spending limits</h3><p class="muted">In v0.1.1 some payments can get past a limit. In v0.1.2 unclear amounts ask you, payments at the same moment count together, and your own "ask me" rule always wins. (<span class="nb">CP-09</span>, <span class="nb">CP-29</span>, <span class="nb">CP-30</span>, <span class="nb">CP-47</span>)</p></div>
-    <div class="card"><h3>Passwords in commands</h3><p class="muted">In v0.1.1 a password typed as <code>curl -u name:password</code> can stay in the log and in phone questions. v0.1.2 removes it from both. (<span class="nb">CP-23</span>)</p></div>
-    <div class="card"><h3>"Always allow"</h3><p class="muted">In v0.1.1 it also covers commands chained after the one you allowed. In v0.1.2 it covers only the command it names. (<span class="nb">CP-31</span>)</p></div>
-    <div class="card"><h3>The activity log</h3><p class="muted">In v0.1.1 a change can go unnoticed when the checkpoint file is deleted. In v0.1.2 every record has its own seal, and a shortened log is noticed too. (<span class="nb">CP-32</span>)</p></div>
-    <div class="card"><h3>Damaged settings</h3><p class="muted">v0.1.1 can start without your rules when their file is damaged. v0.1.2 uses the last good copy, or asks about every call until you repair it. (<span class="nb">CP-48</span>)</p></div>
-    <div class="card"><h3>The hard lock</h3><p class="muted">v0.1.2 hides about 100 places where logins are kept, passes on only the usual environment variables and refuses private network addresses. (<span class="nb">CP-21</span>, <span class="nb">CP-25</span>, <span class="nb">CP-26</span>)</p></div>
+    <div class="card"><h3>Projects that switch hooks off</h3><p class="muted"><code>claude -p</code> in a folder Claude Code did not know could run without Costorah. <code>aineb-agent managed-hooks enable</code> now saves the hooks where no project can switch them off. (<span class="nb">CP-02</span>)</p></div>
+    <div class="card"><h3>Other ways out for data</h3><p class="muted">Name lookups, raw connections and mail now count as sending. (<span class="nb">CP-19</span>)</p></div>
+    <div class="card"><h3>After an agent reads secrets</h3><p class="muted">Everything that can send data off your computer now asks you first, also to a host on your list. (<span class="nb">CP-20</span>)</p></div>
+    <div class="card"><h3>Spending limits</h3><p class="muted">Unclear amounts now ask you, payments at the same moment count together, and your own "ask me" rule always wins. (<span class="nb">CP-09</span>, <span class="nb">CP-29</span>, <span class="nb">CP-30</span>, <span class="nb">CP-47</span>)</p></div>
+    <div class="card"><h3>Passwords in commands</h3><p class="muted">A password typed as <code>curl -u name:password</code> is now removed from the log and from phone questions. (<span class="nb">CP-23</span>)</p></div>
+    <div class="card"><h3>"Always allow"</h3><p class="muted">It now covers only the command it names, not commands chained after it. (<span class="nb">CP-31</span>)</p></div>
+    <div class="card"><h3>The activity log</h3><p class="muted">Every record now has its own seal, and a shortened log is noticed. (<span class="nb">CP-32</span>)</p></div>
+    <div class="card"><h3>Damaged settings</h3><p class="muted">Costorah now uses the last good copy, or asks about every call until you repair the file. (<span class="nb">CP-48</span>)</p></div>
+    <div class="card"><h3>The hard lock</h3><p class="muted">It now hides about 100 places where logins are kept, passes on only the usual environment variables and refuses private network addresses. (<span class="nb">CP-21</span>, <span class="nb">CP-25</span>, <span class="nb">CP-26</span>)</p></div>
   </section>
 
   <section class="wrap block-title" id="limits">
     <h2 class="section-title">What code can't fully close</h2>
-    <p class="muted">These stay true in v0.1.2 as well.</p>
+    <p class="muted">These stay true in v0.1.2, the current version.</p>
   </section>
   <section class="wrap grid g4">
     <div class="card"><h3>New disguises</h3><p class="muted">The checks know many tricks, but never all of them. The hard lock is the stronger control.</p></div>
     <div class="card"><h3>Hosts you allow</h3><p class="muted">A host on your allowed list can receive uploads, also from inside the hard lock. Keep the list short.</p></div>
-    <div class="card"><h3>A broken-into server</h3><p class="muted">It can't sign for you, but it could show you one action and have you sign another. Approve risky steps on the laptop. From v0.1.2, <code>"phone_risky_calls": false</code> in <code>config.json</code> keeps them there. (<span class="nb">CP-28</span>)</p></div>
+    <div class="card"><h3>A broken-into server</h3><p class="muted">It can't sign for you, but it could show you one action and have you sign another. Approve risky steps on the laptop. <code>"phone_risky_calls": false</code> in <code>config.json</code> keeps them there. (<span class="nb">CP-28</span>)</p></div>
     <div class="card"><h3>Programs that run as you</h3><p class="muted">A program outside the hard lock can reach every file you can reach, the key of the activity log included.</p></div>
   </section>
 
@@ -195,14 +205,14 @@ launchctl kickstart -k gui/$(id -u)/com.costorah.agent</code></pre></li>
       <ul class="list">
         <li>Start your agent with <code>aineb-run claude</code> for work that matters</li>
         <li>Keep production passwords and keys off the computer you test on</li>
-        <li>Don't connect real payment tools to v0.1.1</li>
-        <li>Install <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/v0.1.1/docs/GUIDE.md#when-a-project-switches-hooks-off">managed hooks</a> if you use <code>claude -p</code></li>
+        <li>Use test keys for payment tools first; we have not tried real payments</li>
+        <li>Turn on <a href="#update">managed hooks</a> once if you use Claude Code</li>
       </ul>
     </div>
     <div class="card">
       <h2>What we have not tested</h2>
       <ul class="list">
-        <li>Real Macs and Windows PCs: only automatic tests ran there. Tests by hand on a Mac are under way</li>
+        <li>Real Macs and Windows PCs: only automatic tests ran there</li>
         <li>Live sessions with Cursor, Codex CLI and OpenCode</li>
         <li>The live server at app.costorah.com; we attacked a local copy</li>
         <li>Real phones, real payments through Stripe, and heavy load</li>

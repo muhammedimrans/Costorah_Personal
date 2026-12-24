@@ -10,7 +10,7 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/how-it-works.html` | How it works (`/how-it-works`): the hook, the four checks, failures, limits |
 | `site/technology.html` | Technology (`/technology`): each part in plain words, what it is built on, the test behind it |
 | `site/follow-a-session.html` | Follow a session (`/follow-a-session`): seven steps of a made-up session, switched with radio buttons and CSS, no JavaScript |
-| `site/security.html` | Security (`/security`): what the audit tested, what is fixed, what is open, how to update |
+| `site/security.html` | Security (`/security`): what the audit tested, what is fixed in which version, what code cannot close, how to update |
 | `site/install.html` | Install (`/install`): laptop, phone, running your own cloud |
 | `site/docs.html` | Docs (`/docs`): guides on GitHub, commands, answers, words, tests, questions |
 | `site/login.html` | Log in (`/login`): sends visitors on to `app.costorah.com` |
@@ -78,8 +78,7 @@ quoted on Follow a session and How it works are copied from `crates/aineb-agent/
 `mcpproxy.rs`, and the test counts from `corpus_tests.rs` (89 / 27 / 16). When a feature, a message or a test count
 changes, update the pages in the same pull request.
 
-The pages say which fixes are in v0.1.1 and which come with v0.1.2: when v0.1.2 is published, search `site/` and the README for
-`0.1.1` and `0.1.2`.
+With every new version, search `site/` and the README for the old version number (now `0.1.2`).
 
 With every release, or when an audit finding is fixed, also check: the version on Home, Install, Docs and Security; the numbers
 and lists on Security, Home and Docs (they come from `security/PRE_BETA_SECURITY_AUDIT.md`); and the README's Security and Update

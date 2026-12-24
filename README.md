@@ -20,8 +20,8 @@
 </p>
 
 > [!IMPORTANT]
-> **The current version is v0.1.1, a security update.** Version 0.1.0 has none of its fixes. If `aineb-agent version`
-> says 0.1.0, [update now](#-update).
+> **The current version is v0.1.2, a security update.** Older versions miss important fixes. If `aineb-agent version`
+> says 0.1.0 or 0.1.1, [update now](#-update).
 
 > [!NOTE]
 > **Early release.** It is tested end to end on Linux with Claude Code. The macOS and Windows builds pass
@@ -80,11 +80,11 @@ When Costorah has no objection, your agent's own permission prompts stay in char
 | The worry | What Costorah does |
 |---|---|
 | 💥 The agent runs something destructive (`rm -rf ~`, a force push, dropping a database) | Blocks the worst outright and asks you about the rest |
-| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files in web requests and uploads ([v0.1.2 covers more ways out](#-security)) |
+| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files in web requests, uploads, name lookups, raw connections and mail |
 | 🕵️ A web page or tool output hijacks it (prompt injection) | Marks the session; from then on risky actions need your OK |
-| 💳 It spends money | Payment APIs and money-moving MCP tools need your OK. You can set limits; wait for v0.1.2 before you rely on them |
+| 💳 It spends money | Payment APIs and money-moving MCP tools need your OK. You can set limits, and unclear amounts ask you |
 | 🔌 An MCP server changes a tool after you trusted it | The changed tool is held back until you approve it |
-| 🌐 It sends data to a site you never use | Once it has read outside content, hosts not on your allowed list need your OK; once it has seen secrets, they are refused |
+| 🌐 It sends data to a site you never use | Once it has read outside content, hosts not on your allowed list need your OK; once it has seen secrets, they are refused, and the hosts on your list ask too |
 | 🪤 Something goes after your credentials | Optional decoy keys ("canaries"): if an agent sends one anywhere, that conversation is stopped |
 | 📜 "What did it do while I was away?" | A signed, hash-chained log in plain words; `aineb-agent audit verify` checks it |
 | 🛑 "Stop it now" | The kill switch, from the terminal, the dashboard, or your phone |
@@ -115,8 +115,8 @@ beta, sign-up may ask for an invite code). You sign in with a **passkey**, so th
 
 Costorah is **local-first**. The decision is made by the `aineb-agent` service on your own machine, which only
 listens on your own computer (127.0.0.1). Everything works without an account. Rules you set on the web are signed by
-the cloud, checked on the laptop, and can never lift a block or a question. Spending limits set on the web are the
-exception: a payment inside a limit goes through without a question.
+the cloud, checked on the laptop, and can never lift a block or a question. Spending limits set on the web can only make
+things stricter.
 
 ## 🚀 Install
 
@@ -156,15 +156,16 @@ npx costorah
 ### 🔄 Update
 
 ```sh
-aineb-agent update                              # Homebrew: brew upgrade costorah · .deb: install the new file
-systemctl --user restart costorah-agent         # Linux
-launchctl kickstart -k gui/$(id -u)/com.costorah.agent   # macOS
-aineb-agent version                             # should say 0.1.1 or later
+aineb-agent update                 # Homebrew: brew upgrade costorah · .deb: install the new file
+aineb-agent version                # should say 0.1.2 or later
+aineb-agent service install        # restarts the service
+aineb-agent managed-hooks enable   # Claude Code, once: no project can switch the checks off (asks for your password)
+aineb-agent doctor                 # is everything set up right?
 ```
 
-**Restart the service, or the old version keeps deciding.** On Windows, or if you are not sure, restart the computer. If
-you use `aineb-agent hardlock enable`, run it again. Your rules, log and settings are kept. What changed is in the
-[v0.1.1 release notes](docs/releases/v0.1.1.md).
+**Restart the service, or the old version keeps deciding.** On Windows, run `managed-hooks enable` in a PowerShell opened
+as administrator. If you use `aineb-agent hardlock enable`, run it again. Your rules, log and settings are kept. What changed is in the
+[v0.1.2 release notes](docs/releases/v0.1.2.md).
 
 Prefer to build it yourself? With Rust installed: `cargo build --release`, then `./target/release/aineb-agent setup`.
 The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
@@ -222,19 +223,14 @@ has reviewed it yet.
 
 | What we tested | Result |
 |---|---|
-| **Hard-coded secrets** (Gitleaks, all branches and history) | No real one. 2 alerts, both made-up examples |
-| **Vulnerable dependencies** (Trivy, cargo-audit, cargo-deny) | Trivy found none; 3 cargo-audit notices reviewed and accepted |
-| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and mail count as sending from v0.1.2 |
-| **Misled agents and hostile projects** | Changing the rules, reaching protected files, stealing saved keys and redirecting the checks are stopped. From v0.1.2, managed hooks stop a project from switching the checks off |
-| **Hard lock** (Linux) | Every escape tried was refused. v0.1.2 hides many more logins inside |
+| **Hard-coded secrets** (Gitleaks, all branches and history) | No real one. 3 alerts, all made-up examples |
+| **Vulnerable dependencies** (Trivy, cargo-audit, cargo-deny) | Trivy found none; 2 cargo-audit notices reviewed and accepted |
+| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and mail count as sending |
+| **Misled agents and hostile projects** | Changing the rules, reaching protected files, stealing saved keys and redirecting the checks are stopped. Managed hooks stop a project from switching the checks off |
+| **Hard lock** (Linux) | Every escape tried was refused. About 100 places where logins are kept are hidden inside |
 | **Approvals and signatures** | Forged, changed and replayed ones were refused |
 | **Server** (a local copy, with OWASP ZAP) | No way into another account and no SQL injection found |
-| **The published v0.1.1 for Linux** | Stops the 7 attacks that v0.1.0 let through |
-
-**Good to know:** v0.1.1 is today's download. The next version, v0.1.2, is being tested and closes the rest of what the audit
-found, as far as code can ([release notes](docs/releases/v0.1.2.md)). Until it is out, spending limits can be passed, passwords in
-commands can stay in the log, and `claude -p` in a folder Claude Code does not know can run without Costorah unless you save
-[managed hooks](https://github.com/muhammedimrans/Costorah_Personal/blob/v0.1.1/docs/GUIDE.md#when-a-project-switches-hooks-off).
+| **The published v0.1.2 for Linux** | Refuses or asks about every attack repeated from the audit |
 
 **What code cannot close:** text checks never know every disguise, a host you allow can receive uploads, a broken-into server
 could show you the wrong text on your phone, and a program that runs as you can reach your files. For work that matters, use
@@ -290,7 +286,7 @@ Better to know the limits up front:
 ## 💬 Help shape the beta
 
 Costorah Personal is new, and your feedback makes it better. When it asks about something it didn't need to, run
-`aineb-agent false-alarm last`. Something broken? From v0.1.2, `aineb-agent feedback` makes a report without your
+`aineb-agent false-alarm last`. Something broken? `aineb-agent feedback` makes a report without your
 project names, and opens the form if you want. You read it and send it yourself; Costorah never does. Bugs and ideas
 are welcome as
 [GitHub issues](https://github.com/muhammedimrans/Costorah_Personal/issues/new/choose).

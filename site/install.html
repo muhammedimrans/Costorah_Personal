@@ -83,7 +83,7 @@
           Or anywhere, if you have Node.js 18 or later:
 <pre class="code" tabindex="0"><code>npx costorah</code></pre>
           Setup finds Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
-        <li><strong>Check the version.</strong> It should say 0.1.1 or later. Version 0.1.0 misses important security fixes; if you have it, <a href="/security#update">update it</a>.
+        <li><strong>Check the version.</strong> It should say 0.1.2 or later. Older versions miss important security fixes; if you have one, <a href="/security#update">update it</a>.
 <pre class="code" tabindex="0"><code>aineb-agent version</code></pre></li>
         <li><strong>Using Codex CLI?</strong> Codex runs a new hook only after you trust it: open Codex, type <code>/hooks</code> and trust Costorah's two hooks. Gemini CLI needs version 0.26 or later; OpenCode loads Costorah's plugin when it starts. Codex, Gemini CLI and OpenCode can't ask you in their own window, so a call Costorah would ask about waits for your phone or the dashboard and is refused if nobody answers.
 <pre class="code" tabindex="0"><code>aineb-agent install codex      # or: gemini, opencode</code></pre></li>
@@ -171,7 +171,7 @@ COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
     <div class="card"><h3>Check the record</h3><p class="muted"><code>aineb-agent audit verify</code> checks every entry and signature in the log.</p></div>
     <div class="card"><h3>It asked for nothing</h3><p class="muted"><code>aineb-agent false-alarm last</code> marks the last question as not needed. It stays on your laptop.</p></div>
     <div class="card"><h3>A tool changed</h3><p class="muted"><code>aineb-agent mcp pins</code> shows changed MCP tools; <code>mcp approve SERVER TOOL</code> accepts the change.</p></div>
-    <div class="card"><h3>Updates</h3><p class="muted"><code>aineb-agent update</code> installs the newest signed release; add <code>--check</code> to only look. Then <a href="/security#update">restart the service</a>, or the old version keeps deciding.</p></div>
+    <div class="card"><h3>Updates</h3><p class="muted"><code>aineb-agent update</code> installs the newest signed release; add <code>--check</code> to only look. Then <a href="/security#update">restart the service</a> with <code>aineb-agent service install</code>, or the old version keeps deciding.</p></div>
   </section>
   <section class="wrap grid g2">
     <div class="card lime"><h3>For work that matters, use the hard lock</h3><p><code>aineb-run claude</code> starts the agent in a box made by the operating system. Its only way out is Costorah's proxy to your allowed hosts. Linux and macOS; on Windows it needs Windows 11 24H2 or later. On Ubuntu 23.10 and later, run <code>aineb-agent hardlock enable</code> once.</p></div>

@@ -94,14 +94,14 @@
           <li><p>Built-in blocks</p><p>Deleting your home folder, formatting a disk, sending a credential file or an API key over the network.</p></li>
           <li><p>Built-in asks</p><p>Force pushes, <code>git reset --hard</code>, <code>sudo</code>, publishing a package, running a script straight from the internet, payments.</p></li>
           <li><p>Your own rules</p><p><code>rules.json</code> and the rules you set on the web. Rules from the web can never lift a block or a question.</p></li>
-          <li><p>Spending limits</p><p><code>limits.json</code> sets a limit per payment and per day for payment tools. Payments inside a limit go through without a question. Don't rely on limits alone in v0.1.1; <a href="/security#next">v0.1.2 closes the gaps</a> we found.</p></li>
+          <li><p>Spending limits</p><p><code>limits.json</code> sets a limit per payment and per day for payment tools. Payments inside a limit go through without a question. Costorah asks when the amount or currency is unclear. Limits set on the web can only make this stricter.</p></li>
         </ul>
       </div>
       <div class="card">
         <div class="stepcard-head"><span class="badge">3</span><div><h3>What has this session read?</h3><p>Could something it read be steering it?</p></div></div>
         <ul class="subs">
-          <li><p>Outside content</p><p>After a web page or an MCP tool result, deletes, payments and other actions that can't be undone need your OK. Files and command output count only when the text looks like a known attack. From v0.1.2, sending data after secrets were read always asks.</p></li>
-          <li><p>Outside content and secrets</p><p>If the session has also seen secrets, anything that can send data out needs your OK.</p></li>
+          <li><p>Outside content</p><p>After a web page or an MCP tool result, deletes, payments and other actions that can't be undone need your OK. Files and command output count only when the text looks like a known attack.</p></li>
+          <li><p>Secrets</p><p>Once the session has read secrets, anything that can send data out needs your OK, and hosts that are not on your list are refused.</p></li>
           <li><p>It never goes down</p><p>The mark stays for the whole session and survives a restart of the service.</p></li>
           <li><p>Planted instructions</p><p>Text that looks like instructions for an AI gets a security note attached, so the agent is warned too.</p></li>
         </ul>
@@ -112,7 +112,7 @@
           <li><p>Your phone first</p><p>If you have an account, your phone asks you to approve with your passkey. The laptop checks the signature.</p></li>
           <li><p>Then the agent's prompt</p><p>No answer in a minute, or no account? Your agent's own permission prompt asks, as before.</p></li>
           <li><p>The record</p><p>Every decision goes into a hash-chained log, with checkpoints signed by your laptop's own key.</p></li>
-          <li><p>Check it</p><p><code>aineb-agent audit verify</code> tells you if a record was changed. In v0.1.1 it needs the signed checkpoint file next to the log. From v0.1.2 every record has its own seal.</p></li>
+          <li><p>Check it</p><p><code>aineb-agent audit verify</code> tells you if a record was changed, or if the newest ones are missing. Every record has its own seal.</p></li>
         </ul>
       </div>
   </section>
@@ -162,7 +162,7 @@
     </div>
     <div class="card">
       <h3>Projects that switch hooks off</h3>
-      <p class="muted">Costorah switches them back on in projects Claude Code knows. <code>claude -p</code> in a folder it does not know can still run without Costorah. <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/v0.1.1/docs/GUIDE.md#when-a-project-switches-hooks-off">Managed hooks</a> close that gap.</p>
+      <p class="muted">Costorah switches them back on in projects Claude Code knows. <code>claude -p</code> in a folder it does not know can still run without Costorah, until you run <code>aineb-agent managed-hooks enable</code> once. <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">Managed hooks</a> can't be switched off by a project.</p>
     </div>
   </section>
 

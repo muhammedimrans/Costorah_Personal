@@ -112,7 +112,7 @@
         <ul class="list">
           <li>A per-session mark that only goes up and is saved to disk, so a restart doesn't clear it</li>
           <li>Web pages and MCP results always count as outside content; files and command output only when the scan finds something</li>
-          <li>Outside content plus secrets: anything outbound needs your OK</li>
+          <li>After secrets were read: anything outbound needs your OK, and hosts not on your list are refused</li>
           <li>A scan for planted instructions, also in percent-encoded and base64 text</li>
           <li>Planted canary strings: if one leaves, the session is quarantined</li>
         </ul>
@@ -123,11 +123,11 @@
         <p class="muted">Known API key formats, <code>.env</code> files, SSH keys and cloud credentials are stopped when a command tries to send them to the web.</p>
         <h4>Under the hood</h4>
         <ul class="list">
-          <li>Outbound scan of web requests, uploads and similar commands. <a href="/security#next">From v0.1.2, also name lookups, raw connections and mail</a></li>
+          <li>Outbound scan of web requests, uploads, name lookups, raw connections and mail</li>
           <li>Sending a credential file or your environment variables is blocked; reading a credential file asks</li>
           <li>Known secret formats are replaced with <code>[REDACTED:…]</code> before an approval summary goes to your phone</li>
         </ul>
-        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: known key formats never reach the approval summary. From v0.1.2 passwords in commands are removed too.</p>
+        <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code> exfiltration attempts, and <code>bas_tests.rs</code> A3: known key formats never reach the approval summary. Passwords in commands are removed too.</p>
       </div>
       <div class="card">
         <h3>MCP tools are pinned</h3>
@@ -147,8 +147,8 @@
         <ul class="list">
           <li>Reads the amount and currency from the tool call</li>
           <li>Daily totals kept on the laptop</li>
-          <li>Limits from the web apply together with your local ones</li>
-          <li>The audit found ways past the limits in v0.1.1. <a href="/security#next">v0.1.2 closes them</a></li>
+          <li>Limits from the web can only make your local ones stricter</li>
+          <li>Payments started at the same time count together, and your own "ask" rules always win</li>
         </ul>
         <p class="muted">An example <code>limits.json</code>. Stripe sends amounts in cents, so <code>minor_units</code> tells Costorah to divide by 100.</p>
         <pre class="code" tabindex="0"><code>{ "limits": [ { "tool": "mcp__stripe__*",
@@ -175,7 +175,7 @@
         <h4>Under the hood</h4>
         <ul class="list">
           <li>Checked first, before any rule</li>
-          <li>Holds with the service stopped and with a full disk, since v0.1.1</li>
+          <li>Holds with the service stopped and with a full disk</li>
           <li>Remote kill signals are signed with the cloud's key, which the laptop pinned when you connected it</li>
           <li>Switching it back on from the phone needs your passkey</li>
         </ul>
@@ -187,7 +187,7 @@
         <h4>Under the hood</h4>
         <ul class="list">
           <li>SQLite log on your laptop, each entry chained to the last with SHA-256, and its text protected with HMAC-SHA256</li>
-          <li>Checkpoints every 32 entries, signed with your laptop's Ed25519 key. From v0.1.2 every entry also has its own seal, and a shortened log is noticed</li>
+          <li>Checkpoints every 32 entries, signed with your laptop's Ed25519 key. Every entry also has its own seal, and a shortened log is noticed</li>
           <li><code>aineb-agent audit verify</code> checks the whole chain</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>attack_tests.rs</code>: every decision lands in a log that verifies.</p>
@@ -222,7 +222,7 @@
         <ul class="list">
           <li>Linux: namespaces, Landlock and a system-call filter. macOS: Seatbelt. Windows 11 24H2 or later: Microsoft Execution Container</li>
           <li>The only way out is Costorah's proxy, to your allowed hosts</li>
-          <li>SSH and AWS keys are hidden, and Costorah's settings can't be changed from inside</li>
+          <li>About 100 places where logins are kept are hidden, private network addresses are refused, and Costorah's settings can't be changed from inside</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>tests/hard_lock.rs</code>, <code>seatbelt_box.rs</code> and <code>mxc_box.rs</code>. Attacked live on Linux only.</p>
       </div>
