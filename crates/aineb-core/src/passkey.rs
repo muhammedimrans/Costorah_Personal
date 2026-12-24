@@ -134,7 +134,7 @@ impl TestPasskey {
         TestPasskey { sk: p256::ecdsa::SigningKey::from_bytes((&b).into()).unwrap(), cred_id: b64(&[seed; 16]) }
     }
     pub fn key(&self) -> ApproverKey {
-        let pt = self.sk.verifying_key().to_encoded_point(false);
+        let pt = self.sk.verifying_key().to_sec1_point(false);
         ApproverKey { cred_id: self.cred_id.clone(), alg: "ES256".into(), key: b64(pt.as_bytes()), name: "test".into() }
     }
     pub fn sign(&self, rp_id: &str, origin: &str, challenge: &[u8], flags: u8) -> Assertion {
@@ -177,6 +177,33 @@ mod tests {
         let mut forged = q.sign(rp, origin, &c, 0x05);
         forged.cred_id = p.cred_id.clone();
         assert!(verify(&keys, rp, origin, &c, &forged).unwrap_err().contains("does not verify"));
+    }
+
+    /// Phones and security keys do not pick the smaller of the two valid `s` values, so both must be accepted;
+    /// anything else about the signature must not be.
+    #[test]
+    fn both_forms_of_a_signature_verify_and_damaged_ones_do_not() {
+        use p256::ecdsa::Signature;
+        let p = TestPasskey::new(1);
+        let keys = vec![p.key()];
+        let (rp, origin) = ("cloud.example", "https://cloud.example");
+        let c = approval_challenge("dev_1", "req_1", "ab", "approve");
+        let a = p.sign(rp, origin, &c, 0x05);
+        let sig = Signature::from_der(&unb64(&a.signature).unwrap()).unwrap();
+        let other = Signature::from_scalars(sig.r(), -sig.s()).unwrap();
+        assert_ne!(sig, other);
+        let with = |der: &[u8]| Assertion { signature: b64(der), ..a.clone() };
+        assert!(verify(&keys, rp, origin, &c, &with(other.to_der().as_bytes())).is_ok());
+        let mut damaged = sig.to_der().as_bytes().to_vec();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(verify(&keys, rp, origin, &c, &with(&damaged)).is_err());
+        for bad in [&b""[..], &[0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00], &sig.to_bytes()[..]] {
+            assert!(verify(&keys, rp, origin, &c, &with(bad)).is_err());
+        }
+        // a key that is not a point on the curve
+        let mut k = p.key();
+        k.key = b64(&[4u8; 65]);
+        assert!(verify(&[k], rp, origin, &c, &a).is_err());
     }
 
     /// A record from a server that still sends vouches (`endorsement`) reads, and the vouch is dropped.

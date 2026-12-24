@@ -28,7 +28,7 @@
 use crate::state::{self, Keys};
 use aineb_core::cloudproto::{self, b64, unb64, KillPayload, PolicyPayload, Signed};
 use aineb_core::passkey::{self, ApproverKey, Assertion};
-use rand::RngCore;
+use rand::{RngCore, TryRngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -111,7 +111,7 @@ fn send(req: ureq::Request, body: Option<&[u8]>) -> Result<(u16, Value), String>
 
 fn nonce() -> String {
     let mut b = [0u8; 16];
-    rand::rngs::OsRng.fill_bytes(&mut b);
+    rand::rngs::OsRng.unwrap_err().fill_bytes(&mut b);
     aineb_core::canary::hex(&b)
 }
 
@@ -475,7 +475,7 @@ pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash
         });
     }
     let mut b = [0u8; 12];
-    rand::rngs::OsRng.fill_bytes(&mut b);
+    rand::rngs::OsRng.unwrap_err().fill_bytes(&mut b);
     let id = format!("req_{}", aineb_core::canary::hex(&b));
     let body = json!({ "id": id, "tool": tool, "summary": summary, "action_hash": action_hash_hex, "expires_in": wait.as_secs() + 5 });
     match signed(&e, keys, "POST", "/v1/device/approvals", Some(&body)) {

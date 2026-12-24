@@ -72,7 +72,7 @@ pub fn vapid_key(server_seed: &[u8; 32]) -> SigningKey {
 }
 
 pub fn vapid_public(k: &SigningKey) -> String {
-    b64(k.verifying_key().to_encoded_point(false).as_bytes())
+    b64(k.verifying_key().to_sec1_point(false).as_bytes())
 }
 
 /// `Authorization` header value for one push service.
@@ -132,6 +132,14 @@ mod tests {
         assert!(!p.allowed("https://127.0.0.1/x"));
         assert!(!p.allowed("https://fcm.googleapis.com:8443/x"));
         assert!(!p.allowed("https://u:p@fcm.googleapis.com/x"));
+    }
+
+    /// Browsers bind a push subscription to this key: another one after an upgrade would silence every phone.
+    #[test]
+    fn vapid_key_and_signature_stay_the_same() {
+        let k = vapid_key(&[9u8; 32]);
+        assert_eq!(vapid_public(&k), "BKMDE0q8h-HNJbJ8EzMgmdq8vxjGGKudHub30KIScBSeysQd0yleyDd1Usz0zvOtksNl-xU8TbdJ3c5D-gKRsjM");
+        assert_eq!(vapid_header(&k, "https://fcm.googleapis.com/fcm/send/abc", "mailto:a@b.c", 1000).unwrap(), "vapid t=eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL2ZjbS5nb29nbGVhcGlzLmNvbSIsImV4cCI6NDQyMDAsInN1YiI6Im1haWx0bzphQGIuYyJ9.4ZlSrXl6s2AJRYr5xFKqudYAvRTQzOc1k9rVKTWy7ffIzNn2OawQHqnHZQdx9x7HarvxdZt9PFe7rC76dYxzjw, k=BKMDE0q8h-HNJbJ8EzMgmdq8vxjGGKudHub30KIScBSeysQd0yleyDd1Usz0zvOtksNl-xU8TbdJ3c5D-gKRsjM");
     }
 
     #[test]

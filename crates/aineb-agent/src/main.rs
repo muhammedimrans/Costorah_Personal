@@ -317,15 +317,7 @@ fn main() {
                         die(&format!("version {} is out; this copy is managed by {how}", m.version));
                     }
                     update::install(&m, &exe).unwrap_or_else(|e| die(&e));
-                    // `service install` only writes the login service's file; it does not restart a service that is running
-                    let restart = if cfg!(windows) {
-                        "restart this computer"
-                    } else if cfg!(target_os = "macos") {
-                        "run `launchctl kickstart -k gui/$(id -u)/com.costorah.agent`, or restart this computer"
-                    } else {
-                        "run `systemctl --user restart costorah-agent`, or restart this computer"
-                    };
-                    println!("Installed version {}. The old version keeps deciding until the service restarts: {restart}.", m.version);
+                    println!("Installed version {}. The old version keeps deciding until the service restarts: run `aineb-agent service install`, or restart this computer.", m.version);
                     if apparmor::system_copy().is_some() {
                         println!("The hard lock's root-owned copy is still the old version: run `aineb-agent hardlock enable` to update it (asks for your password).");
                     }

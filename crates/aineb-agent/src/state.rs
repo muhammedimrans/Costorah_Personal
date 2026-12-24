@@ -25,7 +25,7 @@
 //!                    Costorah Cloud enrolment and the signed rules set on the web (see cloud.rs)
 
 use ed25519_dalek::SigningKey;
-use rand::RngCore;
+use rand::{RngCore, TryRngCore};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
@@ -193,7 +193,7 @@ pub fn unhex32(s: &str) -> Option<[u8; 32]> {
 }
 fn rand32() -> [u8; 32] {
     let mut b = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut b);
+    rand::rngs::OsRng.unwrap_err().fill_bytes(&mut b);
     b
 }
 

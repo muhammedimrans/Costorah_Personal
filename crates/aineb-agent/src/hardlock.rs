@@ -1089,7 +1089,7 @@ mod linux {
     fn private_tmp() -> io::Result<PathBuf> {
         use std::os::unix::fs::DirBuilderExt;
         let mut r = [0u8; 8];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut r);
+        rand::RngCore::fill_bytes(&mut rand::rng(), &mut r);
         let d = std::env::temp_dir().join(format!("costorah-run-{}-{}", std::process::id(), r.iter().map(|b| format!("{b:02x}")).collect::<String>()));
         std::fs::DirBuilder::new().mode(0o700).create(&d)?;
         Ok(d)
