@@ -777,7 +777,7 @@ impl Service {
         let label = sess_label(sess);
         let detail = format!("{tool} {target}");
         let mut b = [0u8; 8];
-        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
+        rand::RngCore::fill_bytes(&mut rand::TryRngCore::unwrap_err(rand::rngs::OsRng), &mut b);
         let id = aineb_core::canary::hex(&b);
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));

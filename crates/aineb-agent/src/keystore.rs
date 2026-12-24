@@ -153,7 +153,7 @@ pub fn load_or_create(dir: &Path) -> Result<([u8; 32], Backend), String> {
         ));
     }
     let mut seed = [0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut seed);
+    rand::RngCore::fill_bytes(&mut rand::TryRngCore::unwrap_err(rand::rngs::OsRng), &mut seed);
     let hex = aineb_core::canary::hex(&seed);
     let backend = match write_store(backend, dir, &hex, &seed) {
         Ok(()) => backend,

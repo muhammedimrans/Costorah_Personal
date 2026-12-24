@@ -55,7 +55,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use ed25519_dalek::SigningKey;
-use rand::RngCore;
+use rand::{RngCore, TryRngCore};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -131,7 +131,7 @@ pub fn now() -> i64 {
 
 fn rand_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
-    rand::rngs::OsRng.fill_bytes(&mut b);
+    rand::rngs::OsRng.unwrap_err().fill_bytes(&mut b);
     b
 }
 
