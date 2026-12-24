@@ -4,7 +4,8 @@
 
 Please do not open a public issue for a security problem. Use **Report a vulnerability** on this repository's
 [Security tab](https://github.com/muhammedimrans/Costorah_Personal/security/advisories/new). Only the maintainer sees
-it.
+it. If that page is not there, open an issue titled "Security contact" without any details, and we reply with a private way
+to send them.
 
 It helps to say which version you use (`aineb-agent version`), your operating system, what you did, and what happened.
 Please leave out real passwords, keys and personal data; made-up examples are enough.

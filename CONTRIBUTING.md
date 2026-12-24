@@ -7,8 +7,9 @@ not allow copying the code into other work, changing it, building on it or redis
 ## What's welcome
 
 - **Bug reports.** Open an [issue](https://github.com/muhammedimrans/Costorah_Personal/issues/new/choose) with what
-  you ran, what you expected and what happened. `aineb-agent doctor` and `aineb-agent report` print details you can
-  paste (they are printed, never sent). Leave out secrets, tokens and private file contents.
+  you ran, what you expected and what happened. `aineb-agent feedback` prints a report you can paste (it is printed,
+  never sent) and offers to open the form. Issues are public, so read it first and leave out secrets, tokens and
+  private file contents.
 - **Feature requests and suggestions.** Open an issue describing the problem you want solved. Ideas for new agents,
   operating systems, rules or wording are all useful.
 - **False alarms.** When Costorah asks about something it didn't need to, run `aineb-agent false-alarm last` and, if
@@ -31,5 +32,4 @@ to use it.
 
 ## Security problems
 
-Please don't post a security problem in a public issue. Open an issue titled "Security contact" without details, and
-the owner will reply with a private way to send them.
+Please don't post a security problem in a public issue. [SECURITY.md](SECURITY.md) says how to send it in private.

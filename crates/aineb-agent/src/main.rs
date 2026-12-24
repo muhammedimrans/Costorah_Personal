@@ -8,6 +8,7 @@ mod cloud;
 mod doctor;
 mod egress;
 mod export;
+mod feedback;
 mod hardlock;
 mod guard;
 mod hook;
@@ -100,6 +101,8 @@ USAGE:
   aineb-agent stats [DAYS]                how often Costorah asked or blocked (default: last 7 days)
   aineb-agent false-alarm [last|N]        mark a question as not needed (N from `aineb-agent log`); kept locally
   aineb-agent report [DAYS]               a summary for beta feedback (counts only); printed, never sent
+  aineb-agent feedback                    something wrong or an idea? prints a report without your project names, and
+                                          opens the form on GitHub if you want; you paste and send it yourself
   aineb-agent hook claude-code pre|post   (run by Claude Code, reads the hook JSON on stdin)
   aineb-agent hook cursor EVENT           (run by Cursor)
   aineb-agent hook codex|gemini|opencode pre|post   (run by Codex, Gemini CLI, or Costorah's OpenCode plugin)
@@ -333,7 +336,7 @@ fn main() {
             install::uninstall_claude_code(&p).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah hooks from {}.", p.display());
             if managed::path().exists() {
-                println!("They are still in Claude Code's managed settings: run `aineb-agent managed-hooks disable` too (asks for your password).");
+                println!("They are still in Claude Code's managed settings: run `aineb-agent managed-hooks disable` too ({}).", managed::TAKES);
             }
         }
         ["install", "cursor"] => connect_agent("cursor").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
@@ -706,19 +709,11 @@ fn main() {
         ["stats"] | ["stats", _] | ["report"] | ["report", _] => {
             let days: u64 = a.get(1).map(|d| d.parse().unwrap_or_else(|_| die("give the number of days, e.g. 7"))).unwrap_or(7).clamp(1, 365);
             let dir = state::state_dir();
-            let lines = auditstore::read_lines(&dir.join("audit.jsonl")).unwrap_or_else(|e| die(&e));
-            let s = stats::compute(&lines, &stats::read_false_alarms(&dir), service::now(), days);
+            let s = usage(&dir, days).unwrap_or_else(|e| die(&e));
             if a[0] == "stats" {
                 print!("{}", stats::render(&s));
             } else {
-                let has = |p: std::path::PathBuf, m: &str| std::fs::read_to_string(p).map(|t| t.contains(m)).unwrap_or(false);
-                let ap = agents::Paths::default_paths();
-                let claude = std::fs::read(install::claude_settings_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).map(|v| guard::has_claude_hooks(&v)).unwrap_or(false);
-                let mut list = vec![("claude-code", claude), ("cursor", has(install::cursor_hooks_path(), " hook cursor "))];
-                for (a, _) in agents::AGENTS {
-                    list.push((*a, agents::hook_programs(a, &ap).map(|p| !p.is_empty()).unwrap_or(false)));
-                }
-                print!("{}", stats::report(&s, &list, cloud::load(&dir).is_some()));
+                print!("{}", stats::report(&s, &guarded_agents(), cloud::load(&dir).is_some()));
             }
         }
         ["false-alarm"] | ["false-alarm", _] => {
@@ -732,6 +727,7 @@ fn main() {
                 println!("To stop being asked about it, add this rule to {} (or use \"Always allow\" on the dashboard):\n  {r}", dir.join("rules.json").display());
             }
         }
+        ["feedback"] => feedback::main(),
         ["--help"] | ["-h"] | ["help"] | [] => println!("{USAGE}"),
         _ => die(&format!("unknown command\n\n{USAGE}")),
     }
@@ -907,12 +903,37 @@ fn print_approvers() {
     }
 }
 
+/// Counts of the last `days` days, from the activity log.
+pub(crate) fn usage(dir: &std::path::Path, days: u64) -> Result<stats::Stats, String> {
+    let lines = auditstore::read_lines(&dir.join("audit.jsonl"))?;
+    Ok(stats::compute(&lines, &stats::read_false_alarms(dir), service::now(), days))
+}
+
+/// Each agent, and whether Costorah's hooks are in its settings.
+pub(crate) fn guarded_agents() -> Vec<(&'static str, bool)> {
+    let has = |p: std::path::PathBuf, m: &str| std::fs::read_to_string(p).map(|t| t.contains(m)).unwrap_or(false);
+    let ap = agents::Paths::default_paths();
+    let claude = std::fs::read(install::claude_settings_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).map(|v| guard::has_claude_hooks(&v)).unwrap_or(false);
+    let mut list = vec![("claude-code", claude), ("cursor", has(install::cursor_hooks_path(), " hook cursor "))];
+    for (a, _) in agents::AGENTS {
+        list.push((*a, agents::hook_programs(a, &ap).map(|p| !p.is_empty()).unwrap_or(false)));
+    }
+    list
+}
+
 /// Print the doctor's checks; false when one of them failed.
 pub(crate) fn doctor_report() -> bool {
+    let checks = doctor_checks(true);
+    print!("{}", doctor::render(&checks));
+    !checks.iter().any(|c| c.level == doctor::Level::Fail)
+}
+
+/// The doctor's checks. `ask_cloud` false: nothing leaves the laptop, and an account counts as not connected.
+pub(crate) fn doctor_checks(ask_cloud: bool) -> Vec<doctor::Check> {
     let dir = state::state_dir();
     let cfg = state::Config::load(&dir);
     let status = call("GET", "/v1/status", b"");
-    let cloud = cloud::load(&dir).map(|_| state::Keys::load_or_create(&dir).and_then(|k| cloud::heartbeat(&dir, &k)));
+    let cloud = cloud::load(&dir).filter(|_| ask_cloud).map(|_| state::Keys::load_or_create(&dir).and_then(|k| cloud::heartbeat(&dir, &k)));
     let exe_path = std::env::current_exe().and_then(|p| p.canonicalize()).map(state::plain_path).ok();
     let ctx = doctor::Ctx {
         dir: dir.clone(),
@@ -929,9 +950,7 @@ pub(crate) fn doctor_report() -> bool {
         hard_lock: apparmor::check(),
         managed_hooks: managed::state(&exe()),
     };
-    let checks = doctor::checks(&ctx);
-    print!("{}", doctor::render(&checks));
-    !checks.iter().any(|c| c.level == doctor::Level::Fail)
+    doctor::checks(&ctx)
 }
 
 #[cfg(test)]

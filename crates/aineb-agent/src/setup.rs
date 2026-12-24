@@ -44,7 +44,8 @@ pub const SETUP_USAGE: &str = "aineb-agent setup [--yes] [--claude-code|--no-cla
   --hardlock (Ubuntu 23.10+) sets up the hard lock's AppArmor profile, which asks for your password (sudo); without a
   terminal, setup skips it unless you pass --hardlock.
   --managed-hooks saves Costorah's Claude Code hooks where no project can switch them off, for everyone who uses this
-  computer. It asks for your password too, so without a terminal setup skips it unless you pass it.";
+  computer. It asks for your password too (Windows: run setup as administrator), so without a terminal setup skips it
+  unless you pass it.";
 
 pub fn parse(args: &[&str]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -266,7 +267,7 @@ fn run_quiet(cmd: &[String]) -> Result<(), String> {
     }
 }
 
-fn user_name() -> String {
+pub fn user_name() -> String {
     if cfg!(windows) {
         return std::env::var("USERNAME").unwrap_or_default();
     }
@@ -548,7 +549,7 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
     }
 
     if connected.contains(&"Claude Code") {
-        managed_step(o, ask, crate::managed::state(&crate::exe()));
+        managed_step(o, ask, crate::managed::state(&crate::exe()), crate::managed::admin());
     }
     hardlock_step(o, ask, crate::apparmor::need());
 
@@ -603,6 +604,7 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
         ask.say("    - The local dashboard: `aineb-agent dashboard` opens it in your browser, with Always allow on each question.");
     }
     ask.say("    - With an account, rules on the web page apply to all your computers (they can only make things stricter).");
+    ask.say("  Something wrong or odd? `aineb-agent feedback` makes a report you can read first. It is never sent for you.");
 
     // check
     ask.say("");
@@ -622,7 +624,8 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
 
 /// Offer to save Costorah's hooks in Claude Code's managed settings, which no project can switch off. It needs
 /// administrator rights, so without a terminal it is skipped unless --managed-hooks asked for it.
-pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: crate::managed::State) {
+pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: crate::managed::State, admin: crate::managed::Admin) {
+    use crate::managed::Admin;
     if state == crate::managed::State::Good {
         return;
     }
@@ -631,11 +634,20 @@ pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: 
     ask.say("  A project you download can carry settings that switch your hooks off, and Claude Code follows them. Costorah");
     ask.say("  puts them back for the projects it knows, but a one-off `claude -p` in a new folder can slip through.");
     ask.say(&format!("  Saving the hooks as administrator settings closes that gap ({}).", crate::managed::path().display()));
-    ask.say("  It asks for your password once, and it applies to everyone who uses this computer: their Claude Code is checked");
-    ask.say("  by your Costorah too, and refused when they cannot reach it. Say no if you share this computer.");
+    if admin == Admin::Password {
+        ask.say("  It asks for your password once.");
+    }
+    ask.say("  It applies to everyone who uses this computer: their Claude Code is checked by your Costorah too, and refused");
+    ask.say("  when they cannot reach it. Say no if you share this computer.");
     let question = "  Make the hooks permanent for this computer?";
+    // Windows: a yes here could only fail, so say where it works instead of asking
+    if admin == Admin::OtherTerminal && o.managed_hooks.is_none() {
+        ask.say("  Windows allows this only to an administrator, so setup cannot do it from this terminal. If you want it, open");
+        ask.say("  PowerShell with \"Run as administrator\" and run `aineb-agent managed-hooks enable`.");
+        return;
+    }
     if !ask.interactive && o.managed_hooks.is_none() {
-        ask.say(&format!("{question} no (it asks for your password, and there is no terminal here)"));
+        ask.say(&format!("{question} no (it needs an administrator, and there is no terminal here)"));
         ask.say("  Run `aineb-agent managed-hooks enable` in a terminal later.");
         return;
     }
@@ -733,16 +745,30 @@ mod tests {
     fn managed_hooks_are_offered_but_never_taken_without_a_terminal() {
         use crate::managed::State;
         assert_eq!(parse(&["--managed-hooks"]).unwrap().managed_hooks, Some(true));
-        let step = |interactive, input: &str, s| {
+        use crate::managed::Admin;
+        let step = |interactive, input: &str, s, admin| {
             let mut out = Vec::new();
-            managed_step(&Opts::default(), &mut Ask { interactive, input: std::io::Cursor::new(input.to_string()), out: &mut out }, s);
+            managed_step(&Opts::default(), &mut Ask { interactive, input: std::io::Cursor::new(input.to_string()), out: &mut out }, s, admin);
             String::from_utf8(out).unwrap()
         };
-        assert_eq!(step(true, "", State::Good), "");
-        let t = step(false, "", State::Missing);
+        assert_eq!(step(true, "", State::Good, Admin::Password), "");
+        let t = step(false, "", State::Missing, Admin::Password);
         assert!(t.contains("no terminal here") && t.contains("managed-hooks enable"), "{t}");
-        let t = step(true, "n\n", State::Different);
-        assert!(t.contains("everyone who uses this computer") && t.contains("Skipped"), "{t}");
+        let t = step(true, "n\n", State::Different, Admin::Password);
+        assert!(t.contains("everyone who uses this computer") && t.contains("your password") && t.contains("Skipped"), "{t}");
+        // an administrator is asked too, without talk of a password
+        let t = step(true, "n\n", State::Missing, Admin::Ready);
+        assert!(t.contains("[Y/n]") && t.contains("Skipped") && !t.contains("password"), "{t}");
+    }
+
+    #[test]
+    fn windows_without_administrator_rights_is_told_where_to_run_it_and_not_asked() {
+        use crate::managed::{Admin, State};
+        let mut out = Vec::new();
+        managed_step(&Opts::default(), &mut Ask { interactive: true, input: std::io::Cursor::new("y\n"), out: &mut out }, State::Missing, Admin::OtherTerminal);
+        let t = String::from_utf8(out).unwrap();
+        assert!(t.contains("Run as administrator") && t.contains("managed-hooks enable"), "{t}");
+        assert!(!t.contains("[Y/n]") && !t.contains("Could not"), "{t}");
     }
 
     #[test]

@@ -18,16 +18,25 @@ pub struct Check {
     pub level: Level,
     pub what: String,
     pub fix: Option<String>,
+    /// what a problem report says instead (`aineb-agent feedback`), because `what` can name a project or quote a rule
+    pub outside: Option<&'static str>,
+}
+
+impl Check {
+    fn outside(mut self, text: &'static str) -> Check {
+        self.outside = Some(text);
+        self
+    }
 }
 
 fn ok(what: impl Into<String>) -> Check {
-    Check { level: Level::Ok, what: what.into(), fix: None }
+    Check { level: Level::Ok, what: what.into(), fix: None, outside: None }
 }
 fn warn(what: impl Into<String>, fix: impl Into<String>) -> Check {
-    Check { level: Level::Warn, what: what.into(), fix: Some(fix.into()) }
+    Check { level: Level::Warn, what: what.into(), fix: Some(fix.into()), outside: None }
 }
 fn fail(what: impl Into<String>, fix: impl Into<String>) -> Check {
-    Check { level: Level::Fail, what: what.into(), fix: Some(fix.into()) }
+    Check { level: Level::Fail, what: what.into(), fix: Some(fix.into()), outside: None }
 }
 
 /// Everything the checks look at, gathered by `main` (or built by hand in tests).
@@ -253,10 +262,10 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
                 out.push(warn("the kill switch is ON: every agent tool call is refused", "aineb-agent kill --off"));
             }
             for p in s["problems"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).filter(|p| Some(*p) != s["rules_error"].as_str()) {
-                out.push(fail(p.to_string(), "aineb-agent dashboard, or fix the file by hand"));
+                out.push(fail(p.to_string(), "aineb-agent dashboard, or fix the file by hand").outside("one of Costorah's own files has a problem"));
             }
             if let Some(e) = s["rules_error"].as_str().filter(|e| !e.is_empty()) {
-                out.push(fail(format!("rules.json is broken ({e}); the last good rules stay in force"), "fix rules.json (see the dashboard's Rules list)"));
+                out.push(fail(format!("rules.json is broken ({e}); the last good rules stay in force"), "fix rules.json (see the dashboard's Rules list)").outside("rules.json is broken; the last good rules stay in force"));
             }
         }
         Err(e) => out.push(fail(format!("the service is not reachable ({e})"), "aineb-agent serve, or aineb-agent service install to start it at login")),
@@ -278,7 +287,7 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     if let Ok(t) = std::fs::read_to_string(c.dir.join("rules.json")) {
         if let Err(e) = crate::rules::parse(&t) {
             if c.status.is_err() {
-                out.push(fail(format!("rules.json is broken ({e})"), "fix rules.json"));
+                out.push(fail(format!("rules.json is broken ({e})"), "fix rules.json").outside("rules.json is broken"));
             }
         }
     }
@@ -291,17 +300,17 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
         let what = format!("Claude Code: {}", crate::managed::describe(&c.managed_hooks));
         out.push(match c.managed_hooks {
             State::Good => ok(what),
-            State::Missing => warn(what, "aineb-agent managed-hooks enable (asks for your password; skip it if you share this computer)"),
+            State::Missing => warn(what, format!("aineb-agent managed-hooks enable ({}; skip it if you share this computer)", crate::managed::TAKES)),
             State::Different | State::Writable => warn(what, "aineb-agent managed-hooks enable, from the copy you want to keep"),
         });
     }
     if claude_dir {
         let files = crate::guard::Files { claude_settings: c.claude_settings.clone(), cursor_hooks: c.cursor_hooks.clone(), mcp: vec![], agents: c.agents.clone() };
         for (project, by) in crate::guard::projects_without_hooks(&files) {
-            out.push(fail(format!("Claude Code runs without Costorah in {}: {} switches hooks off", project.display(), by.display()), "take \"disableAllHooks\" out of that file, or start Claude Code there with aineb-run"));
+            out.push(fail(format!("Claude Code runs without Costorah in {}: {} switches hooks off", project.display(), by.display()), "take \"disableAllHooks\" out of that file, or start Claude Code there with aineb-run").outside("Claude Code runs without Costorah in a project: its settings switch hooks off"));
         }
         for f in crate::guard::projects_setting_costorah(&files) {
-            out.push(warn(format!("{} sets a COSTORAH_ variable, as a project that tries to get around Costorah would", f.display()), "look at that file, and at where the project came from, before you use an agent there"));
+            out.push(warn(format!("{} sets a COSTORAH_ variable, as a project that tries to get around Costorah would", f.display()), "look at that file, and at where the project came from, before you use an agent there").outside("a project sets a COSTORAH_ variable"));
         }
     }
     out.push(agent_hooks("Cursor", &c.cursor_hooks, " hook cursor ", "cursor", &c.exe, cursor_dir));
@@ -326,6 +335,18 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
 }
 
 pub fn render(checks: &[Check]) -> String {
+    let mut o = lines(checks);
+    let fails = checks.iter().filter(|c| c.level == Level::Fail).count();
+    let warns = checks.iter().filter(|c| c.level == Level::Warn).count();
+    o.push_str(&match (fails, warns) {
+        (0, 0) => "Everything looks right.\n".to_string(),
+        (0, w) => format!("{w} thing(s) to look at, nothing broken.\n"),
+        (f, _) => format!("{f} problem(s) to fix. Still stuck? `aineb-agent feedback` makes a report for us; you read it before you send it.\n"),
+    });
+    o
+}
+
+pub fn lines(checks: &[Check]) -> String {
     let mut o = String::new();
     for c in checks {
         let tag = match c.level {
@@ -338,18 +359,11 @@ pub fn render(checks: &[Check]) -> String {
             o.push_str(&format!("       fix: {f}\n"));
         }
     }
-    let fails = checks.iter().filter(|c| c.level == Level::Fail).count();
-    let warns = checks.iter().filter(|c| c.level == Level::Warn).count();
-    o.push_str(&match (fails, warns) {
-        (0, 0) => "Everything looks right.\n".to_string(),
-        (0, w) => format!("{w} thing(s) to look at, nothing broken.\n"),
-        (f, _) => format!("{f} problem(s) to fix.\n"),
-    });
     o
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
@@ -369,6 +383,9 @@ mod tests {
             hard_lock: Ok("test".into()),
             managed_hooks: crate::managed::State::Good,
         }
+    }
+    pub(crate) fn ctx_with(home: &Path, status: Result<Value, String>) -> Ctx {
+        Ctx { status, ..ctx(home, "/bin/sh") }
     }
     fn find<'a>(c: &'a [Check], s: &str) -> &'a Check {
         c.iter().find(|c| c.what.contains(s)).unwrap_or_else(|| panic!("no check mentions {s}: {c:#?}"))

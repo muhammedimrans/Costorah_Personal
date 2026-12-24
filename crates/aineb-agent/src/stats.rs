@@ -188,7 +188,12 @@ pub fn render(s: &Stats) -> String {
 
 /// What `aineb-agent report` prints: counts and patterns only, for the person to paste into beta feedback.
 pub fn report(s: &Stats, agents: &[(&str, bool)], connected: bool) -> String {
-    let mut o = String::from("Costorah beta report (nothing was sent; read it, then paste it where you give feedback)\n");
+    format!("Costorah beta report (nothing was sent; read it, then paste it where you give feedback)\n{}", about(s, agents, connected))
+}
+
+/// The same without the first line: version, agents, account and counts.
+pub fn about(s: &Stats, agents: &[(&str, bool)], connected: bool) -> String {
+    let mut o = String::new();
     o.push_str(&format!("version: {} ({})\n", env!("CARGO_PKG_VERSION"), crate::update::target()));
     let on: Vec<&str> = agents.iter().filter(|(_, b)| *b).map(|(a, _)| *a).collect();
     o.push_str(&format!("agents: {}\n", if on.is_empty() { "none installed".to_string() } else { on.join(", ") }));

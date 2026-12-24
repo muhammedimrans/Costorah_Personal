@@ -4,6 +4,7 @@
 //!     the parent, inherited by everything inside (the Windows form of mode 0700).
 //!   * `protect` / `unprotect`: DPAPI for the device key (the key file can only be opened by this Windows account on
 //!     this PC, so a copied disk or backup does not give it away).
+//!   * `elevated`: does this program run as administrator?
 //!   * `hide_console`: the background service started at login detaches from its console window.
 //!
 //! Untested on a real Windows PC beyond the Windows CI runner.
@@ -47,6 +48,25 @@ pub fn owner_only(p: &Path) -> io::Result<()> {
         };
         LocalFree(sd as _);
         r
+    }
+}
+
+/// Does this program run with administrator rights (a terminal opened with "Run as administrator")? False when
+/// Windows does not say.
+pub fn elevated() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token = std::mem::zeroed();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut e = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut n = 0u32;
+        let ok = GetTokenInformation(token, TokenElevation, &mut e as *mut TOKEN_ELEVATION as *mut core::ffi::c_void, std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut n);
+        CloseHandle(token);
+        ok != 0 && e.TokenIsElevated != 0
     }
 }
 

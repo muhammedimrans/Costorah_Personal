@@ -108,7 +108,7 @@ compromised phone or passkey provider.
 | Stolen recovery code plus mailbox | gets into the web account (rules, devices, a new passkey) and can remove the owner's passkeys, but laptops do not accept the new passkey until it is confirmed on the laptop, so it cannot approve agent steps or turn the kill switch off there. The owner gets an e-mail |
 | Sign-in reveals which e-mails have accounts | **open** (accepted for now) |
 | Invite codes guessed or reused | 60 random bits, stored as SHA-256, limited uses and expiry, checked before any e-mail is sent and used up only after the e-mail is proven (`private_beta_needs_an_invite`) |
-| Beta feedback leaks commands | `aineb-agent report` holds counts, tool names and program names only, and Costorah never sends it (`patterns_keep_no_arguments`) |
+| Beta feedback leaks commands | `aineb-agent report` holds counts, tool names and program names only, and Costorah never sends it (`patterns_keep_no_arguments`). `aineb-agent feedback` adds the doctor's checks without project folders, rule text or the home folder's name; opening the form gives GitHub the version and system only, after a yes (`feedback.rs`) |
 
 ### Billing
 
