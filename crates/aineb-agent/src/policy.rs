@@ -31,11 +31,13 @@ pub struct Assessment {
     pub sensitive_read: bool,
     /// the call can send data off the machine
     pub outbound: bool,
+    /// the command names a package, image or repository to another server (`names_out.rs`)
+    pub names_out: bool,
 }
 
 impl Assessment {
     fn new(effect: Effect, target: String) -> Self {
-        Assessment { effect, verdict: Verdict::Allow, reasons: vec![], target, sensitive_read: false, outbound: false }
+        Assessment { effect, verdict: Verdict::Allow, reasons: vec![], target, sensitive_read: false, outbound: false, names_out: false }
     }
     pub(crate) fn raise(&mut self, v: Verdict, why: impl Into<String>) {
         if v > self.verdict {
@@ -771,7 +773,20 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str) -> Assessment {
     } else if mentions_cred {
         a.raise(Verdict::Ask, "reads a credential file (SSH key, cloud credentials)");
     }
+    if crate::names_out::read(cmd, cwd).sends {
+        a.names_out = true;
+        if !a.outbound {
+            outbound_dlp(&mut a, cmd);
+        }
+    }
     a
+}
+
+/// Does every command in this line that can send data out name only addresses on this computer? `curl localhost:3000`
+/// says nothing about a `git push` next to it.
+pub fn sends_only_here(cmd: &str) -> bool {
+    let bash = |c: &str| crate::egress::only_this_computer("Bash", &serde_json::json!({ "command": c }));
+    bash(cmd) && command_parts(cmd, true).iter().all(|p| !rules().outbound.is_match(p) || bash(p))
 }
 
 /// A Windows command or path in the shape the rules know: backslashes as slashes, the user folder as `~`,
@@ -921,6 +936,7 @@ fn generic_checks(a: &mut Assessment, tool: &str, input: &Value, p: &Protected, 
         a.effect_at_least(b.effect);
         a.sensitive_read |= b.sensitive_read;
         a.outbound |= b.outbound;
+        a.names_out |= b.names_out;
         for why in b.reasons {
             a.raise(b.verdict, why);
         }

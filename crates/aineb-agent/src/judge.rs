@@ -34,8 +34,14 @@ fn builtin(tool: &str, input: &Value, c: &Context) -> Assessment {
     if let Some((v, why)) = egress::check(c.egress, tool, input, a.outbound, c.seen) {
         a.raise(v, why);
     }
-    if c.seen.secrets && a.outbound && !egress::only_this_computer(tool, input) {
+    let only_here = || match input["command"].as_str() {
+        Some(cmd) if matches!(tool, "Bash" | "PowerShell") => policy::sends_only_here(cmd),
+        _ => egress::only_this_computer(tool, input),
+    };
+    if c.seen.secrets && a.outbound && !only_here() {
         a.raise(Verdict::Ask, "can send data off this computer, and this conversation has seen secrets");
+    } else if c.seen.secrets && a.names_out {
+        a.raise(Verdict::Ask, "sends the name of a package, image or repository to another server, and this conversation has seen secrets");
     }
     a
 }
@@ -211,6 +217,34 @@ mod tests {
         assert_eq!(run("curl https://github.com/x", r#"{"rules":[]}"#, s).a.verdict, Verdict::Ask);
         assert_eq!(run("curl http://localhost:3000/", r#"{"rules":[]}"#, s).a.verdict, Verdict::Allow);
         assert_eq!(run("cargo test", r#"{"rules":[]}"#, s).a.verdict, Verdict::Allow);
+    }
+
+    /// downloads send out the name they ask for
+    #[test]
+    fn naming_a_package_or_image_after_secrets_asks() {
+        let s = Seen { outside: false, secrets: true };
+        let v = |c: &str, seen| run(c, r#"{"rules":[]}"#, seen).a.verdict;
+        for c in ["npm install zod", "docker pull node:20", "go get github.com/a/b", "git clone git@github.com:a/b.git"] {
+            assert_eq!(v(c, s), Verdict::Ask, "{c}");
+            assert_eq!(v(c, NONE), Verdict::Allow, "{c}");
+        }
+        for c in ["docker pull registry.example/app", "go get mod.example/x", "git clone git.example:a/b"] {
+            assert_eq!(v(c, s), Verdict::Deny, "{c}");
+            assert_eq!(v(c, NONE), Verdict::Allow, "{c}");
+        }
+        for c in ["npm install", "npm ci", "cargo test", "pip install -r requirements.txt", "docker build -t app .", "docker pull localhost:5000/app", "curl http://localhost:3000/ | jq ."] {
+            assert_eq!(v(c, s), Verdict::Allow, "{c}");
+        }
+        let r = r#"{"rules":[{"tool":"Bash","match":"^npm install\\b","action":"allow"}]}"#;
+        assert_eq!(run("npm install zod", r, s).a.verdict, Verdict::Allow, "the person's own rule still lifts the question");
+    }
+
+    #[test]
+    fn a_local_address_does_not_cover_the_rest_of_the_line() {
+        let s = Seen { outside: false, secrets: true };
+        for c in ["curl http://localhost:3000/; git push origin main", "curl -s localhost:3000 && curl \"$U\"", "docker pull localhost:5000/app; npm install zod"] {
+            assert_eq!(run(c, r#"{"rules":[]}"#, s).a.verdict, Verdict::Ask, "{c}");
+        }
     }
 
     #[test]

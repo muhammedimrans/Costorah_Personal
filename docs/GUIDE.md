@@ -185,7 +185,9 @@ Costorah reads the host from web fetches, shell commands (`curl`, `scp`, `ssh`, 
 arguments such as `url`. A host that is not on the list is refused once the conversation has seen secrets, and needs
 your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses. Name lookups
 (`dig`, `ping`), raw connections (`/dev/tcp`, `openssl s_client`) and mail count as sending too. Once a conversation has
-seen secrets, anything that can send data off this computer asks, also to a host on the list.
+seen secrets, anything that can send data off this computer asks, also to a host on the list. So does naming a
+package, image or repository to download (`npm install NAME`, `docker pull NAME`), because the name itself is sent;
+`npm install` with nothing named does not.
 
 This reads the text of what an agent asks to do, so it covers the ways out it knows. A program with its own way out, or text
 in a disguise nobody thought of, can get past any such check. `aineb-run` (Linux and macOS) enforces the list on every

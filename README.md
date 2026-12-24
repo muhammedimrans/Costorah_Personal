@@ -225,7 +225,7 @@ has reviewed it yet.
 |---|---|
 | **Hard-coded secrets** (Gitleaks, all branches and history) | No real one. 3 alerts, all made-up examples |
 | **Vulnerable dependencies** (Trivy, cargo-audit, cargo-deny) | Trivy found none; 2 cargo-audit notices reviewed and accepted |
-| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and mail count as sending |
+| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections, mail and naming a package or image to download count as sending |
 | **Misled agents and hostile projects** | Changing the rules, reaching protected files, stealing saved keys and redirecting the checks are stopped. Managed hooks stop a project from switching the checks off |
 | **Hard lock** (Linux) | Every escape tried was refused. About 100 places where logins are kept are hidden inside |
 | **Approvals and signatures** | Forged, changed and replayed ones were refused |

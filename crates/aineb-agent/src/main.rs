@@ -21,6 +21,7 @@ mod macext;
 mod managed;
 mod mcpproxy;
 mod mxcbox;
+mod names_out;
 mod policy;
 mod rules;
 mod seatbelt;
