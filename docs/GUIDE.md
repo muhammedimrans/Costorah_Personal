@@ -93,6 +93,11 @@ prompt-injection rules):
 ] }
 ```
 
+An `allow` rule covers the command it names, not what is chained to it: with the first rule above, `npm publish` runs
+without a question and `npm publish; terraform destroy` still asks. `ask` and `deny` rules count for every part of a chain.
+A file may hold 500 rules and 128 KB of patterns. If the file is damaged, the last good copy stays in force and Costorah
+says so; without a good copy, every call needs your OK until you repair it.
+
 The local dashboard (`aineb-agent dashboard`) shows the same, with Always allow on each question. It is a web page
 on this computer only (127.0.0.1). On a remote machine over SSH, forward it to your own computer first:
 `ssh -N -L 7460:127.0.0.1:7460 you@server`, then open the address `aineb-agent dashboard` prints in your own browser.
@@ -128,15 +133,18 @@ win over your own. Costorah then sees nothing. The service watches the projects 
 this, sets `"disableAllHooks": false` in your own settings for that project (`.claude/settings.local.json`) and logs it.
 `aineb-agent doctor` shows any project where hooks are still off, and `aineb-run claude` always keeps them on.
 
-One gap remains: `claude -p` does not record the folder it runs in, so the service cannot find it. To close it, save
-Costorah's hooks as managed settings, which no project can switch off (needs administrator rights). On Linux:
+`claude -p` does not record the folder it runs in, so the service cannot find it. **Managed hooks** close that: they are
+saved in Claude Code's own administrator settings, which no project and no agent can switch off. `aineb-agent setup`
+offers them ("Make the hooks permanent for this computer?"), or do it any time:
 
 ```sh
-sudo mkdir -p /etc/claude-code/managed-settings.d
-aineb-agent managed-hooks | sudo tee /etc/claude-code/managed-settings.d/50-costorah.json
+aineb-agent managed-hooks enable     # one step with your password (Windows: in a terminal opened as administrator)
+aineb-agent managed-hooks status
+aineb-agent managed-hooks disable    # before you uninstall Costorah
 ```
 
-Remove that file yourself if you uninstall Costorah: with the program gone, Claude Code would block every tool call.
+They hold for everyone who uses Claude Code on this computer. Without them, a project can still switch Costorah off for
+`claude -p` in a folder Claude Code has not seen before; `aineb-agent doctor` says whether they are in place.
 
 Your agent may run the `aineb-agent` commands that only look (`status`, `log`, `doctor`, `check`, `rules list`, ...).
 Commands that change Costorah are refused to it; run those in your own terminal.
@@ -174,8 +182,13 @@ aineb-agent egress mode ask            # tainted (default), ask, deny or off
 
 Costorah reads the host from web fetches, shell commands (`curl`, `scp`, `ssh`, `nc`, git URLs) and MCP tool
 arguments such as `url`. A host that is not on the list is refused once the conversation has seen secrets, and needs
-your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses.
-This checks what agents ask to do; `aineb-run` (Linux and macOS) also enforces the list on the programs they start.
+your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses. Name lookups
+(`dig`, `ping`), raw connections (`/dev/tcp`, `openssl s_client`) and mail count as sending too. Once a conversation has
+seen secrets, anything that can send data off this computer asks, also to a host on the list.
+
+This reads the text of what an agent asks to do, so it covers the ways out it knows. A program with its own way out, or text
+in a disguise nobody thought of, can get past any such check. `aineb-run` (Linux and macOS) enforces the list on every
+program inside it, however it connects; use it for work that matters.
 
 ## Hard lock (`aineb-run`, Linux and macOS)
 
@@ -184,6 +197,10 @@ aineb-run claude                       # or: aineb-agent run -- claude
 aineb-run --allow-host api.example.com -- npm test
 aineb-run --no-network -- ./untrusted-script.sh
 aineb-run --allow-write ~/data -- claude   # macOS: one more writable folder
+aineb-run --show ~/.npmrc -- npm publish   # let one credential file in
+aineb-run --pass-env DATABASE_URL -- npm test   # hand on one environment variable
+aineb-run --allow-private-host nas.local -- claude   # a server on your own network, for this run
+aineb-agent egress allow-private nas.local  # the same, for good
 aineb-agent run --check                # can this computer run it?
 ```
 
@@ -192,14 +209,22 @@ what follows holds whatever runs inside. On Linux the box is made from namespace
 
 - **Network**: the box has its own empty network. The only way out is Costorah's proxy (`HTTP_PROXY`/`HTTPS_PROXY`),
   which runs outside the box and connects only to hosts on the allowed list, on ports 80 and 443, and never to this
-  computer's own addresses or the cloud metadata address. Blocked connections show in the log. The Costorah service
+  computer's own addresses, the cloud metadata address or a private network (10.x, 192.168.x, ...), unless you allowed
+  that host with `allow-private`. Blocked connections show in the log. The Costorah service
   stays reachable, so the hooks keep working, but only for checking tool calls: code in the box cannot answer its
   own questions, add an allow rule or turn the kill switch off.
 - **Files**: the agents' hook settings and MCP lists (yours and the project's), the Costorah state folder and the
   `aineb-agent` program are read-only inside; `secrets.json`, `device.key` and the service token are hidden.
-  Everything else in your home and project stays writable.
-- **Secrets**: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube` and `~/.docker` look empty inside and cannot be written,
-  `~/.netrc` is empty, and an ssh-agent socket is out of reach (SSH_AUTH_SOCK removed).
+  A settings file that did not exist when the box started and is made inside it is moved aside at once (its name then ends
+  in `.costorah-setaside-` and a number), and so are new `.git/hooks`. `.git/config` cannot be changed inside. Everything
+  else in your home and project stays writable.
+- **Secrets**: the places where programs keep keys and sign-ins look empty inside: `~/.ssh`, `~/.aws`, `~/.gnupg`,
+  `~/.kube`, `~/.docker`, `~/.netrc`, the Google Cloud, Azure, GitHub, GitLab, npm, PyPI, Cargo, Terraform and similar
+  logins, database password files, password stores, browser profiles and shell history. `--show PATH` lets one in. The
+  agents' own sign-ins (`~/.claude`, `~/.codex`) stay readable, because the agent needs them, and so does your project,
+  `.env` files included. An ssh-agent socket is out of reach.
+- **Environment variables**: only the usual ones (PATH, language, tool folders) and the agents' own keys are handed on. The
+  box names the ones it left out; `--pass-env NAME` hands one on.
 - **Landlock** (kernel 5.13+, best effort): reading files and starting programs only in the system folders, your
   home folder, the project, /tmp and the folders on your PATH; other people's home folders, /root, /mnt and /media
   are unreadable. From kernel 6.12 it also stops signals and abstract Unix sockets reaching anything outside.
@@ -209,8 +234,9 @@ what follows holds whatever runs inside. On Linux the box is made from namespace
   refused.
 
 Not covered yet: `~/.claude.json` stays writable (Claude Code writes its own state there; the config guard repairs
-MCP changes), settings files that do not exist yet, and data sent to a host on the list. With the credential folders
-hidden, `ssh`, `kubectl`, `docker login` and git commit signing do not work inside the box. Claude Code cannot save
+MCP changes), and data sent to a host on the list: a host such as `api.github.com` takes uploads from any account, so
+keep the list short. A folder that becomes a git repository inside the box is not watched for hooks. With the credential
+folders hidden, `ssh`, `kubectl`, `docker login` and git commit signing do not work inside the box. Claude Code cannot save
 settings changes (such as "don't ask again") while it runs in the box.
 
 On macOS the box is made with Seatbelt (`/usr/bin/sandbox-exec`), the sandbox Claude Code, Codex and Gemini CLI use
@@ -219,8 +245,8 @@ for their own agent sandboxes. No signing, Apple entitlement or admin rights are
 - **Network**: the box can connect only to Costorah's proxy (same rules as on Linux) and the Costorah service. It can
   listen on localhost (a dev server, a login callback) but not connect to anything else on this computer. There is
   no DNS inside; the proxy resolves names.
-- **Files**: nothing can read `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.netrc`, the Keychain files or
-  Costorah's secrets and token. Writing is allowed only in the project, the temporary folders, the caches, the
+- **Files**: nothing can read the credential places listed for Linux above, the Keychain files or Costorah's secrets and
+  token. Environment variables are handed on as on Linux. Writing is allowed only in the project, the temporary folders, the caches, the
   agents' own state folders (`~/.claude`, `~/.codex`, ...) and `--allow-write` folders. Inside those, hook settings,
   MCP lists, the project's `.git/hooks` and `.git/config` and Costorah's files stay read-only, also before they
   exist, and the folders holding them cannot be renamed away. Shell startup files and LaunchAgents are not writable.
@@ -258,8 +284,9 @@ aineb-agent canary list         # where they are
 aineb-agent canary remove       # delete them again (only files still exactly as planted)
 ```
 
-Each decoy holds a secret token. If an agent sends one anywhere (a command, an MCP call, a file), even base64 or hex
-encoded, Costorah stops that conversation. Reading one is allowed but logged.
+Each decoy holds a secret token. If an agent sends one (a command, an MCP call, a file), also base64 or hex encoded,
+reversed, spaced out, split by quotes or only half of it, Costorah stops that conversation. A stronger disguise, such as
+encryption, is not recognised. Reading one is allowed but logged.
 
 ## Costorah Guard for macOS (not released yet)
 
@@ -276,7 +303,10 @@ Put a `limits.json` in the state folder:
 { "limits": [ { "tool": "mcp__stripe__*", "per_call": 50, "per_day": 200, "currency": "USD" } ] }
 ```
 
-Payments within the limits go through; above them, or when the amount can't be read, Costorah asks you.
+Payments within the limits go through without a question. Costorah asks you when a payment is above a limit, when the
+amount is not clear (more than one amount, or another currency than the limit's), when a rule of yours says "ask", and
+when the conversation has read outside content. Payments started at the same time are counted together. Limits set on the
+web can only make things stricter: they never remove a question.
 
 ## Windows (preview)
 
@@ -342,15 +372,15 @@ irm https://personal.costorah.com/install.ps1 | iex                     # Window
 The short addresses redirect to `https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh`
 (and `install.ps1`), which work just as well. Releases have prebuilt binaries for Linux x86_64 and arm64 (static, so
 any distribution), macOS Apple silicon and Intel, and Windows x86_64. The scripts and the npm package check the
-release signature and the binary's SHA-256. `install.sh` checks the signature with OpenSSL 1.1.1+ where there is one
+release signature and the binary's SHA-256, and stop when they cannot. `install.sh` checks the signature with OpenSSL 1.1.1+ where there is one
 and otherwise with `bc` and `shasum`, which every Mac has, so a stock Mac needs no Homebrew OpenSSL; `install.ps1`
 carries its own check. They put `aineb-agent` in `~/.local/bin` (`%LOCALAPPDATA%\Programs\Costorah` on Windows;
 `COSTORAH_BIN_DIR` to change), add it to the PATH (`install.sh` writes one line to your shell's startup file;
 `COSTORAH_NO_MODIFY_PATH=1` to skip) and run `aineb-agent setup` (`COSTORAH_NO_SETUP=1`, or
 `npx costorah --install-only`, to skip it). The npm package has no install scripts and keeps
 the agent outside npm's folders, so hooks keep working after npm cleans its cache. A Homebrew formula and `.deb`
-files are attached to each release too. `aineb-agent update` installs newer signed releases; restart the
-service afterwards (see [Update](../README.md#-update)), or the old version keeps deciding. With
+files are attached to each release too. `aineb-agent update` installs newer signed releases; run `aineb-agent service install` afterwards to restart the
+service, or the old version keeps deciding. With
 `"auto_update": true` in `config.json` the service does it on its own and restarts.
 An agent built from a checkout instead updates with `scripts/update-agent.sh` (pull, build, restart the service,
 `doctor`); the cloud on Google Cloud updates with `deploy/gcp/update.sh` ([deploy/gcp](../deploy/gcp/README.md)).
@@ -368,7 +398,14 @@ aineb-agent logout
 
 `login` prints a code and opens the approval page. Check that the page shows the same key fingerprint as the
 terminal, then approve. Rules set on the web are signed by the cloud and checked on the laptop; they add to your local
-rules and cannot lift a built-in block. Your commands, files and audit log stay on the laptop.
+rules and can only make things stricter. Your commands, files and audit log stay on the laptop.
+
+**Changes that need a fresh sign-in.** Connecting or removing a laptop, saving rules, and removing a passkey need a sign-in
+in the last 10 minutes; the page asks for your passkey when it is needed, and you get an e-mail. If a laptop was removed
+from the account, its dashboard and `aineb-agent doctor` say so: the remote kill switch no longer reaches it.
+
+**Deleting your account.** Account > Delete account. It ends a paid plan and removes your data from the server at once
+(daily backups keep it for up to 7 days). Your laptop goes on protecting you without an account.
 
 **If you lose a device.** Open your account on the web and remove its passkey under Account and plan. That also signs out
 your other browsers. You need to have signed in in the last 10 minutes. If you have no passkey left, use a recovery code: this
@@ -381,6 +418,11 @@ answer within 60 seconds (`phone_wait_secs` in `config.json`, 5 to 120), the age
 (Codex, Gemini CLI and OpenCode can't ask in their own window, so they refuse the step instead). The red button
 stops every connected agent within seconds; turning them back on needs your passkey. The cloud keeps only the request
 summary, a hash of the action and your answer, for 30 days.
+
+**What the phone cannot prove.** The approval page and its text come from the Costorah server. If someone broke into that
+server, it could show you a harmless text for a call your laptop is really waiting on. Your passkey protects the exact call,
+not the words you read. For payments and steps that cannot be undone you can switch this off: with
+`"phone_risky_calls": false` in `config.json` these are answered only on your own computer.
 
 **Answer on the local dashboard.** While a question waits, it shows at the top of the dashboard's Overview under
 "Waiting for you": the agent, the command, why Costorah asks, the time left, and whether a phone alert went out (or why

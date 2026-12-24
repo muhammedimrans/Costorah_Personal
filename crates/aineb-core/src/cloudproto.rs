@@ -16,6 +16,11 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// Limits on the patterns of rules, on the web and on the laptop: how large one prepared pattern may get, and the text
+/// of all patterns together.
+pub const PATTERN_SIZE: usize = 512 * 1024;
+pub const PATTERN_TEXT: usize = 128 * 1024;
+
 pub const MAX_SKEW_SECS: i64 = 300;
 
 pub fn b64(b: &[u8]) -> String {

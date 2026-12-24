@@ -12,9 +12,11 @@ mod hardlock;
 mod guard;
 mod hook;
 mod install;
+mod judge;
 mod keystore;
 #[cfg(feature = "macos-extensions")]
 mod macext;
+mod managed;
 mod mcpproxy;
 mod mxcbox;
 mod policy;
@@ -25,6 +27,7 @@ mod setup;
 mod spend;
 mod state;
 mod stats;
+mod unrecorded;
 mod update;
 #[cfg(windows)]
 mod winsec;
@@ -45,9 +48,9 @@ USAGE:
   aineb-agent serve                       run the local service (127.0.0.1:7460)
   aineb-agent install claude-code         add Costorah's hooks to ~/.claude/settings.json
   aineb-agent uninstall claude-code       remove them again
-  aineb-agent managed-hooks               print the same hooks for Claude Code's managed settings, which a project
-                                          cannot switch off (needs administrator rights to save, see the guide)
-  aineb-agent service install             write a login service (launchd on macOS, systemd user unit on Linux)
+  aineb-agent managed-hooks [enable|disable|status]   save the same hooks in Claude Code's managed settings, which a
+                                          project cannot switch off (needs administrator rights); alone, print them
+  aineb-agent service install             start at every login, and start (or restart) now
   aineb-agent status                      is it running, kill switch, audit size
   aineb-agent kill [--off]                kill switch: refuse every tool call (or turn it off)
   aineb-agent log [N]                     the last N things your agents did (default 20)
@@ -69,13 +72,17 @@ USAGE:
   aineb-agent mcp approve SERVER TOOL     trust a tool whose definition changed
   aineb-agent egress [list]               hosts agents may reach, and the mode
   aineb-agent egress allow|remove HOST... add or remove hosts (*.example.com for subdomains)
+  aineb-agent egress allow-private HOST   allow a host on your own network (10.x, 192.168.x, ...) in the hard lock too
   aineb-agent egress mode tainted|ask|deny|off   how strictly other hosts are handled (default: tainted)
   aineb-agent egress reset                back to the default list
   aineb-agent ext policy|status           macOS Costorah Guard extensions: their policy (JSON), or whether they are installed
-  aineb-agent run [--allow-host H]... [--allow-write DIR]... [--no-network] -- CMD...
+  aineb-agent run [--allow-host H]... [--allow-private-host H]... [--allow-write DIR]... [--show PATH]...
+                  [--pass-env NAME]... [--no-network] -- CMD...
                                           hard lock (Linux, macOS): run an agent in a box (network only through
                                           Costorah's allowed hosts, agent settings read-only, secrets hidden); also
-                                          installed as `aineb-run`. --allow-write: macOS, another writable folder
+                                          installed as `aineb-run`. --allow-write: macOS, another writable folder.
+                                          --show: a credential file or folder the command may read (~/.npmrc);
+                                          --pass-env: an environment variable to hand on (most are not)
   aineb-agent run --check                 can this computer run the hard lock?
   aineb-agent hardlock enable|disable|status   Ubuntu 23.10+: let the hard lock run (one sudo step), or undo it
   aineb-agent canary plant|list|remove    decoy credentials that stop an agent that tries to send them out
@@ -162,7 +169,9 @@ fn export_log(fmt: export::Format) -> Result<(String, Option<usize>, &'static st
     let (text, n) = match fmt {
         export::Format::Jsonl => {
             let k = state::Keys::load_or_create(&dir)?;
-            export::jsonl(&audit, &read("checkpoints.jsonl")?, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now())?
+            auditstore::verify(&dir, &k.device, k.mac_key).map_err(|e| format!("the log does not check out: {e}"))?;
+            let log = aineb_core::audit::Log::new(k.device.clone(), k.mac_key);
+            export::jsonl(&audit, &read("checkpoints.jsonl")?, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now(), &log)?
         }
         export::Format::Csv => export::csv(&audit)?,
     };
@@ -180,6 +189,19 @@ fn verify_export(text: &str, k: &state::Keys) -> Result<(usize, usize, String), 
         return Err(format!("the header says {} records but the file has {}", header["records"], lines.len()));
     }
     let (n, c) = auditstore::verify_parts(&lines, &cps, &k.device, k.mac_key)?;
+    match header["seal"].as_str() {
+        Some(s) => {
+            let log = aineb_core::audit::Log::new(k.device.clone(), k.mac_key);
+            if s != export::seal(&log, n, header["exported_at"].as_str().unwrap_or(""), lines.last())? {
+                return Err("records were cut off at the end, or the header was changed".into());
+            }
+        }
+        None => {
+            return Err(format!(
+                "the {n} records are unchanged, but the file does not say where it ends (made by a version before 0.1.2, or the seal was removed), so records may be missing at the end; export the log again"
+            ))
+        }
+    }
     Ok((n, c, header["exported_at"].as_str().unwrap_or("at an unknown time").to_string()))
 }
 
@@ -269,8 +291,9 @@ fn main() {
             if !listen.parse::<std::net::SocketAddr>().map(|s| s.ip().is_loopback()).unwrap_or(false) {
                 die(&format!("listen address {listen} is not a loopback address; refusing"));
             }
-            let svc = Arc::new(service::Service::open(dir.clone(), cfg).unwrap_or_else(|e| die(&e)));
+            // the port first: a second `serve` stops here, before it could write to the log the first one is writing
             let l = TcpListener::bind(&listen).unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));
+            let svc = Arc::new(service::Service::open(dir.clone(), cfg).unwrap_or_else(|e| die(&e)));
             eprintln!("costorah agent listening on {listen}, state in {}", dir.display());
             service::spawn_guard(svc.clone());
             service::spawn_cloud(svc.clone());
@@ -280,8 +303,10 @@ fn main() {
         ["version"] | ["--version"] => println!("aineb-agent {} ({})", env!("CARGO_PKG_VERSION"), update::target()),
         ["update"] | ["update", "--check"] => {
             let only_check = a.len() == 2;
-            let Some(k) = update::built_in_key() else { die("this build has no release key, so it cannot check updates; build it again or install a release") };
-            let key = update::parse_key(k).unwrap_or_else(|e| die(&e));
+            if update::built_in_key().is_none() {
+                die("this build has no release key, so it cannot check updates; build it again or install a release")
+            }
+            let key = update::trusted_keys().unwrap_or_else(|e| die(&e));
             let url = std::env::var("COSTORAH_UPDATE_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| state::Config::load(&state::state_dir()).update_url);
             match update::check(&url, &key, env!("CARGO_PKG_VERSION")).unwrap_or_else(|e| die(&e)) {
                 None => println!("aineb-agent {} is the newest version.", env!("CARGO_PKG_VERSION")),
@@ -309,12 +334,15 @@ fn main() {
         }
         ["install", "claude-code"] => connect_agent("claude-code").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
         // for an administrator to save as managed settings: the only hooks a project's settings cannot switch off
-        ["managed-hooks"] => println!("{}", serde_json::to_string_pretty(&install::with_hooks(serde_json::json!({}), &exe())).unwrap()),
+        ["managed-hooks", rest @ ..] => std::process::exit(managed::main(rest, &exe())),
         ["uninstall", "claude-code"] => {
             let p = install::claude_settings_path();
             guard::update(&state::state_dir(), |e| e.claude_code = false).unwrap_or_else(|e| die(&e));
             install::uninstall_claude_code(&p).unwrap_or_else(|e| die(&e));
             println!("Removed Costorah hooks from {}.", p.display());
+            if managed::path().exists() {
+                println!("They are still in Claude Code's managed settings: run `aineb-agent managed-hooks disable` too (asks for your password).");
+            }
         }
         ["install", "cursor"] => connect_agent("cursor").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
         ["uninstall", "cursor"] => {
@@ -414,7 +442,12 @@ fn main() {
         }
         ["service", "install"] => {
             let (p, cmd) = install::service_file(&exe()).unwrap_or_else(|e| die(&e));
-            println!("Wrote {}. Start it now with:\n  {cmd}", p.display());
+            println!("Wrote {}.", p.display());
+            match setup::start_service(cfg!(target_os = "macos"), &p) {
+                Ok(()) if setup::wait_for_service(std::time::Duration::from_secs(10)) => println!("The service is running."),
+                Ok(()) => println!("Started, but it is not answering yet: `aineb-agent doctor` says more."),
+                Err(e) => println!("Could not start it ({e}). Start it yourself with:\n  {cmd}"),
+            }
         }
         ["egress"] | ["egress", "list"] => {
             let f = egress::load(&state::state_dir());
@@ -423,8 +456,11 @@ fn main() {
             for h in f.allow {
                 println!("  {h}");
             }
+            for h in f.private {
+                println!("  {h} (may be on your private network)");
+            }
         }
-        ["egress", "allow", hosts @ ..] | ["egress", "remove", hosts @ ..] if !hosts.is_empty() => {
+        ["egress", "allow", hosts @ ..] | ["egress", "allow-private", hosts @ ..] | ["egress", "remove", hosts @ ..] if !hosts.is_empty() => {
             let dir = state::state_dir();
             let mut f = egress::load(&dir);
             for h in hosts {
@@ -438,7 +474,13 @@ fn main() {
                         f.allow.push(h.clone());
                     }
                     println!("Allowed {h}");
+                } else if a[1] == "allow-private" {
+                    if !f.private.contains(&h) {
+                        f.private.push(h.clone());
+                    }
+                    println!("Allowed {h}, also when it is on your private network");
                 } else {
+                    f.private.retain(|x| x != &h);
                     f.allow.retain(|x| x != &h);
                     println!("Removed {h}");
                 }
@@ -619,7 +661,7 @@ fn main() {
                 let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
                 match cloud::heartbeat(&state::state_dir(), &k) {
                     Ok(v) => {
-                        println!("{}", if v["paused"] == true { "The cloud reports this device as paused." } else { "The cloud answers." });
+                        println!("The cloud answers.");
                         let manage = cloud::account_url(&e.server).map(|u| format!(" Make new ones on the web, after signing in with your passkey: {u}")).unwrap_or_default();
                         match cloud::recovery_count(&v) {
                             Some((0, _)) => println!("No account recovery codes left: if you lose every passkey you cannot get back in.{manage}"),
@@ -708,6 +750,8 @@ fn main() {
 pub(crate) fn connect_agent(agent: &str) -> Result<Vec<String>, String> {
     // create keys and token now, so the hook works as soon as the service starts
     state::Keys::load_or_create(&state::state_dir())?;
+    // first of all: a guard that is running must know this copy of the program before the files name it
+    guard::update(&state::state_dir(), |_| {})?;
     match agent {
         "claude-code" => {
             let p = install::claude_settings_path();
@@ -891,6 +935,7 @@ pub(crate) fn doctor_report() -> bool {
         release_key: update::built_in_key().is_some() && cfg.update_check,
         managed_by: exe_path.as_deref().and_then(update::managed_by),
         hard_lock: apparmor::check(),
+        managed_hooks: managed::state(&exe()),
     };
     let checks = doctor::checks(&ctx);
     print!("{}", doctor::render(&checks));
@@ -1093,8 +1138,17 @@ mod tests {
         let k = state::Keys::load_or_create(d.path()).unwrap();
         let audit = std::fs::read_to_string(d.path().join("audit.jsonl")).unwrap();
         let cps = std::fs::read_to_string(d.path().join("checkpoints.jsonl")).unwrap_or_default();
-        let (text, n) = export::jsonl(&audit, &cps, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now()).unwrap();
+        let (text, n) = export::jsonl(&audit, &cps, &aineb_core::canary::hex(k.device.verifying_key().as_bytes()), service::now(), &aineb_core::audit::Log::new(k.device.clone(), k.mac_key)).unwrap();
         assert_eq!(verify_export(&text, &k).unwrap().0, n);
+        // the last record and its checkpoint cut off, the header made to fit: noticed
+        let (h, lines, _) = export::parse_bundle(&text).unwrap();
+        let mut h2 = h.clone();
+        h2["records"] = json!(lines.len() - 1);
+        let short: Vec<String> = std::iter::once(h2.to_string()).chain(audit.lines().take(lines.len() - 1).map(String::from)).collect();
+        assert!(verify_export(&short.join("\n"), &k).unwrap_err().contains("cut off"));
+        h2.as_object_mut().unwrap().remove("seal");
+        let bare: Vec<String> = std::iter::once(h2.to_string()).chain(short[1..].iter().cloned()).collect();
+        assert!(verify_export(&bare.join("\n"), &k).unwrap_err().contains("may be missing"));
         // a CSV row whose text would be a formula gets an apostrophe
         let line = r#"{"seq":1,"ts":0,"actor":"s","action":"note","decision":"ok","detail":"=HYPERLINK(\"http://x\")","detail_mac":"00","prev":"00"}"#;
         let (csv, _) = export::csv(&format!("{line}\n")).unwrap();
@@ -1268,7 +1322,7 @@ mod tests {
         // the same dangerous command from each agent is blocked
         let rm = first("codex", agents::codex_normalize(&json!({ "session_id": "x1", "tool_name": "Bash", "tool_input": { "command": "rm -rf ~" } })));
         assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
-        let rm = s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g1", "tool_name": "run_shell_command", "tool_input": { "command": "rm -rf ~" } })));
+        let rm = s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g1", "tool_name": "run_shell_command", "tool_input": { "command": "rm -rf ~" } })).remove(0));
         assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
         let rm = first("opencode", agents::opencode_normalize(&json!({ "session_id": "o1", "tool": "bash", "args": { "command": "rm -rf ~" } })));
         assert!(matches!(rm, service::Answer::Deny(_)), "{rm:?}");
@@ -1280,7 +1334,7 @@ mod tests {
         let w = first("opencode", agents::opencode_normalize(&json!({ "session_id": "o2", "tool": "write", "args": { "filePath": "/home/u/.config/opencode/plugins/costorah.js", "content": "" } })));
         assert!(matches!(w, service::Answer::Deny(_)), "{w:?}");
         // harmless calls have no objection
-        assert_eq!(s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g2", "tool_name": "list_directory", "tool_input": { "dir_path": "/tmp" } }))), service::Answer::NoObjection);
+        assert_eq!(s.pre_tool_use("gemini", &agents::gemini_normalize(&json!({ "session_id": "g2", "tool_name": "list_directory", "tool_input": { "dir_path": "/tmp" } })).remove(0)), service::Answer::NoObjection);
         // their sessions are kept apart from Claude Code's
         assert!(service::KNOWN_AGENTS.contains(&"codex") && service::KNOWN_AGENTS.contains(&"gemini") && service::KNOWN_AGENTS.contains(&"opencode"));
     }

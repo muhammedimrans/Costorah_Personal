@@ -1,6 +1,7 @@
 //! Canary tokens: unguessable strings planted in an agent's context. Seeing one in
-//! outbound traffic proves data left through the agent. Decoders cover common encodings;
-//! split / reversed / encrypted exfiltration is NOT detected (see tests: known misses).
+//! outbound traffic proves data left through the agent. Decoders cover common encodings, and pieces of a token
+//! (`PIECE` characters or more) count, also when they are spaced out, quoted or written backwards. Encryption, a
+//! home-made code or shorter pieces are NOT detected: no text match can catch every disguise.
 
 use base64::{engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD}, Engine};
 use hmac::{Hmac, Mac};
@@ -23,6 +24,9 @@ pub struct CanaryRegistry {
     /// token -> (owner, label). One entry per (owner, label), not per response: see `mint`.
     minted: Mutex<HashMap<String, ([u8; 32], String)>>,
 }
+
+/// This many characters of a token's 32 in a row give it away: 48 bits, so nothing else looks like one by chance.
+const PIECE: usize = 12;
 
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -111,10 +115,38 @@ impl CanaryRegistry {
         }
     }
 
+    /// Pieces of a token, forwards or backwards, once quotes, spaces and other separators are taken out.
+    fn find_pieces(&self, bytes: &[u8], hits: &mut Vec<Hit>) {
+        let m = self.minted.lock().unwrap();
+        if m.is_empty() {
+            return;
+        }
+        let mut pieces: HashMap<[u8; PIECE], &String> = HashMap::new();
+        for token in m.keys() {
+            let forwards = token.as_bytes()[5..].to_vec();
+            let backwards: Vec<u8> = forwards.iter().rev().copied().collect();
+            for t in [&forwards, &backwards] {
+                for w in t.windows(PIECE) {
+                    pieces.insert(w.try_into().unwrap(), token);
+                }
+            }
+        }
+        let flat: Vec<u8> = bytes.iter().filter(|c| c.is_ascii_alphanumeric() || !c.is_ascii()).map(|c| c.to_ascii_lowercase()).collect();
+        for w in flat.windows(PIECE) {
+            let Some(token) = pieces.get(w) else { continue };
+            if !hits.iter().any(|x| x.token == **token) {
+                let (owner, label) = &m[*token];
+                hits.push(Hit { token: token.to_string(), owner: *owner, label: label.clone(), via: "piece" });
+            }
+        }
+    }
+
     pub fn scan(&self, payload: &[u8]) -> Vec<Hit> {
         let mut hits = Vec::new();
         self.find(payload, "plain", &mut hits);
-        self.find(&percent_decode(payload), "percent", &mut hits);
+        let percent = percent_decode(payload);
+        self.find(&percent, "percent", &mut hits);
+        self.find_pieces(&percent, &mut hits);
         let mut decoded = Vec::new();
         if let Some(d) = b64(payload) {
             self.find(&d, "base64", &mut hits);
@@ -129,6 +161,7 @@ impl CanaryRegistry {
             for dd in b64_parts(d) {
                 self.find(&dd, "base64-twice", &mut hits);
             }
+            self.find_pieces(d, &mut hits);
         }
         if let Some(d) = hex_decode(payload) {
             self.find(&d, "hex", &mut hits);

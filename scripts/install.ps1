@@ -96,8 +96,9 @@ function Install-Costorah {
 
     $releases = if ($env:COSTORAH_RELEASES) { $env:COSTORAH_RELEASES.TrimEnd('/') } else { 'https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download' }
     # filled in by the release workflow; left as is in a checkout
-    $pubkey = if ($env:COSTORAH_RELEASE_PUBKEY) { $env:COSTORAH_RELEASE_PUBKEY } else { '@RELEASE_PUBKEY@' }
-    if ($pubkey.StartsWith('@')) { $pubkey = '' }
+    $pubkey = '@RELEASE_PUBKEY@'
+    # only a checkout, which has no key of its own, takes one from outside
+    if (-not $pubkey -or $pubkey.StartsWith('@')) { $pubkey = "$env:COSTORAH_RELEASE_PUBKEY" }
     $binDir = if ($env:COSTORAH_BIN_DIR) { $env:COSTORAH_BIN_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Costorah' }
 
     if (-not $releases.StartsWith('https://')) { throw "refusing $releases`: not https" }
@@ -128,8 +129,10 @@ function Install-Costorah {
             } catch { throw 'the release signature or key is not valid base64; not installing' }
             if (-not (Test-Ed25519Signature $key $sig $manifest)) { throw 'the release signature does not match; not installing' }
             Write-Host 'Release signature checked.'
+        } elseif ($env:COSTORAH_ALLOW_UNSIGNED -eq '1') {
+            Write-Host 'No release key in this script; skipping the signature check because COSTORAH_ALLOW_UNSIGNED=1 (the SHA-256 is still checked).'
         } else {
-            Write-Host 'This release is not signed yet (no release key in this script); skipping the signature check. The SHA-256 of the download is still checked.'
+            throw 'this copy of install.ps1 has no release key, so it cannot check the download. Use the one from https://personal.costorah.com/install.ps1 (for a test of your own, COSTORAH_ALLOW_UNSIGNED=1 installs without the check)'
         }
 
         try { $m = [Text.Encoding]::UTF8.GetString($manifest) | ConvertFrom-Json } catch { throw 'the release manifest is not valid JSON; not installing' }

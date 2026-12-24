@@ -2,6 +2,9 @@
 
 Stage 3, 2026-12-23, commit `53c6286`. Linux only, with fake secrets in throwaway folders. No outside server was contacted.
 
+> **Update, 2026-12-23:** the findings on this page are fixed in PR 55, except for the limits the
+> [final report](PRE_BETA_SECURITY_AUDIT.md) names. The page keeps the results from before the fixes.
+
 ## Conclusion
 
 **Leakage is possible today, by routes that an ordinary attack could use.** The strongest was CP-18: a hostile repository could

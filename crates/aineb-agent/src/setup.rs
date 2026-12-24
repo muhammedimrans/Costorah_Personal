@@ -6,8 +6,8 @@
 //! such as `--no-service` or `--login` change single answers. Without a terminal (piped input) it behaves as
 //! `--yes`.
 
-use crate::policy::{self, Protected, Verdict};
-use crate::{egress, rules, state};
+use crate::policy::{Protected, Verdict};
+use crate::{egress, judge, rules, state};
 use serde_json::{json, Value};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -30,16 +30,21 @@ pub struct Opts {
     pub login: Option<bool>,
     /// Ubuntu 23.10+: set up the hard lock's AppArmor profile (needs sudo)
     pub hardlock: Option<bool>,
+    /// save the hooks in Claude Code's managed settings (needs administrator rights)
+    pub managed_hooks: Option<bool>,
     pub server: Option<String>,
 }
 
 pub const SETUP_USAGE: &str = "aineb-agent setup [--yes] [--claude-code|--no-claude-code] [--cursor|--no-cursor] [--codex|--no-codex]
-                  [--gemini|--no-gemini] [--opencode|--no-opencode] [--mcp|--no-mcp] [--service|--no-service] [--linger|--no-linger] [--login|--no-login] [--hardlock|--no-hardlock] [--server URL]
+                  [--gemini|--no-gemini] [--opencode|--no-opencode] [--mcp|--no-mcp] [--service|--no-service] [--linger|--no-linger] [--login|--no-login] [--hardlock|--no-hardlock]
+                  [--managed-hooks|--no-managed-hooks] [--server URL]
   Guided setup: connects your agents, starts the background service, optionally connects your account,
   explains what Costorah protects and where your rules live, then runs `aineb-agent doctor`.
   --yes takes every default without asking. Without a terminal it does the same.
   --hardlock (Ubuntu 23.10+) sets up the hard lock's AppArmor profile, which asks for your password (sudo); without a
-  terminal, setup skips it unless you pass --hardlock.";
+  terminal, setup skips it unless you pass --hardlock.
+  --managed-hooks saves Costorah's Claude Code hooks where no project can switch them off, for everyone who uses this
+  computer. It asks for your password too, so without a terminal setup skips it unless you pass it.";
 
 pub fn parse(args: &[&str]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -67,6 +72,8 @@ pub fn parse(args: &[&str]) -> Result<Opts, String> {
             "--no-login" => o.login = Some(false),
             "--hardlock" => o.hardlock = Some(true),
             "--no-hardlock" => o.hardlock = Some(false),
+            "--managed-hooks" => o.managed_hooks = Some(true),
+            "--no-managed-hooks" => o.managed_hooks = Some(false),
             "--server" => {
                 let s = it.next().ok_or("--server needs an address, such as https://app.costorah.com")?;
                 o.server = Some(s.to_string());
@@ -217,8 +224,9 @@ pub fn count_mcp(v: &Value) -> usize {
 pub fn start_commands(macos: bool, plist: &Path, uid: &str) -> Vec<Vec<String>> {
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     if cfg!(windows) {
+        // end a running one first, so the new program starts; its error when nothing runs is ignored
         let p = plist.to_string_lossy().into_owned();
-        return vec![s(&["schtasks", "/Create", "/TN", crate::install::WINDOWS_TASK, "/XML", &p, "/F"]), s(&["schtasks", "/Run", "/TN", crate::install::WINDOWS_TASK])];
+        return vec![s(&["schtasks", "/End", "/TN", crate::install::WINDOWS_TASK]), s(&["schtasks", "/Create", "/TN", crate::install::WINDOWS_TASK, "/XML", &p, "/F"]), s(&["schtasks", "/Run", "/TN", crate::install::WINDOWS_TASK])];
     }
     if macos {
         let p = plist.to_string_lossy().into_owned();
@@ -232,6 +240,20 @@ pub fn start_commands(macos: bool, plist: &Path, uid: &str) -> Vec<Vec<String>> 
             s(&["systemctl", "--user", "restart", "costorah-agent"]),
         ]
     }
+}
+
+/// Start the login service in `file`, or restart it when it runs already.
+pub fn start_service(macos: bool, file: &Path) -> Result<(), String> {
+    let uid = if macos { Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default() } else { String::new() };
+    for (i, c) in start_commands(macos, file, &uid).iter().enumerate() {
+        if let Err(e) = run_quiet(c) {
+            // stopping the old one first fails when none runs; that is expected
+            if !(i == 0 && (macos || cfg!(windows))) {
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn run_quiet(cmd: &[String]) -> Result<(), String> {
@@ -294,31 +316,12 @@ pub struct Checked {
 pub fn check(dir: &Path, tool: &str, text: &str) -> Checked {
     let input = tool_input(tool, text);
     let protected = Protected { state_dir: dir.to_string_lossy().into_owned() };
-    let mut a = policy::assess(tool, &input, &protected);
-    if let Some((v, why)) = egress::check(&egress::load(dir), tool, &input, a.outbound, egress::Seen { outside: false, secrets: false }) {
-        if v > a.verdict {
-            a.verdict = v;
-        }
-        a.reasons.push(why);
-    }
-    let subject = policy::subject(tool, &input);
     let (user_rules, _) = rules::RuleFile::new(dir).current();
     let (web_rules, _) = rules::RuleFile::at(dir.join("cloud-rules.json"), "web rule").current();
-    if let Some(r) = rules::evaluate(&user_rules, tool, &subject) {
-        let before = a.verdict;
-        a.verdict = rules::combine(before, Some(r.action));
-        if a.verdict > before {
-            a.reasons.push(format!("matches {}", r.reason));
-        } else if a.verdict < before {
-            a.reasons = vec![format!("allowed by {}", r.reason)];
-        }
-    }
-    if let Some(r) = rules::evaluate(&web_rules, tool, &subject) {
-        let before = a.verdict;
-        a.verdict = rules::tighten(before, r.action);
-        if a.verdict > before {
-            a.reasons.push(format!("matches {}", r.reason));
-        }
+    let c = judge::Context { protected: &protected, egress: &egress::load(dir), seen: egress::Seen::default(), user: &user_rules, web: &web_rules, cwd: "" };
+    let judge::Judged { mut a, allowed_by, .. } = judge::judge(tool, &input, &c);
+    if let (Some(r), Verdict::Allow) = (allowed_by, a.verdict) {
+        a.reasons = vec![format!("allowed by {r}")];
     }
     Checked { verdict: a.verdict, reasons: a.reasons }
 }
@@ -513,19 +516,7 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
             Err(e) => ask.say(&format!("  Could not write the service file: {e}")),
             Ok((p, manual)) => {
                 ask.say(&format!("  Wrote {}.", p.display()));
-                let uid = if macos { Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default() } else { String::new() };
-                let cmds = start_commands(macos, &p, &uid);
-                let mut failed = None;
-                for (i, c) in cmds.iter().enumerate() {
-                    // launchctl bootout fails when nothing was loaded; that is expected
-                    if let Err(e) = run_quiet(c) {
-                        if !(macos && i == 0) {
-                            failed = Some(e);
-                            break;
-                        }
-                    }
-                }
-                match failed {
+                match start_service(macos, &p).err() {
                     Some(e) => {
                         ask.say(&format!("  Could not start it: {e}"));
                         ask.say(&format!("  Start it yourself with:\n    {manual}"));
@@ -556,6 +547,9 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
         ask.say("  Skipped. `aineb-agent service install` sets it up later, or run `aineb-agent serve` yourself.");
     }
 
+    if connected.contains(&"Claude Code") {
+        managed_step(o, ask, crate::managed::state(&crate::exe()));
+    }
     hardlock_step(o, ask, crate::apparmor::need());
 
     // 4. account
@@ -624,6 +618,42 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
         ask.say("Almost there: fix what the checks above say, then run `aineb-agent doctor` again.");
     }
     ok
+}
+
+/// Offer to save Costorah's hooks in Claude Code's managed settings, which no project can switch off. It needs
+/// administrator rights, so without a terminal it is skipped unless --managed-hooks asked for it.
+pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: crate::managed::State) {
+    if state == crate::managed::State::Good {
+        return;
+    }
+    ask.say("");
+    ask.say("Also for Claude Code: hooks that a project cannot switch off");
+    ask.say("  A project you download can carry settings that switch your hooks off, and Claude Code follows them. Costorah");
+    ask.say("  puts them back for the projects it knows, but a one-off `claude -p` in a new folder can slip through.");
+    ask.say(&format!("  Saving the hooks as administrator settings closes that gap ({}).", crate::managed::path().display()));
+    ask.say("  It asks for your password once, and it applies to everyone who uses this computer: their Claude Code is checked");
+    ask.say("  by your Costorah too, and refused when they cannot reach it. Say no if you share this computer.");
+    let question = "  Make the hooks permanent for this computer?";
+    if !ask.interactive && o.managed_hooks.is_none() {
+        ask.say(&format!("{question} no (it asks for your password, and there is no terminal here)"));
+        ask.say("  Run `aineb-agent managed-hooks enable` in a terminal later.");
+        return;
+    }
+    if !ask.yes_no(question, true, o.managed_hooks) {
+        ask.say("  Skipped. `aineb-agent managed-hooks enable` does it later.");
+        return;
+    }
+    let _ = ask.out.flush();
+    match crate::managed::enable(&crate::exe(), &mut ask.out) {
+        Ok(()) => {
+            ask.say("  Done. Before you delete Costorah, run `aineb-agent managed-hooks disable`: without the program, Claude Code");
+            ask.say("  refuses every tool call.");
+        }
+        Err(e) => {
+            ask.say(&format!("  Could not save them: {e}"));
+            ask.say("  Your normal hooks still work. Try again later with `aineb-agent managed-hooks enable`.");
+        }
+    }
 }
 
 /// Ubuntu 23.10+ only (`need` is Nothing elsewhere): offer the hard lock's AppArmor profile. It needs sudo, so without
@@ -700,6 +730,22 @@ mod tests {
     }
 
     #[test]
+    fn managed_hooks_are_offered_but_never_taken_without_a_terminal() {
+        use crate::managed::State;
+        assert_eq!(parse(&["--managed-hooks"]).unwrap().managed_hooks, Some(true));
+        let step = |interactive, input: &str, s| {
+            let mut out = Vec::new();
+            managed_step(&Opts::default(), &mut Ask { interactive, input: std::io::Cursor::new(input.to_string()), out: &mut out }, s);
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(step(true, "", State::Good), "");
+        let t = step(false, "", State::Missing);
+        assert!(t.contains("no terminal here") && t.contains("managed-hooks enable"), "{t}");
+        let t = step(true, "n\n", State::Different);
+        assert!(t.contains("everyone who uses this computer") && t.contains("Skipped"), "{t}");
+    }
+
+    #[test]
     fn hardlock_flags_and_step() {
         use crate::apparmor::Need;
         assert_eq!(parse(&["--hardlock"]).unwrap().hardlock, Some(true));
@@ -761,8 +807,9 @@ mod tests {
     fn start_commands_per_os() {
         if cfg!(windows) {
             let w = start_commands(false, Path::new(r"C:\u\costorah-agent-task.xml"), "");
-            assert_eq!(w[0], ["schtasks", "/Create", "/TN", "Costorah\\Agent", "/XML", r"C:\u\costorah-agent-task.xml", "/F"]);
-            assert_eq!(w[1], ["schtasks", "/Run", "/TN", "Costorah\\Agent"]);
+            assert_eq!(w[0], ["schtasks", "/End", "/TN", "Costorah\\Agent"]);
+            assert_eq!(w[1], ["schtasks", "/Create", "/TN", "Costorah\\Agent", "/XML", r"C:\u\costorah-agent-task.xml", "/F"]);
+            assert_eq!(w[2], ["schtasks", "/Run", "/TN", "Costorah\\Agent"]);
             return;
         }
         let mac = start_commands(true, Path::new("/u/Library/LaunchAgents/com.costorah.agent.plist"), "501");

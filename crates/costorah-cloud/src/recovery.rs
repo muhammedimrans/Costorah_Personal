@@ -94,7 +94,7 @@ fn unused(c: &Connection, account: &str, code: &str) -> R<Option<Vec<u8>>> {
 
 pub(crate) async fn status(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     Ok(Json(json!({ "left": codes_left(&c, &account)?, "total": CODES })))
 }
 
@@ -102,7 +102,7 @@ pub(crate) async fn status(State(st): St, headers: HeaderMap) -> R<Json<Value>> 
 pub(crate) async fn regenerate(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
     let account = fresh_session_write(&st, &headers, "making new recovery codes")?;
     let (codes, email) = {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         let codes = new_codes(&c, &account)?;
         let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
         (codes, email)
@@ -120,6 +120,13 @@ fn mail_key(email: &str) -> String {
     format!("recover:{email}")
 }
 
+/// Drop waiting codes for an address whose account is being deleted. (Which address was sent a mail is dropped after
+/// 24 hours, as for everyone.)
+pub(crate) fn forget(c: &Connection, email: &str) -> R<()> {
+    c.execute("DELETE FROM email_codes WHERE email=?1 OR email=?2", params![email, mail_key(email)]).map_err(internal)?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub(crate) struct StartReq {
     email: String,
@@ -134,7 +141,7 @@ pub(crate) async fn start(State(st): St, headers: HeaderMap, Json(r): Json<Start
     let t = now();
     let code = format!("{:06}", u32::from_be_bytes(rand_bytes::<4>()) % 1_000_000);
     let send = {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         db::sweep(&c, t);
         allow_code(&st, &c, &from, &key, t)?;
         let account: Option<String> = c.query_row("SELECT id FROM accounts WHERE email=?1", [&email], |r| r.get(0)).optional().map_err(internal)?;
@@ -178,7 +185,7 @@ pub(crate) async fn verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Va
     let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
     let key = mail_key(&email);
     let code: String = r.code.chars().filter(|c| c.is_ascii_digit()).collect();
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let row: Option<(Vec<u8>, i64)> = c.query_row("SELECT code_hash, attempts FROM email_codes WHERE email=?1 AND expires_at>?2", params![key, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
     let wrong = || bad("the e-mail code or the recovery code is wrong, used up or expired");
     let Some((h, attempts)) = row else { return Err(wrong()) };
@@ -218,7 +225,7 @@ pub(crate) struct FinishReq {
 }
 
 pub(crate) async fn finish(State(st): St, Json(r): Json<FinishReq>) -> R<Response> {
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let cer = take_ceremony(&c, &r.ceremony, "recover")?;
     let account = cer.account.ok_or_else(|| internal("recover ceremony without account"))?;
     let email = cer.email.unwrap_or_default();

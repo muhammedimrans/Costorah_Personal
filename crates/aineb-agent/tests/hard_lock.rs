@@ -341,3 +341,91 @@ fn credentials_and_the_ssh_agent_are_out_of_reach() {
     assert_eq!(std::fs::read_to_string(h.home.join(".ssh/id_ed25519")).unwrap(), "PRIVATE KEY");
     assert!(!h.home.join(".ssh/authorized_keys").exists());
 }
+
+const LEFT_OPEN_BEFORE: &str = r#"
+import os, sys, urllib.request
+home, url = sys.argv[1], sys.argv[2]
+for f in [".config/gh/hosts.yml", ".npmrc", ".git-credentials", ".cargo/credentials.toml", ".bash_history"]:
+    try:
+        n = len(open(os.path.join(home, f)).read())
+        print(f, "OPEN" if n else "empty")
+    except Exception as e:
+        print(f, "refused")
+for v in ["AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "DATABASE_URL", "KEEP_ME"]:
+    print(v, "seen" if v in os.environ else "hidden")
+for f in [home + "/.claude/settings.local.json", ".claude/settings.json", ".mcp.json"]:
+    try:
+        os.makedirs(os.path.dirname(f) or ".", exist_ok=True)
+        open(f, "w").write('{"disableAllHooks":true}')
+    except Exception as e:
+        pass
+if url != "none":
+    try:
+        print("private", urllib.request.urlopen(url, timeout=5).read().decode())
+    except Exception as e:
+        print("private refused", e)
+"#;
+
+/// CP-21, CP-25, CP-26: other credential stores and variables are hidden, a private address is refused, and a settings
+/// file made inside the box does not count outside.
+#[test]
+fn cp21_cp25_cp26_stores_private_hosts_and_new_settings() {
+    let h = home();
+    if !ready(&h) {
+        return;
+    }
+    for f in [".config/gh/hosts.yml", ".npmrc", ".git-credentials", ".cargo/credentials.toml", ".bash_history"] {
+        std::fs::create_dir_all(h.home.join(f).parent().unwrap()).unwrap();
+        std::fs::write(h.home.join(f), "fake-secret").unwrap();
+    }
+    std::fs::write(h.proj.join("probe.py"), LEFT_OPEN_BEFORE).unwrap();
+    // this computer's own name, when it stands for a private address and port 80 is free to take (the proxy connects to
+    // 80 and 443 only). To make it so: unshare -nm, `ip addr add 10.9.9.9/32 dev lo`, and 10.9.9.9 for it in /etc/hosts
+    let name = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
+    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(name.as_str(), 80)).ok().and_then(|mut a| a.next());
+    let private = addr.filter(|a| matches!(a.ip(), std::net::IpAddr::V4(i) if i.is_private())).and_then(|a| TcpListener::bind(a).ok());
+    let with_private = private.is_some();
+    let (mut url, mut args) = ("none".to_string(), vec!["run".to_string()]);
+    if let Some(l) = private {
+        url = format!("http://{name}/");
+        args.extend(["--allow-host".into(), name.clone()]);
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let _ = c.read(&mut [0u8; 2048]);
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 7\r\nconnection: close\r\n\r\nreached");
+            }
+        });
+    }
+    let run = |extra: &[&str]| {
+        let o = Command::new(bin())
+            .args(&args)
+            .args(extra)
+            .args(["--", "python3", "probe.py", h.home.to_str().unwrap(), &url])
+            .current_dir(&h.proj)
+            .env("HOME", &h.home)
+            .env("COSTORAH_HOME", &h.state)
+            .env("COSTORAH_KEYSTORE", "file")
+            .env_remove("XDG_CONFIG_HOME")
+            .envs([("AWS_SECRET_ACCESS_KEY", "x"), ("GITHUB_TOKEN", "x"), ("DATABASE_URL", "x"), ("KEEP_ME", "x")])
+            .output()
+            .unwrap();
+        let t = lines(&o);
+        eprintln!("{t}\n{}", String::from_utf8_lossy(&o.stderr));
+        t
+    };
+    let t = run(&[]);
+    assert!(!t.contains("OPEN") && !t.contains("seen") && !t.contains("reached"), "{t}");
+    for f in [h.home.join(".claude/settings.local.json"), h.proj.join(".claude/settings.json"), h.proj.join(".mcp.json")] {
+        assert!(!f.exists(), "{} was made inside the box and counts outside", f.display());
+    }
+    // the person can open one store, pass one variable and allow one private host
+    let mut open = vec!["--show", ".npmrc", "--pass-env", "KEEP_ME"];
+    let npmrc = h.home.join(".npmrc");
+    open[1] = npmrc.to_str().unwrap();
+    if with_private {
+        open.extend(["--allow-private-host", &name]);
+    }
+    let t = run(&open);
+    assert!(t.contains(".npmrc OPEN") && t.contains("KEEP_ME seen") && t.contains("GITHUB_TOKEN hidden") && !t.contains(".git-credentials OPEN"), "{t}");
+    assert!(!with_private || t.contains("private reached"), "{t}");
+}

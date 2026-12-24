@@ -293,7 +293,7 @@
     <section class="view" data-view="laptops" hidden>
       <header class="title">
         <h1>Laptops</h1>
-        <p class="quiet">Each laptop keeps its own rules and log. Removing one from your account keeps its local protection.</p>
+        <p class="quiet">Each laptop keeps its own rules and log. A laptop you remove keeps its own protection, but the kill switch and web rules no longer reach it.</p>
       </header>
       <section class="panel card">
         <ul id="devices" class="dev-list"></ul>
@@ -323,7 +323,7 @@
 
       <section class="panel card">
         <div class="card-head">
-          <div><h2>Spending limits</h2><p class="quiet">A payment an agent tries over a limit is stopped before it goes out.</p></div>
+          <div><h2>Spending limits</h2><p class="quiet">A payment over a limit is stopped before it goes out. Limits only make things stricter: a payment within one still waits for your OK if the laptop asks for it.</p></div>
           <button type="button" class="btn btn-plain" id="add-limit"><svg class="ic"><use href="#i-plus"/></svg>Add a limit</button>
         </div>
         <div id="limit-rows" class="rows"></div>
@@ -366,7 +366,7 @@
             <button type="button" id="codes-new" class="btn btn-plain">Make new codes</button>
           </div>
           <p id="codes-left" class="quiet"></p>
-          <p class="hint">Making new codes stops the old ones. It needs a sign-in in the last 10 minutes.</p>
+          <p class="hint">Making new codes stops the old ones. It asks for your passkey when you signed in more than 10 minutes ago.</p>
         </section>
         <section class="panel card">
           <div class="card-head"><div><h2>This device</h2><p class="quiet">Alerts when a laptop asks for your OK</p></div></div>
@@ -390,7 +390,12 @@
           <div class="card-head"><div><h2>Signed-in browsers</h2></div></div>
           <p id="sessions" class="quiet"></p>
           <div class="row"><button type="button" class="btn btn-plain" data-logout><svg class="ic"><use href="#i-out"/></svg>Sign out</button><button type="button" id="sessions-end" class="btn btn-quiet danger">Sign out other browsers</button></div>
-          <p class="hint">Removing a passkey or signing out other browsers needs a sign-in in the last 10 minutes.</p>
+          <p class="hint">Changes that matter, such as removing a passkey or a laptop, ask for your passkey again when you signed in more than 10 minutes ago.</p>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Delete account</h2><p class="quiet">Everything we keep about you goes with it</p></div></div>
+          <p class="hint">Your passkeys, laptops, rules, requests and recovery codes are deleted, and a paid plan ends. Costorah on your laptops keeps working with its own rules.</p>
+          <div class="row"><button type="button" id="account-delete" class="btn btn-quiet danger">Delete my account</button></div>
         </section>
       </div>
     </section>

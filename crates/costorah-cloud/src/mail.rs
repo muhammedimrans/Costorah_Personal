@@ -75,7 +75,7 @@ impl Mailer {
         for _ in 0..WORKERS {
             let (rx, cmd) = (rx.clone(), cmd.clone());
             std::thread::spawn(move || loop {
-                let next = rx.lock().unwrap().recv();
+                let next = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
                 let Ok(msg) = next else { return };
                 if let Err(e) = deliver(&cmd, &msg, limit) {
                     eprintln!("costorah-cloud: a mail was not sent: {e}");

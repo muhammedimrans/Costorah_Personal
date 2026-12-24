@@ -212,43 +212,100 @@ pub enum PinState {
     Changed(String, String),
 }
 
+type Pins = BTreeMap<String, BTreeMap<String, PinState>>;
+
 /// Pins per (route, tool), optionally persisted as JSON so a restart does not re-trust a changed tool.
+///
+/// Several proxies (one per MCP server) and `mcp approve` share the file. Every change takes a lock on it, reads it
+/// again, changes that and replaces the file in one step, so no program writes back an old copy of another's pins.
 pub struct PinStore {
     path: Option<String>,
-    m: Mutex<BTreeMap<String, BTreeMap<String, PinState>>>,
+    m: Mutex<Pins>,
+    /// the file exists but could not be read: nothing is trusted until it can be
+    broken: std::sync::atomic::AtomicBool,
 }
 impl PinStore {
     pub fn open(path: Option<String>) -> Result<PinStore, String> {
         let m = match &path {
-            Some(p) if std::path::Path::new(p).exists() => {
-                let s = std::fs::read_to_string(p).map_err(|e| format!("mcp pins {p}: {e}"))?;
-                serde_json::from_str(&s).map_err(|e| format!("mcp pins {p}: {e}"))?
-            }
-            _ => BTreeMap::new(),
+            Some(p) => Self::read(p)?,
+            None => BTreeMap::new(),
         };
-        Ok(PinStore { path, m: Mutex::new(m) })
+        Ok(PinStore { path, m: Mutex::new(m), broken: false.into() })
     }
-    fn save(&self, m: &BTreeMap<String, BTreeMap<String, PinState>>) {
-        if let Some(p) = &self.path {
-            let tmp = format!("{p}.tmp");
-            if std::fs::write(&tmp, serde_json::to_vec_pretty(m).unwrap()).is_ok() {
-                let _ = std::fs::rename(&tmp, p);
-            }
+    /// As `open`; a file that cannot be read gives a store that trusts no tool, instead of one that knows none.
+    pub fn open_or_refuse(path: String) -> (PinStore, Option<String>) {
+        match Self::read(&path) {
+            Ok(m) => (PinStore { path: Some(path), m: Mutex::new(m), broken: false.into() }, None),
+            Err(e) => (PinStore { path: Some(path), m: Mutex::new(BTreeMap::new()), broken: true.into() }, Some(e)),
         }
     }
+    fn read(p: &str) -> Result<Pins, String> {
+        match std::fs::read_to_string(p) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("mcp pins {p}: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(format!("mcp pins {p}: {e}")),
+        }
+    }
+    pub fn broken(&self) -> bool {
+        self.broken.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// Change the pins under the lock, starting from what is on disk now. `f` returns whether it changed anything.
+    /// Where the file may not be written (inside the hard lock), the change holds for this program only.
+    fn update<T>(&self, f: impl FnOnce(&mut Pins) -> (bool, T)) -> Result<T, String> {
+        let mut m = self.m.lock().unwrap();
+        let Some(p) = &self.path else { return Ok(f(&mut m).1) };
+        // held until this returns; other programs wait here
+        let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(format!("{p}.lock"));
+        if let Ok(l) = &lock {
+            l.lock().map_err(|e| format!("mcp pins {p}: {e}"))?;
+        }
+        let r = Self::read(p);
+        self.broken.store(r.is_err(), std::sync::atomic::Ordering::SeqCst);
+        let mut now = r?;
+        if lock.is_err() {
+            // read-only here: what this program pinned itself is only in memory
+            for (route, tools) in m.iter() {
+                for (t, s) in tools {
+                    now.entry(route.clone()).or_default().entry(t.clone()).or_insert_with(|| s.clone());
+                }
+            }
+        }
+        let (changed, out) = f(&mut now);
+        if changed && lock.is_ok() {
+            let tmp = format!("{p}.tmp");
+            let write = || -> std::io::Result<()> {
+                use std::io::Write;
+                let mut o = std::fs::OpenOptions::new();
+                o.create(true).truncate(true).write(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+                let mut w = o.open(&tmp)?;
+                w.write_all(&serde_json::to_vec_pretty(&now)?)?;
+                w.sync_all()?;
+                std::fs::rename(&tmp, p)
+            };
+            write().map_err(|e| format!("mcp pins {p}: {e}"))?;
+        }
+        *m = now;
+        Ok(out)
+    }
+    /// What is known about a tool, as the file says now. Err when the file cannot be read.
+    pub fn lookup(&self, route: &str, tool: &str) -> Result<Option<PinState>, String> {
+        self.update(|m| (false, m.get(route).and_then(|r| r.get(tool)).cloned()))
+    }
     pub fn state(&self, route: &str, tool: &str) -> Option<PinState> {
-        self.m.lock().unwrap().get(route).and_then(|r| r.get(tool)).cloned()
+        self.lookup(route, tool).ok().flatten()
     }
     /// Operator approves a new definition hash (admin API). Only the hash currently pending can be approved.
     pub fn approve(&self, route: &str, tool: &str, hash: &str) -> bool {
-        let mut m = self.m.lock().unwrap();
-        let Some(PinState::Changed(_, new)) = m.get(route).and_then(|r| r.get(tool)).cloned() else { return false };
-        if new != hash {
-            return false;
-        }
-        m.get_mut(route).unwrap().insert(tool.to_string(), PinState::Pinned(new));
-        self.save(&m);
-        true
+        self.update(|m| match m.get(route).and_then(|r| r.get(tool)).cloned() {
+            Some(PinState::Changed(_, new)) if new == hash => {
+                m.get_mut(route).unwrap().insert(tool.to_string(), PinState::Pinned(new));
+                (true, true)
+            }
+            _ => (false, false),
+        })
+        .unwrap_or(false)
     }
     pub fn snapshot(&self) -> Value {
         serde_json::to_value(&*self.m.lock().unwrap()).unwrap()
@@ -281,39 +338,45 @@ fn judge_tool(route: &str, cfg: &McpRoute, pins: &PinStore, t: &Value, rep: &mut
         }
     }
     let h = tool_pin(t);
-    let mut m = pins.m.lock().unwrap();
-    let r = m.entry(route.to_string()).or_default();
     let cfg_pin = cfg.pins.get(name);
-    let keep = match (r.get(name).cloned(), cfg_pin, cfg.pin_mode.as_str()) {
-        // operator-supplied pin always wins
-        (_, Some(p), _) if *p == h => {
-            r.insert(name.into(), PinState::Pinned(h.clone()));
-            true
-        }
-        (_, Some(p), _) => {
-            r.insert(name.into(), PinState::Changed(p.clone(), h.clone()));
-            rep.hidden_changed.push((name.into(), p.clone(), h.clone()));
-            false
-        }
-        (None, None, "tofu") => {
-            r.insert(name.into(), PinState::Pinned(h.clone()));
-            rep.newly_pinned.push(name.into());
-            true
-        }
-        (None, None, _) => {
-            rep.hidden_unpinned.push(name.into());
-            false
-        }
-        (Some(PinState::Pinned(p)), None, _) if p == h => true,
-        (Some(PinState::Pinned(p)), None, _) | (Some(PinState::Changed(p, _)), None, _) => {
-            r.insert(name.into(), PinState::Changed(p.clone(), h.clone()));
-            rep.hidden_changed.push((name.into(), p, h.clone()));
-            false
-        }
-    };
-    let snapshot = m.clone();
-    drop(m);
-    pins.save(&snapshot);
+    let judged = pins.update(|m| {
+        let r = m.entry(route.to_string()).or_default();
+        let before = r.get(name).cloned();
+        let keep = match (before.clone(), cfg_pin, cfg.pin_mode.as_str()) {
+            // operator-supplied pin always wins
+            (_, Some(p), _) if *p == h => {
+                r.insert(name.into(), PinState::Pinned(h.clone()));
+                true
+            }
+            (_, Some(p), _) => {
+                r.insert(name.into(), PinState::Changed(p.clone(), h.clone()));
+                rep.hidden_changed.push((name.into(), p.clone(), h.clone()));
+                false
+            }
+            (None, None, "tofu") => {
+                r.insert(name.into(), PinState::Pinned(h.clone()));
+                rep.newly_pinned.push(name.into());
+                true
+            }
+            (None, None, _) => {
+                rep.hidden_unpinned.push(name.into());
+                false
+            }
+            (Some(PinState::Pinned(p)), None, _) if p == h => true,
+            (Some(PinState::Pinned(p)), None, _) | (Some(PinState::Changed(p, _)), None, _) => {
+                r.insert(name.into(), PinState::Changed(p.clone(), h.clone()));
+                rep.hidden_changed.push((name.into(), p, h.clone()));
+                false
+            }
+        };
+        (r.get(name) != before.as_ref(), keep)
+    });
+    // the pins cannot be read or written: this tool is not trusted
+    let keep = judged.unwrap_or_else(|_| {
+        rep.newly_pinned.retain(|n| n != name);
+        rep.hidden_unpinned.push(name.into());
+        false
+    });
     if keep {
         rep.kept.push(name.into());
     }
@@ -384,7 +447,8 @@ pub fn filter_tools_list(body: &[u8], ctype: &str, route: &str, cfg: &McpRoute, 
 
 /// tools/call admission against the pin store.
 pub fn call_pinned(route: &str, tool: &str, cfg: &McpRoute, pins: &PinStore) -> Result<(), Refusal> {
-    match pins.state(route, tool) {
+    let known = pins.lookup(route, tool).map_err(|e| Refusal("tool_pins_unreadable", e))?;
+    match known {
         Some(PinState::Pinned(_)) => Ok(()),
         Some(PinState::Changed(a, b)) => Err(Refusal("tool_definition_changed", format!("{tool}: pinned {} now {}", &a[..12], &b[..12]))),
         None if cfg.require_pinned => Err(Refusal("tool_not_pinned", tool.to_string())),

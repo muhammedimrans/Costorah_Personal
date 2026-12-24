@@ -60,9 +60,6 @@ pub const AGENT_WRITABLE: &[&str] = &[
 /// The agents' settings folders: readable, not writable (their hook settings live there).
 pub const AGENT_SETTINGS: &[&str] = &[".claude", ".codex", ".gemini", ".cursor", ".config/opencode"];
 
-/// The credential folders under the home folder.
-pub const SECRET_HOME: &[&str] = &[".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", ".azure"];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inputs {
     pub home: PathBuf,
@@ -75,6 +72,8 @@ pub struct Inputs {
     /// the aineb-agent program's folder
     pub exe_dir: Option<PathBuf>,
     pub extra_writable: Vec<PathBuf>,
+    /// credential files and folders that are refused (`hardlock::hidden_paths`)
+    pub secret: Vec<PathBuf>,
 }
 
 /// The three path lists for MXC's filesystem policy.
@@ -113,7 +112,7 @@ pub fn plan(i: &Inputs, exists: impl Fn(&Path) -> bool) -> Plan {
         // Claude Desktop's MCP list: readable for the MCP proxy, not writable
         ro.push(a.join("Claude"));
     }
-    let mut deny: Vec<PathBuf> = SECRET_HOME.iter().map(|r| i.home.join(r)).collect();
+    let mut deny: Vec<PathBuf> = i.secret.clone();
     for f in ["token", "secrets.json", "device.key", "device.key.dpapi"] {
         deny.push(i.state.join(f));
     }
@@ -192,6 +191,7 @@ mod win {
             temp: env_path("TEMP").or_else(|| env_path("TMP")),
             exe_dir: std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).map(crate::state::plain_path).and_then(|e| e.parent().map(Path::to_path_buf)),
             extra_writable: o.allow_write.iter().map(PathBuf::from).collect(),
+            secret: crate::hardlock::hidden_paths(&crate::state::home(), &o.show),
         }
     }
 
@@ -199,7 +199,7 @@ mod win {
         v.iter().map(|p| p.to_string_lossy().into_owned()).collect()
     }
 
-    fn request(cmdline: String, i: &Inputs, proxy_port: u16) -> ContainerRequest {
+    fn request(cmdline: String, i: &Inputs, proxy_port: u16, kept: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> ContainerRequest {
         let p = plan(i, |p| p.exists());
         let mut readonly = strings(&p.readonly);
         // the programs on PATH and the per-user program folders, as MXC finds them
@@ -211,7 +211,8 @@ mod win {
             }
         }
         let proxy = format!("http://127.0.0.1:{proxy_port}");
-        let mut env: Vec<(String, String)> = vec![("COSTORAH_SANDBOX".into(), "1".into()), ("COSTORAH_SERVICE_ADDR".into(), format!("127.0.0.1:{proxy_port}"))];
+        let mut env: Vec<(String, String)> = kept.into_iter().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).filter(|(k, _)| !k.starts_with("COSTORAH_S")).collect();
+        env.extend([("COSTORAH_SANDBOX".into(), "1".into()), ("COSTORAH_SERVICE_ADDR".into(), format!("127.0.0.1:{proxy_port}"))]);
         env.extend(crate::hardlock::proxy_env(&proxy).into_iter().map(|(k, v)| (k.to_string(), v)));
         let mut r = ContainerRequest::new(cmdline);
         r.working_directory = Some(i.project.to_string_lossy().into_owned());
@@ -224,7 +225,8 @@ mod win {
         });
         r.containment = Containment::ProcessContainer(ProcessContainerConfig::default());
         r.environment = Some(env);
-        r.inherit_default_environment = Some(true);
+        // only what `box_env` lets through, not the variables saved in the person's account
+        r.inherit_default_environment = Some(false);
         r
     }
 
@@ -241,7 +243,7 @@ mod win {
     const NEEDS: &str = "the Windows hard lock needs Windows 11 24H2 (build 26100.9278 or later) or 25H2 with recent updates, where Microsoft Execution Containers can run; the hooks and the MCP proxy still protect you";
 
     pub fn check() -> Result<String, String> {
-        let r = request("cmd.exe /d /c exit 0".into(), &inputs(&Options { allow_hosts: vec![], allow_write: vec![], network: true, cmd: vec![] }), 1);
+        let r = request("cmd.exe /d /c exit 0".into(), &inputs(&Options { network: true, ..Options::default() }), 1, crate::hardlock::box_env(&[]).0);
         probe(&r).map(|_| "Microsoft Execution Containers (ProcessContainer) can run Costorah's box".to_string()).map_err(|e| format!("{e}; {NEEDS}"))
     }
 
@@ -273,8 +275,8 @@ mod win {
         };
         let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
         // --no-network: the proxy still carries the hooks' calls to the service, but lets no host through
-        let egress = if o.network { crate::egress::load(&dir) } else { crate::egress::EgressFile { mode: "deny".into(), allow: vec![] } };
-        let rules = Arc::new(Rules { egress, extra: if o.network { o.allow_hosts.clone() } else { vec![] } });
+        let egress = if o.network { crate::egress::load(&dir) } else { crate::egress::EgressFile { mode: "deny".into(), allow: vec![], private: vec![] } };
+        let rules = Arc::new(Rules { egress, extra: if o.network { o.allow_hosts.clone() } else { vec![] }, private: if o.network { o.private_hosts.clone() } else { vec![] } });
         let service: Option<SocketAddr> = cfg.listen.parse().ok().filter(|a: &SocketAddr| a.ip().is_loopback());
         let listen = cfg.listen.clone();
         std::thread::spawn(move || {
@@ -288,11 +290,15 @@ mod win {
                 });
             }
         });
-        let r = request(command_line(&program, &o.cmd[1..]), &inputs(&o), port);
+        let (kept, left_out) = crate::hardlock::box_env(&o.pass_env);
+        crate::hardlock::say_env(&left_out);
+        let r = request(command_line(&program, &o.cmd[1..]), &inputs(&o), port, kept);
         if let Err(e) = probe(&r) {
             eprintln!("aineb-run: {e}. {NEEDS}.");
             return 2;
         }
+        let i = inputs(&o);
+        let missing = crate::hardlock::Missing::now(&i.home, &i.project);
         let mut opts = SpawnExtendedOptions::default();
         opts.stdio = SpawnStdio::Inherit;
         let mut child = match v1::spawn_with_extended_options(r, opts) {
@@ -302,6 +308,7 @@ mod win {
                 return 125;
             }
         };
+        let _watch = missing.watch(cfg.listen.clone());
         match child.wait() {
             Ok(WaitResult::Exited(c)) => c,
             Ok(other) => {
@@ -335,6 +342,7 @@ mod tests {
             temp: Some(PathBuf::from(r"C:\Users\k\AppData\Local\Temp")),
             exe_dir: Some(PathBuf::from(r"C:\Users\k\AppData\Local\Programs\costorah")),
             extra_writable: vec![],
+            secret: vec![PathBuf::from(r"C:\Users\k").join(".ssh")],
         }
     }
 

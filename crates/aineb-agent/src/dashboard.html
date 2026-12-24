@@ -124,6 +124,7 @@
   .steps > li.done .step-body h3 { text-decoration: line-through; text-decoration-color: var(--dim); }
   .steps > li.done .step-body > p { display: none; }
 
+  .wait-full { white-space: pre-wrap; max-height: 24em; overflow: auto; }
   .waiting { box-shadow: inset 0 0 0 2px var(--orange); }
   .wait-list { list-style: none; margin: 0; padding: 0; }
   .wait-list > li { display: block; padding: 0.95rem 0; border-top: 1px solid var(--line); }
@@ -567,7 +568,7 @@
       var b = el('button', labels[a], 'chip'); b.type = 'button';
       b.onclick = function () {
         if (!confirm(labels[a] + ' "' + r.tool + ' ' + r.target + '"?')) return;
-        api('POST', '/v1/rules', { tool: r.tool, match: '^' + esc(r.target), action: a, reason: 'set from the dashboard' })
+        api('POST', '/v1/rules', { tool: r.tool, match: '^' + esc(r.target) + (a === 'allow' ? '$' : ''), action: a, reason: 'set from the dashboard' })
           .then(function () { toast('Rule added: ' + labels[a].toLowerCase() + ' ' + r.target); refresh(); }).catch(function (e) { toast(e.message, true); });
       };
       btns.appendChild(b);
@@ -613,8 +614,9 @@
       if (g.gemini_hooks) on.push('Gemini CLI');
       if (g.opencode_plugin) on.push('OpenCode');
       if ((g.mcp_files || []).length || g.agent_mcp) on.push('MCP servers');
-      $('err').hidden = !s.rules_error;
-      $('err').textContent = s.rules_error ? 'Your rules file has an error, so the last good rules still apply: ' + s.rules_error : '';
+      var problems = s.problems || [];
+      $('err').hidden = !problems.length;
+      $('err').textContent = problems.length ? 'Something is wrong with your settings: ' + problems.join(' · ') : '';
       $('protect').className = 'panel-glow card' + (killed ? ' stopped' : '');
       each('[data-switch]', function (x) { x.className = 'switch' + (killed ? ' off' : ''); });
       setText('[data-switch-word]', killed ? 'Stopped' : 'On');
@@ -755,7 +757,7 @@
     var p = q.phone || {};
     if (phoneChip[p.state]) top.appendChild(phoneChip[p.state](p));
     li.appendChild(top);
-    li.appendChild(el('code', q.target, 'wait-cmd'));
+    li.appendChild(el('code', q.full || q.target, 'wait-cmd' + (q.full ? ' wait-full' : '')));
     if ((q.reasons || []).length) li.appendChild(el('p', 'Why Costorah asks: ' + q.reasons.join('; '), 'wait-why'));
     var btns = el('div', null, 'wait-btns');
     [['approve', 'Approve once', 'btn btn-go'], ['deny', 'Deny', 'btn btn-deny'], ['always_allow', 'Always allow', 'btn btn-plain'], ['always_block', 'Always block', 'btn btn-plain']].forEach(function (b) {

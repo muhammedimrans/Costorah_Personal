@@ -20,8 +20,9 @@
 //!     dropped, no_new_privs is set, and a seccomp filter refuses ptrace, mount, new namespaces, kernel keyrings, BPF,
 //!     module loading and terminal input injection (TIOCSTI).
 //!
-//!   * Secrets: the credential folders (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`) are covered by an
-//!     empty read-only folder and `~/.netrc` by an empty file; an ssh-agent socket outside the runtime folder is
+//!   * Secrets: the credential stores (`SECRET_HOME_PATHS`: SSH, cloud accounts, gh, npm, browsers, shell histories,
+//!     ...) are covered by an empty read-only folder or an empty file (`--show PATH` lets one in); environment
+//!     variables other than the usual ones stay outside (`--pass-env NAME` hands one on); an ssh-agent socket outside the runtime folder is
 //!     blanked and SSH_AUTH_SOCK removed.
 //!   * Landlock (best effort, whatever the kernel supports): reading files and starting programs only in the system
 //!     folders, your home folder, the project and /tmp (not other people's home folders, /root, /mnt or /media), and
@@ -31,8 +32,9 @@
 //!     `aineb-agent run --check` and `doctor` say how much of it this kernel enforces.
 //!
 //! Not covered (yet): ~/.claude.json stays writable because Claude Code writes its own state there (the config guard
-//! repairs MCP changes in it); settings files that do not exist yet cannot be mounted over; a host on the allowed list
-//! (github.com) can still receive data. macOS: see `seatbelt.rs`.
+//! repairs MCP changes in it); a settings file that does not exist yet cannot be mounted over, so one that appears is
+//! moved aside within a moment; a host on the allowed list (github.com) can still receive data, so an agent in the box
+//! can upload what it can read; the agents' own sign-ins stay readable. macOS: see `seatbelt.rs`.
 
 // the Windows box uses only part of the shared code (the proxy, the command line)
 #![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
@@ -73,12 +75,18 @@ pub fn ca_env_paths() -> Vec<PathBuf> {
 /// Port of the proxy inside the box (its own loopback, so it cannot clash with anything outside).
 pub const PROXY_PORT: u16 = 7470;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Options {
     /// extra hosts allowed for this run only
     pub allow_hosts: Vec<String>,
     /// macOS: extra folders the command may write to (on Linux the home folder is writable already)
     pub allow_write: Vec<String>,
+    /// hosts allowed for this run that may be on a private network
+    pub private_hosts: Vec<String>,
+    /// credential files and folders the command may read after all
+    pub show: Vec<String>,
+    /// environment variables handed on besides the usual ones
+    pub pass_env: Vec<String>,
     /// false: no proxy at all, the command has no network
     pub network: bool,
     pub cmd: Vec<String>,
@@ -97,7 +105,7 @@ pub fn keep_hooks_on(cmd: &mut Vec<String>) {
 }
 
 pub fn parse_args(a: &[&str]) -> Result<Options, String> {
-    let mut o = Options { allow_hosts: vec![], allow_write: vec![], network: true, cmd: vec![] };
+    let mut o = Options { network: true, ..Options::default() };
     let mut i = 0;
     while i < a.len() {
         match a[i] {
@@ -113,6 +121,21 @@ pub fn parse_args(a: &[&str]) -> Result<Options, String> {
             "--allow-write" => {
                 let d = a.get(i + 1).ok_or("--allow-write needs a folder")?;
                 o.allow_write.push(d.to_string());
+                i += 1;
+            }
+            "--allow-private-host" => {
+                let h = a.get(i + 1).ok_or("--allow-private-host needs a host")?;
+                o.private_hosts.push(crate::egress::clean_host(h));
+                i += 1;
+            }
+            "--show" => {
+                let d = a.get(i + 1).ok_or("--show needs a file or folder, such as ~/.npmrc")?;
+                o.show.push(d.to_string());
+                i += 1;
+            }
+            "--pass-env" => {
+                let d = a.get(i + 1).ok_or("--pass-env needs the name of an environment variable")?;
+                o.pass_env.push(d.to_string());
                 i += 1;
             }
             "--no-network" => o.network = false,
@@ -138,11 +161,19 @@ pub fn parse_args(a: &[&str]) -> Result<Options, String> {
 pub struct Rules {
     pub egress: crate::egress::EgressFile,
     pub extra: Vec<String>,
+    /// allowed for this run, also on a private network
+    pub private: Vec<String>,
 }
 
 impl Rules {
     pub fn host_allowed(&self, host: &str) -> bool {
-        self.egress.mode == "off" || crate::egress::allowed(&self.egress, host) || self.extra.iter().any(|p| crate::egress::host_matches(p, host))
+        self.egress.mode == "off" || crate::egress::allowed(&self.egress, host) || self.extra.iter().chain(&self.private).any(|p| crate::egress::host_matches(p, host))
+    }
+    /// May this name lead to a private address? Only when the person said so for this host, or allowed the address
+    /// itself.
+    fn private_ok(&self, host: &str) -> bool {
+        let listed = |l: &[String]| l.iter().any(|p| crate::egress::host_matches(p, host));
+        listed(&self.private) || listed(&self.egress.private) || (host.parse::<IpAddr>().is_ok() && (listed(&self.egress.allow) || listed(&self.extra)))
     }
 }
 
@@ -160,6 +191,35 @@ pub fn address_refused(ip: IpAddr) -> bool {
     }
 }
 
+/// Addresses that are not on the public internet: private networks (home, office, VPN), carrier NAT, and ranges
+/// reserved for tests and documentation. An allowed public name could be pointed at one of them (DNS rebinding) to
+/// reach a router or a company server.
+pub fn address_private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, c, _] = v.octets();
+            v.is_private() || v.is_documentation() || (a == 100 && (64..128).contains(&b)) || (a == 192 && b == 0 && c == 0) || (a == 198 && (b == 18 || b == 19)) || (a == 192 && b == 88 && c == 99) || a >= 240
+        }
+        IpAddr::V6(v) => {
+            let s = v.segments();
+            // an IPv4 address inside an IPv6 one: ::ffff:a.b.c.d, ::a.b.c.d, NAT64 (64:ff9b::/96), 6to4 (2002::/16)
+            let v4 = |h: u16, l: u16| IpAddr::V4(std::net::Ipv4Addr::from(((h as u32) << 16) | l as u32));
+            let inner = if s[..5] == [0; 5] && (s[5] == 0 || s[5] == 0xffff) || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                Some(v4(s[6], s[7]))
+            } else if s[0] == 0x2002 {
+                Some(v4(s[1], s[2]))
+            } else {
+                None
+            };
+            inner.map(|i| address_private(i) || address_refused(i)).unwrap_or(false)
+                || (s[0] & 0xfe00) == 0xfc00 // fc00::/7, private
+                || (s[0] & 0xffc0) == 0xfec0 // fec0::/10, the older private range
+                || (s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1) // 64:ff9b:1::/48, local NAT64
+                || (s[0] == 0x2001 && (s[1] == 0xdb8 || s[1] == 0)) // documentation, Teredo
+        }
+    }
+}
+
 /// Decide one connection: the addresses to try, or the reason it is refused.
 pub fn decide(rules: &Rules, host: &str, port: u16, resolve: impl Fn(&str, u16) -> io::Result<Vec<SocketAddr>>) -> Result<Vec<SocketAddr>, String> {
     let host = crate::egress::clean_host(host);
@@ -173,7 +233,12 @@ pub fn decide(rules: &Rules, host: &str, port: u16, resolve: impl Fn(&str, u16) 
         return Err(format!("{host} is not on the allowed hosts (add it with `aineb-agent egress allow {host}`)"));
     }
     let addrs = resolve(&host, port).map_err(|e| format!("{host}: {e}"))?;
-    let ok: Vec<SocketAddr> = addrs.into_iter().filter(|a| !address_refused(a.ip())).collect();
+    let open: Vec<SocketAddr> = addrs.into_iter().filter(|a| !address_refused(a.ip())).collect();
+    let private_ok = rules.private_ok(&host);
+    let ok: Vec<SocketAddr> = open.iter().filter(|a| private_ok || !address_private(a.ip())).copied().collect();
+    if ok.is_empty() && !open.is_empty() {
+        return Err(format!("{host} is on a private network (if it is yours, `aineb-agent egress allow-private {host}` allows it)"));
+    }
     if ok.is_empty() {
         return Err(format!("{host} points at this computer or a local-only address"));
     }
@@ -417,12 +482,9 @@ pub fn audit(listen: &str, decision: &str, detail: &str) {
 /// Files and folders mounted read-only inside the box (only those that exist), and files hidden.
 pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut ro = vec![];
-    for rel in [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".config/Claude/claude_desktop_config.json", ".mcp.json", ".codex/hooks.json", ".config/opencode/plugins/costorah.js"] {
-        ro.push(home.join(rel));
-    }
-    for rel in [".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json"] {
-        ro.push(cwd.join(rel));
-    }
+    // the same lists as the macOS box: settings, MCP lists, and git files that run programs outside the box later
+    ro.extend(crate::seatbelt::PROTECTED_HOME_FILES.iter().map(|r| home.join(r)));
+    ro.extend(crate::seatbelt::PROTECTED_PROJECT_FILES.iter().map(|r| cwd.join(r)));
     ro.push(crate::install::service_path());
     ro.push(state.to_path_buf());
     if let Ok(e) = std::env::current_exe() {
@@ -443,12 +505,168 @@ pub fn protected_paths(home: &Path, cwd: &Path, state: &Path) -> (Vec<PathBuf>, 
     (keep(ro), keep(hide))
 }
 
+/// Where programs keep passwords, keys and tokens, under the home folder: nothing inside the box may read these
+/// (`--show PATH` lets one in). The agents' own sign-ins (`~/.claude/.credentials.json`, ...) are not here: without
+/// them the agent in the box could not work.
+pub const SECRET_HOME_PATHS: &[&str] = &[
+    // keys and cloud accounts
+    ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", "_netrc", ".azure", ".config/gcloud", ".config/doctl", ".config/hcloud", ".config/scaleway", ".oci", ".aliyun",
+    ".bluemix", ".fly", ".config/heroku", ".config/netlify", ".netlify", ".vercel", ".local/share/com.vercel.cli", ".config/.wrangler", ".wrangler", ".config/stripe", ".databrickscfg",
+    ".snowflake", ".snowsql", ".terraform.d/credentials.tfrc.json", ".terraformrc", ".pulumi/credentials.json", ".vault-token", ".config/sops", ".config/rclone", ".s3cfg", ".boto",
+    ".config/op", ".password-store", ".local/share/keyrings", ".local/share/kwalletd", ".config/ngrok", ".ngrok2", ".config/containers/auth.json",
+    // code hosting and package registries
+    ".git-credentials", ".config/git/credentials", ".config/gh", ".config/hub", ".config/glab-cli", ".npmrc", ".yarnrc.yml", ".pypirc", ".config/pip/pip.conf", ".pip/pip.conf",
+    ".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".composer/auth.json", ".config/composer/auth.json", ".m2/settings.xml", ".gradle/gradle.properties", ".nuget/NuGet/NuGet.Config",
+    ".config/huggingface", ".cache/huggingface/token", ".huggingface/token",
+    // databases
+    ".pgpass", ".my.cnf", ".mylogin.cnf", ".mongodb",
+    // browsers (cookies are sign-ins) and mail
+    ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".config/vivaldi", ".config/opera", "snap/firefox", "snap/chromium", ".var/app", ".thunderbird",
+    "Library/Keychains", "Library/Cookies", "Library/Safari", "Library/Mail", "Library/Messages", "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
+    "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge", "Library/Application Support/Arc", "Library/Containers/com.apple.Safari",
+    "AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data", "AppData/Local/BraveSoftware", "AppData/Roaming/Mozilla", "AppData/Roaming/gcloud", "AppData/Roaming/GitHub CLI", "AppData/Roaming/NuGet/NuGet.Config",
+    // what was typed before often holds a password
+    ".bash_history", ".zsh_history", ".zsh_sessions", ".local/share/fish/fish_history", ".python_history", ".node_repl_history", ".psql_history", ".mysql_history", ".rediscli_history", ".sqlite_history", ".irb_history", ".lesshst",
+];
+
+/// A path from the command line, with `~` for the home folder.
+fn from_home(home: &Path, p: &str) -> PathBuf {
+    match p {
+        "~" => home.to_path_buf(),
+        _ => p.strip_prefix("~/").map(|r| home.join(r)).unwrap_or_else(|| std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p))),
+    }
+}
+
+/// The credential paths to hide, without the ones the person wants shown.
+pub fn hidden_paths(home: &Path, show: &[String]) -> Vec<PathBuf> {
+    let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
+    let show: Vec<PathBuf> = show.iter().map(|s| real(from_home(home, s))).collect();
+    SECRET_HOME_PATHS.iter().map(|r| home.join(r)).filter(|p| !show.contains(&real(p.clone()))).collect()
+}
+
 /// Credential folders covered by an empty read-only folder in the Linux box, and credential files covered by an empty
 /// file (only those that exist).
-pub fn secret_paths(home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let dirs = [".ssh", ".aws", ".gnupg", ".kube", ".docker"].iter().map(|r| home.join(r)).filter(|p| p.is_dir()).filter_map(|p| p.canonicalize().ok()).collect();
-    let files = [".netrc"].iter().map(|r| home.join(r)).filter(|p| p.is_file()).filter_map(|p| p.canonicalize().ok()).collect();
+pub fn secret_paths(home: &Path, show: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let (mut dirs, mut files) = (vec![], vec![]);
+    for p in hidden_paths(home, show).into_iter().filter_map(|p| p.canonicalize().ok()) {
+        let l = if p.is_dir() { &mut dirs } else { &mut files };
+        if !l.contains(&p) {
+            l.push(p);
+        }
+    }
     (dirs, files)
+}
+
+/// Environment variables the command gets. The rest stay outside, because shells often hold keys (`DATABASE_URL`,
+/// `STRIPE_KEY`); `--pass-env NAME` hands one on. The agents' own keys and settings are let in.
+pub fn env_passes(name: &str, pass: &[String]) -> bool {
+    const NAMES: &[&str] = &[
+        "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TERMINFO", "TERMINFO_DIRS", "COLORTERM", "COLUMNS", "LINES", "LANG", "LANGUAGE", "TZ", "PWD", "OLDPWD", "SHLVL", "HOSTNAME", "HOSTTYPE",
+        "TMPDIR", "TMP", "TEMP", "EDITOR", "VISUAL", "GIT_EDITOR", "PAGER", "GIT_PAGER", "LESS", "LS_COLORS", "CLICOLOR", "CLICOLOR_FORCE", "NO_COLOR", "FORCE_COLOR", "CI", "DEBUG", "VERBOSE", "MAKEFLAGS", "NIX_PATH", "NIX_PROFILES",
+        "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "GOPATH", "GOROOT", "GOBIN", "GOFLAGS", "GOTOOLCHAIN", "CARGO_HOME", "CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "CARGO_TERM_COLOR", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTFLAGS",
+        "RUST_LOG", "RUST_BACKTRACE", "NODE_ENV", "NODE_PATH", "NODE_OPTIONS", "NVM_DIR", "NVM_BIN", "FNM_DIR", "VOLTA_HOME", "PNPM_HOME", "BUN_INSTALL", "DENO_DIR", "DENO_INSTALL", "COREPACK_HOME", "PYTHONPATH", "PYTHONHOME",
+        "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV", "CONDA_EXE", "PYENV_ROOT", "RBENV_ROOT", "GEM_HOME", "GEM_PATH", "SDKMAN_DIR", "GRADLE_USER_HOME", "MAVEN_OPTS", "JAVA_OPTS",
+        "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LIBRARY_PATH", "CPATH", "PKG_CONFIG_PATH", "CMAKE_PREFIX_PATH", "MANPATH", "INFOPATH", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET",
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "PIP_CERT", "CARGO_HTTP_CAINFO", "AWS_CA_BUNDLE", "DENO_CERT",
+        // the agents' own sign-ins
+        "OPENAI_API_KEY", "OPENAI_BASE_URL", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT", "CURSOR_API_KEY",
+        // Windows
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
+        "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "ALLUSERSPROFILE", "PUBLIC", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "OS", "NUMBER_OF_PROCESSORS", "PSMODULEPATH",
+    ];
+    const PREFIXES: &[&str] = &["LC_", "XDG_", "COSTORAH_", "CLAUDE_", "ANTHROPIC_", "CODEX_", "OPENCODE_", "GEMINI_CLI_", "HOMEBREW_PREFIX", "HOMEBREW_CELLAR", "HOMEBREW_REPOSITORY", "TERM_PROGRAM", "PROCESSOR_"];
+    let up = name.to_ascii_uppercase();
+    pass.iter().any(|p| p == name) || NAMES.contains(&up.as_str()) || PREFIXES.iter().any(|p| up.starts_with(p))
+}
+
+/// The variables to hand on, and the names of those that stay outside.
+pub fn box_env(pass: &[String]) -> (Vec<(std::ffi::OsString, std::ffi::OsString)>, Vec<String>) {
+    let (mut keep, mut out) = (vec![], vec![]);
+    for (k, v) in std::env::vars_os() {
+        let name = k.to_string_lossy().into_owned();
+        if PROXY_ENV.contains(&name.as_str()) || matches!(name.as_str(), "SSH_AUTH_SOCK" | "_") {
+            continue;
+        }
+        if env_passes(&name, pass) {
+            keep.push((k, v));
+        } else {
+            out.push(name);
+        }
+    }
+    out.sort();
+    (keep, out)
+}
+
+/// Say which variables stay outside, so that a program that misses one is no riddle.
+pub fn say_env(left_out: &[String]) {
+    if !left_out.is_empty() {
+        let n = left_out.len();
+        let more = if n > 12 { ", ..." } else { "" };
+        eprintln!("aineb-run: {n} environment variable{} not handed to the command ({}{more}); `--pass-env NAME` hands one on", if n == 1 { "" } else { "s" }, left_out[..n.min(12)].join(", "));
+    }
+}
+
+/// Settings files (hooks, MCP lists) that do not exist when the box starts. There is nothing to mount over then, so
+/// one that appears while the box runs is moved aside at once: agents outside the box would run what it says.
+pub struct Missing(Vec<(PathBuf, PathBuf)>);
+
+impl Missing {
+    pub fn now(home: &Path, project: &Path) -> Missing {
+        use crate::seatbelt::{PROTECTED_HOME_FILES, PROTECTED_PROJECT_FILES};
+        let git = project.join(".git").is_dir();
+        let all = PROTECTED_HOME_FILES.iter().map(|r| (home, *r)).chain(PROTECTED_PROJECT_FILES.iter().filter(|r| git || !r.starts_with(".git/")).map(|r| (project, *r)));
+        Missing(all.map(|(base, r)| (base.to_path_buf(), base.join(r))).filter(|(_, p)| p.symlink_metadata().is_err()).collect())
+    }
+
+    /// Move the files that have appeared aside. Returns what was done, in words.
+    pub fn set_aside(&self) -> Vec<String> {
+        let mut said = vec![];
+        for (base, p) in &self.0 {
+            if p.symlink_metadata().is_err() {
+                continue;
+            }
+            // a folder on the way that is a link could lead to a file outside: the link itself is what goes
+            let mut what = p.clone();
+            for a in p.ancestors().skip(1).take_while(|a| *a != base.as_path()) {
+                if a.symlink_metadata().map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+                    what = a.to_path_buf();
+                }
+            }
+            let mut name = what.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".costorah-setaside-{}", crate::service::now()));
+            if std::fs::rename(&what, what.with_file_name(name)).is_ok() {
+                said.push(format!("{} was created inside the box and moved aside (it could run programs outside the box); look at it before you use it", what.display()));
+            }
+        }
+        said
+    }
+
+    /// Watch until `stop` drops its sender; the last look comes after the box ended.
+    pub fn watch(self, listen: String) -> MissingWatch {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::spawn(move || loop {
+            let over = !matches!(rx.recv_timeout(Duration::from_millis(200)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+            for s in self.set_aside() {
+                eprintln!("aineb-run: {s}");
+                audit(&listen, "deny", &s);
+            }
+            if over {
+                return;
+            }
+        });
+        MissingWatch(Some(tx), Some(t))
+    }
+}
+
+pub struct MissingWatch(Option<std::sync::mpsc::Sender<()>>, Option<std::thread::JoinHandle<()>>);
+
+impl Drop for MissingWatch {
+    fn drop(&mut self) {
+        self.0.take();
+        if let Some(t) = self.1.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 /// An ssh-agent socket the box must not reach: SSH_AUTH_SOCK, unless it is inside the runtime folder (hidden whole).
@@ -512,14 +730,18 @@ mod linux {
 
     /// Whether this computer allows the hard lock. Ok(note) or Err(why not).
     pub fn check() -> Result<String, String> {
+        // SAFETY: getuid and getgid take nothing and cannot fail.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             return Err(format!("fork: {}", errno()));
         }
         if pid == 0 {
+            // SAFETY: unshare takes only flags; it changes this child alone.
             let ok = unsafe { libc::unshare(NS_FLAGS) } == 0 && map_ids(uid, gid).is_ok();
             if !ok {
+                // SAFETY: _exit ends this forked child at once, without running the parent's exit handlers.
                 unsafe { libc::_exit(1) }
             }
             // what the kernel enforces of the Landlock rules (an empty rule set: this child can read nothing after)
@@ -529,9 +751,11 @@ mod linux {
                 Ok(landlock::RulesetStatus::NotEnforced) => 12,
                 Err(_) => 13,
             };
+            // SAFETY: _exit ends this forked child at once, without running the parent's exit handlers.
             unsafe { libc::_exit(code) }
         }
         let mut st = 0;
+        // SAFETY: `st` is a live, writable int for the whole call.
         unsafe { libc::waitpid(pid, &mut st, 0) };
         let code = if libc::WIFEXITED(st) { libc::WEXITSTATUS(st) } else { 1 };
         let landlock = match code {
@@ -595,6 +819,7 @@ mod linux {
 
     fn mount(src: Option<&CStr>, target: &CStr, fstype: Option<&CStr>, flags: libc::c_ulong, data: Option<&CStr>) -> io::Result<()> {
         let p = |c: Option<&CStr>| c.map(|c| c.as_ptr()).unwrap_or(std::ptr::null());
+        // SAFETY: every pointer is null or comes from a CStr that lives through the call; the kernel only reads them.
         let r = unsafe { libc::mount(p(src), target.as_ptr(), p(fstype), flags, p(data).cast()) };
         if r == 0 {
             Ok(())
@@ -606,7 +831,9 @@ mod linux {
     /// Bind a path over itself and make that read-only, keeping the flags the kernel locks (nosuid, nodev, ...).
     fn bind_ro(p: &CStr) -> io::Result<()> {
         mount(Some(p), p, None, libc::MS_BIND | libc::MS_REC, None)?;
+        // SAFETY: statvfs is a plain C struct of numbers, for which all zeros is a valid value.
         let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `p` is a NUL-terminated string and `st` a live, writable statvfs.
         if unsafe { libc::statvfs(p.as_ptr(), &mut st) } != 0 {
             return Err(errno());
         }
@@ -622,6 +849,7 @@ mod linux {
     }
 
     fn loopback_up() -> io::Result<()> {
+        // SAFETY: the socket is ours and closed once; `ifr` is a zeroed plain C struct whose name (at most 16 bytes, NUL-terminated) and flags are set before the kernel reads it.
         unsafe {
             let s = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
             if s < 0 {
@@ -665,6 +893,7 @@ mod linux {
     fn drop_privileges() -> io::Result<()> {
         // root inside the box gets no capabilities back on exec, and none can be kept across a uid change
         const SECURE: libc::c_ulong = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7);
+        // SAFETY: prctl gets only numbers; capset gets a header and the two data blocks that version 3 of the call reads, both alive for the call.
         unsafe {
             if libc::prctl(libc::PR_SET_SECUREBITS, SECURE, 0, 0, 0) != 0 {
                 return Err(errno());
@@ -831,6 +1060,7 @@ mod linux {
     fn install_seccomp() -> io::Result<()> {
         let prog = seccomp_program();
         let fprog = libc::sock_fprog { len: prog.len() as u16, filter: prog.as_ptr() as *mut _ };
+        // SAFETY: `fprog` and the filter it points to (`prog`) live through the call; the kernel copies them.
         if unsafe { libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER as libc::c_ulong, &fprog as *const _ as libc::c_ulong, 0, 0) } != 0 {
             return Err(errno());
         }
@@ -868,7 +1098,7 @@ mod linux {
     pub fn run(o: Options) -> i32 {
         let dir = crate::state::state_dir();
         let cfg = crate::state::Config::load(&dir);
-        let rules = Arc::new(Rules { egress: crate::egress::load(&dir), extra: o.allow_hosts.clone() });
+        let rules = Arc::new(Rules { egress: crate::egress::load(&dir), extra: o.allow_hosts.clone(), private: o.private_hosts.clone() });
         // before the token is hidden: the hooks inside use the box token
         if let Err(e) = crate::state::ensure_box_token(&dir) {
             eprintln!("aineb-run: warning: {e}; the hooks inside the box cannot reach the Costorah service (is it set up? `aineb-agent setup`)");
@@ -876,6 +1106,7 @@ mod linux {
         let home = crate::state::home();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let (ro, hide) = protected_paths(&home, &cwd, &dir);
+        // SAFETY: getuid and getgid take nothing and cannot fail.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
         let mut tmpfs = vec![];
         for p in [PathBuf::from(format!("/run/user/{uid}")), PathBuf::from("/tmp/.X11-unix")] {
@@ -891,7 +1122,7 @@ mod linux {
         if let Some(sock) = agent_socket(Path::new(&format!("/run/user/{uid}"))) {
             blank_sockets.push(cstr(&sock));
         }
-        let (secret_dirs, secret_files) = secret_paths(&home);
+        let (secret_dirs, secret_files) = secret_paths(&home, &o.show);
         let landlock_readable = landlock_readable(&home, &cwd);
         let tmp = match private_tmp() {
             Ok(t) => t,
@@ -911,11 +1142,14 @@ mod linux {
             return 125;
         }
         // the command's environment
-        std::env::set_var("COSTORAH_SANDBOX", "1");
-        std::env::remove_var("SSH_AUTH_SOCK");
-        for k in PROXY_ENV {
-            std::env::remove_var(k);
+        let (keep, left_out) = box_env(&o.pass_env);
+        say_env(&left_out);
+        for (k, _) in std::env::vars_os() {
+            if !keep.iter().any(|(n, _)| *n == k) {
+                std::env::remove_var(k);
+            }
         }
+        std::env::set_var("COSTORAH_SANDBOX", "1");
         if o.network {
             for (k, v) in proxy_env(&format!("http://127.0.0.1:{PROXY_PORT}")) {
                 std::env::set_var(k, v);
@@ -936,7 +1170,9 @@ mod linux {
             network: o.network,
             argv: o.cmd.iter().map(|a| CString::new(a.as_bytes()).unwrap_or_default()).collect(),
         };
+        let missing = Missing::now(&home, &cwd);
         let parent = std::process::id() as libc::pid_t;
+        // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             eprintln!("aineb-run: fork: {}", errno());
@@ -946,14 +1182,17 @@ mod linux {
             drop(svc_l);
             drop(proxy_l);
             let code = outer_child(&plan, parent);
+            // SAFETY: _exit ends this forked child at once, without running the parent's exit handlers.
             unsafe { libc::_exit(code) }
         }
         // outside: serve the proxy and the service socket, then wait
+        // SAFETY: SIG_IGN is a valid handler for both signals; no Rust code runs in a signal handler.
         unsafe {
             libc::signal(libc::SIGINT, libc::SIG_IGN);
             libc::signal(libc::SIGQUIT, libc::SIG_IGN);
         }
         let listen = cfg.listen.clone();
+        let watch = missing.watch(listen.clone());
         if let (Some(l), Some(addr)) = (svc_l, svc_addr) {
             std::thread::spawn(move || {
                 for c in l.incoming().flatten() {
@@ -979,7 +1218,9 @@ mod linux {
             });
         }
         let mut st = 0;
+        // SAFETY: `st` is a live, writable int for the whole call.
         while unsafe { libc::waitpid(pid, &mut st, 0) } < 0 && errno().kind() == io::ErrorKind::Interrupted {}
+        drop(watch);
         let _ = std::fs::remove_dir_all(&tmp);
         if libc::WIFEXITED(st) {
             libc::WEXITSTATUS(st)
@@ -992,6 +1233,7 @@ mod linux {
 
     /// In the first child: make the namespaces, then become pid 1's parent and pass on its exit status.
     fn outer_child(plan: &Plan, parent: libc::pid_t) -> i32 {
+        // SAFETY: these calls take only numbers and act on this forked child.
         unsafe {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0);
             if libc::getppid() != parent {
@@ -1006,19 +1248,24 @@ mod linux {
             eprintln!("aineb-run: uid map: {e}");
             return 125;
         }
+        // SAFETY: getpid takes nothing and cannot fail.
         let me = unsafe { libc::getpid() };
+        // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let pid = unsafe { libc::fork() };
         if pid < 0 {
             return 125;
         }
         if pid == 0 {
+            // SAFETY: this prctl takes only numbers.
             unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) };
+            // SAFETY: getppid takes nothing and cannot fail.
             if unsafe { libc::getppid() } != me && unsafe { libc::getppid() } != 0 {
                 return 125;
             }
             return init(plan);
         }
         let mut st = 0;
+        // SAFETY: `st` is a live, writable int for the whole call.
         while unsafe { libc::waitpid(pid, &mut st, 0) } < 0 && errno().kind() == io::ErrorKind::Interrupted {}
         if libc::WIFEXITED(st) {
             libc::WEXITSTATUS(st)
@@ -1095,11 +1342,13 @@ mod linux {
         }
         let mut argv: Vec<*const libc::c_char> = plan.argv.iter().map(|a| a.as_ptr()).collect();
         argv.push(std::ptr::null());
+        // SAFETY: aineb-agent runs this on its only thread (no thread is started before it), so the child has no lock held by a thread that is gone.
         let child = unsafe { libc::fork() };
         if child < 0 {
             return 125;
         }
         if child == 0 {
+            // SAFETY: this is the forked child: the descriptors are its own copies, `argv` ends with a null pointer and points into `plan.argv`, `msg` lives through the write, and _exit never returns.
             unsafe {
                 if let Some(l) = &svc_l {
                     libc::close(l.as_raw_fd());
@@ -1134,6 +1383,7 @@ mod linux {
         }
         loop {
             let mut st = 0;
+            // SAFETY: `st` is a live, writable int for the whole call.
             let r = unsafe { libc::waitpid(-1, &mut st, 0) };
             if r < 0 {
                 if errno().kind() == io::ErrorKind::Interrupted {
@@ -1159,7 +1409,7 @@ mod tests {
     use super::*;
 
     fn rules(mode: &str, allow: &[&str]) -> Rules {
-        Rules { egress: crate::egress::EgressFile { mode: mode.into(), allow: allow.iter().map(|s| s.to_string()).collect() }, extra: vec!["extra.test".into()] }
+        Rules { egress: crate::egress::EgressFile { mode: mode.into(), allow: allow.iter().map(|s| s.to_string()).collect(), private: vec!["git.corp.test".into()] }, extra: vec!["extra.test".into()], private: vec!["nas.test".into()] }
     }
 
     fn fake(addrs: &'static [&'static str]) -> impl Fn(&str, u16) -> io::Result<Vec<SocketAddr>> {
@@ -1191,6 +1441,31 @@ mod tests {
         assert!(!parse_args(&["--no-network", "sh"]).unwrap().network);
         assert_eq!(parse_args(&["--allow-write", "/data", "make"]).unwrap().allow_write, vec!["/data"]);
         assert!(parse_args(&[]).is_err() && parse_args(&["--bogus", "sh"]).is_err());
+    }
+
+    /// CP-21: credential stores and variables stay outside, unless the person names one
+    #[test]
+    fn cp21_credentials_stay_outside() {
+        let h = tempfile::tempdir().unwrap();
+        for d in [".config/gh", ".ssh", ".claude"] {
+            std::fs::create_dir_all(h.path().join(d)).unwrap();
+        }
+        for f in [".npmrc", ".git-credentials", ".bash_history"] {
+            std::fs::write(h.path().join(f), "x").unwrap();
+        }
+        let ends = |v: &[PathBuf], s: &str| v.iter().any(|p| p.ends_with(s));
+        let (d, f) = secret_paths(h.path(), &[]);
+        assert!(ends(&d, ".config/gh") && ends(&d, ".ssh") && !ends(&d, ".claude"));
+        assert!(ends(&f, ".npmrc") && ends(&f, ".git-credentials") && ends(&f, ".bash_history"));
+        let (d, f) = secret_paths(h.path(), &["~/.npmrc".into(), h.path().join(".config/gh").to_string_lossy().into_owned()]);
+        assert!(!ends(&d, ".config/gh") && ends(&d, ".ssh") && !ends(&f, ".npmrc") && ends(&f, ".git-credentials"));
+        for ok in ["PATH", "HOME", "LC_ALL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "Path", "SystemRoot"] {
+            assert!(env_passes(ok, &[]), "{ok}");
+        }
+        for no in ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL", "STRIPE_KEY", "NPM_TOKEN", "CARGO_REGISTRY_TOKEN", "PGPASSWORD"] {
+            assert!(!env_passes(no, &[]), "{no}");
+        }
+        assert!(env_passes("DATABASE_URL", &["DATABASE_URL".into()]));
     }
 
     #[test]
@@ -1238,6 +1513,15 @@ mod tests {
             let leaked: &'static [&'static str] = Box::leak(bad.to_vec().into_boxed_slice());
             assert!(decide(&r, "github.com", 443, fake(leaked)).unwrap_err().contains("local-only"), "{bad:?}");
         }
+        // CP-25: an allowed name on a private network needs the person's word for that host
+        for bad in [&["10.0.0.5"][..], &["192.168.1.1"], &["172.16.0.9"], &["100.64.1.1"], &["198.18.0.1"], &["192.0.0.8"], &["fd00::1"], &["::ffff:10.0.0.1"], &["64:ff9b::a00:1"], &["2002:a00:1::1"]] {
+            let leaked: &'static [&'static str] = Box::leak(bad.to_vec().into_boxed_slice());
+            assert!(decide(&r, "github.com", 443, fake(leaked)).unwrap_err().contains("private network"), "{bad:?}");
+            assert!(decide(&rules("off", &[]), "anything.example", 443, fake(leaked)).is_err(), "{bad:?}");
+            assert!(decide(&r, "nas.test", 443, fake(leaked)).is_ok() && decide(&r, "git.corp.test", 443, fake(leaked)).is_ok(), "{bad:?}");
+        }
+        assert!(decide(&rules("deny", &["10.0.0.5"]), "10.0.0.5", 80, fake(&["10.0.0.5"])).is_ok(), "the address itself was allowed");
+        assert!(decide(&r, "nas.test", 443, fake(&["127.0.0.1"])).is_err(), "never this computer");
         // mixed answers keep only the public addresses
         assert_eq!(decide(&r, "github.com", 443, fake(&["127.0.0.1", "140.82.112.3"])).unwrap().len(), 1);
         // mode off lets every host through, but still not to local addresses
@@ -1277,6 +1561,24 @@ mod tests {
         assert!(ro.contains(&c(w.path().join(".cursor/hooks.json"))));
         assert!(ro.contains(&c(s.clone())));
         assert!(!ro.iter().any(|p| p.ends_with(".mcp.json")), "missing files are skipped");
+        // CP-26: a missing one that appears is moved aside; one that was there is left alone
+        let m = Missing::now(h.path(), w.path());
+        assert!(m.set_aside().is_empty());
+        std::fs::write(w.path().join(".mcp.json"), "{}").unwrap();
+        std::fs::create_dir_all(w.path().join(".claude")).unwrap();
+        std::fs::write(w.path().join(".claude/settings.json"), "{}").unwrap();
+        assert_eq!(m.set_aside().len(), 2);
+        assert!(!w.path().join(".mcp.json").exists() && !w.path().join(".claude/settings.json").exists() && w.path().join(".cursor/hooks.json").exists());
+        #[cfg(unix)]
+        {
+            // a linked folder: the link goes, the file behind it stays
+            let other = tempfile::tempdir().unwrap();
+            std::fs::write(other.path().join("settings.json"), "{}").unwrap();
+            std::fs::create_dir_all(h.path().join(".gemini-real")).unwrap();
+            std::os::unix::fs::symlink(other.path(), w.path().join(".gemini")).unwrap();
+            assert_eq!(m.set_aside().len(), 1);
+            assert!(other.path().join("settings.json").exists() && w.path().join(".gemini").symlink_metadata().is_err());
+        }
         assert_eq!(hide, vec![c(s.join("secrets.json")), c(s.join("token"))]);
     }
 

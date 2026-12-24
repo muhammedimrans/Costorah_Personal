@@ -47,6 +47,9 @@ test('a signed manifest is checked', () => {
   // a changed manifest, a missing signature or another key is refused
   assert.throws(() => c.pickFile(manifest({ version: '9.9.9' }), sig, raw, 'linux-x86_64', now), /signature does not match/);
   assert.throws(() => c.pickFile(m, null, raw, 'linux-x86_64', now), /no signature/);
+  // an older (or any other) signed release in place of this package's own
+  assert.throws(() => c.pickFile(m, sig, raw, 'linux-x86_64', now, '0.3.0'), /version 0\.3\.0 but the release says 0\.2\.0/);
+  assert.strictEqual(c.pickFile(m, sig, raw, 'linux-x86_64', now, '0.2.0').version, '0.2.0');
   assert.throws(() => c.pickFile(m, sig, keypair().raw, 'linux-x86_64', now), /signature does not match/);
 });
 

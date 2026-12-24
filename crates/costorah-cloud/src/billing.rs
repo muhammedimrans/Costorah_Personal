@@ -125,11 +125,27 @@ impl Stripe {
         }
     }
 
+    fn request(&self, method: &str, path: &str) -> ureq::Request {
+        let agent = ureq::AgentBuilder::new().redirects(0).timeout(std::time::Duration::from_secs(20)).build();
+        agent.request(method, &format!("{}{path}", self.api.trim_end_matches('/'))).set("Authorization", &format!("Bearer {}", self.secret)).set("Stripe-Version", "2024-06-20")
+    }
+
+    /// End a subscription now (blocking). Fine when it has ended already.
+    pub fn cancel(&self, sub: &str) -> Result<(), String> {
+        if sub.is_empty() || !sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err("odd subscription id".into());
+        }
+        match self.request("DELETE", &format!("/v1/subscriptions/{sub}")).call() {
+            Ok(_) | Err(ureq::Error::Status(404, _)) => Ok(()),
+            Err(ureq::Error::Status(code, _)) => Err(format!("stripe {code}")),
+            Err(e) => Err(format!("stripe: {e}")),
+        }
+    }
+
     /// POST a form to the Stripe API (blocking).
     pub fn post(&self, path: &str, form: &[(&str, String)]) -> Result<Value, String> {
-        let agent = ureq::AgentBuilder::new().redirects(0).timeout(std::time::Duration::from_secs(20)).build();
         let pairs: Vec<(&str, &str)> = form.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        match agent.post(&format!("{}{path}", self.api.trim_end_matches('/'))).set("Authorization", &format!("Bearer {}", self.secret)).set("Stripe-Version", "2024-06-20").send_form(&pairs) {
+        match self.request("POST", path).send_form(&pairs) {
             Ok(r) => r.into_string().ok().and_then(|b| serde_json::from_str::<Value>(&b).ok()).ok_or_else(|| "stripe: unreadable answer".to_string()),
             Err(ureq::Error::Status(code, r)) => {
                 let v: Value = r.into_string().ok().and_then(|b| serde_json::from_str(&b).ok()).unwrap_or(Value::Null);
@@ -176,7 +192,7 @@ pub fn check_phone(st: &AppState, c: &Connection, account: &str) -> R<()> {
 
 async fn billing_get(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let plan = plan_of(&st, &c, &account)?;
     let (status, until): (Option<String>, Option<i64>) = c.query_row("SELECT plan_status, plan_until FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
     let used: i64 = c.query_row("SELECT COUNT(*) FROM devices WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
@@ -203,7 +219,7 @@ async fn checkout(State(st): St, headers: HeaderMap, Json(r): Json<CheckoutReq>)
     let plan = Plan::parse(&r.plan).filter(|p| p.phone()).ok_or_else(|| bad("plan must be pro or power"))?;
     let price = stripe.price(plan).ok_or_else(|| bad("that plan is not offered here"))?.to_string();
     let (email, customer, sub): (String, Option<String>, Option<String>) = {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         c.query_row("SELECT email, stripe_customer, stripe_sub FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(internal)?
     };
     // one subscription per account; changing plans happens in Stripe's billing page
@@ -235,7 +251,7 @@ async fn portal(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_write(&st, &headers)?;
     let stripe = st.billing.clone().ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "billing is not set up on this server".into()))?;
     let customer: Option<String> = {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         c.query_row("SELECT stripe_customer FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?
     };
     let customer = customer.ok_or_else(|| bad("there is no subscription to manage yet"))?;
@@ -301,34 +317,55 @@ async fn webhook(State(st): St, headers: HeaderMap, body: Bytes) -> R<Json<Value
         return Err(bad("live-mode event on a test-mode server"));
     }
     let id = ev["id"].as_str().ok_or_else(|| bad("event without id"))?;
-    let c = st.db.lock().unwrap();
-    // Stripe retries; handle each event once
-    if c.execute("INSERT OR IGNORE INTO stripe_events (id, received_at) VALUES (?1, ?2)", params![id, now()]).map_err(internal)? == 0 {
+    let made = ev["created"].as_i64().unwrap_or(0);
+    // noted and applied in one step: when applying fails, Stripe's next try is not taken for a duplicate (CP-40)
+    let mut c = st.db();
+    let tx = c.transaction().map_err(internal)?;
+    if tx.execute("INSERT OR IGNORE INTO stripe_events (id, received_at) VALUES (?1, ?2)", params![id, now()]).map_err(internal)? == 0 {
         return Ok(Json(json!({ "ok": true, "duplicate": true })));
     }
-    let o = &ev["data"]["object"];
-    let handled = match ev["type"].as_str().unwrap_or("") {
+    let handled = apply_event(&tx, &stripe, ev["type"].as_str().unwrap_or(""), &ev["data"]["object"], made)?;
+    tx.commit().map_err(internal)?;
+    Ok(Json(json!({ "ok": true, "handled": handled })))
+}
+
+/// What the account remembers about its subscription.
+struct Current {
+    sub: Option<String>,
+    ended: Option<String>,
+    event_at: i64,
+}
+
+/// Apply one event, made at `made`. Stripe may send events late and in any order, and an account can have a second
+/// subscription that was never paid: only news about the account's own subscription counts, and never older news.
+fn apply_event(c: &Connection, stripe: &Stripe, kind: &str, o: &Value, made: i64) -> R<bool> {
+    let current = |account: &str| -> R<Option<Current>> {
+        c.query_row("SELECT stripe_sub, stripe_ended, stripe_event_at FROM accounts WHERE id=?1", [account], |r| Ok(Current { sub: r.get(0)?, ended: r.get(1)?, event_at: r.get(2)? }))
+            .optional()
+            .map_err(internal)
+    };
+    match kind {
         "checkout.session.completed" => {
             let account = o["client_reference_id"].as_str().or(o["metadata"]["account"].as_str()).unwrap_or("");
-            let plan = o["metadata"]["plan"].as_str().and_then(Plan::parse).filter(|p| p.phone());
             // a checkout can complete before the money arrives (bank debits): only grant the plan once it is paid,
             // or when nothing is due yet (a trial). The subscription events below then keep it current.
             let paid = matches!(o["payment_status"].as_str(), Some("paid" | "no_payment_required"));
-            match plan {
-                Some(_) if !paid => false,
-                Some(plan) if !account.is_empty() => {
-                    c.execute(
-                        "UPDATE accounts SET plan=?1, plan_status='active', stripe_customer=?2, stripe_sub=?3 WHERE id=?4",
-                        params![plan.name(), o["customer"].as_str(), o["subscription"].as_str(), account],
-                    )
-                    .map_err(internal)?
-                        > 0
-                }
-                _ => false,
+            let Some(plan) = o["metadata"]["plan"].as_str().and_then(Plan::parse).filter(|p| p.phone() && paid) else { return Ok(false) };
+            let Some(cur) = current(account)? else { return Ok(false) };
+            let sub = o["subscription"].as_str();
+            if sub.is_some() && (sub == cur.ended.as_deref() || (sub == cur.sub.as_deref() && made < cur.event_at)) {
+                return Ok(false);
             }
+            let n = c
+                .execute(
+                    "UPDATE accounts SET plan=?1, plan_status='active', stripe_customer=?2, stripe_sub=?3, stripe_event_at=?4 WHERE id=?5",
+                    params![plan.name(), o["customer"].as_str(), sub, made, account],
+                )
+                .map_err(internal)?;
+            Ok(n > 0)
         }
         "customer.subscription.created" | "customer.subscription.updated" | "customer.subscription.deleted" => {
-            let deleted = ev["type"] == "customer.subscription.deleted";
+            let deleted = kind == "customer.subscription.deleted";
             let status = if deleted { "canceled" } else { o["status"].as_str().unwrap_or("") };
             let item = &o["items"]["data"][0];
             let price = item["price"]["id"].as_str().unwrap_or("");
@@ -341,21 +378,27 @@ async fn webhook(State(st): St, headers: HeaderMap, body: Bytes) -> R<Json<Value
             let account = o["metadata"]["account"].as_str().map(str::to_string).or_else(|| {
                 c.query_row("SELECT id FROM accounts WHERE stripe_customer=?1", [o["customer"].as_str().unwrap_or("-")], |r| r.get(0)).optional().ok().flatten()
             });
-            match account {
-                Some(a) => {
-                    c.execute(
-                        "UPDATE accounts SET plan=?1, plan_status=?2, plan_until=?3, stripe_customer=COALESCE(stripe_customer, ?4), stripe_sub=?5 WHERE id=?6",
-                        params![plan.name(), status, until, o["customer"].as_str(), if deleted { None } else { o["id"].as_str() }, a],
-                    )
-                    .map_err(internal)?
-                        > 0
-                }
-                None => false,
+            let (Some(account), Some(sub)) = (account, o["id"].as_str()) else { return Ok(false) };
+            let Some(cur) = current(&account)? else { return Ok(false) };
+            let ours = match cur.sub.as_deref() {
+                Some(s) => s == sub && made >= cur.event_at,
+                // the first news of a new subscription: it counts from when it gives a plan
+                None => plan != Plan::Free && cur.ended.as_deref() != Some(sub),
+            };
+            if !ours {
+                return Ok(false);
             }
+            let ended = deleted || status == "incomplete_expired";
+            let n = c
+                .execute(
+                    "UPDATE accounts SET plan=?1, plan_status=?2, plan_until=?3, stripe_customer=COALESCE(stripe_customer, ?4), stripe_sub=?5, stripe_ended=COALESCE(?6, stripe_ended), stripe_event_at=?7 WHERE id=?8",
+                    params![plan.name(), status, until, o["customer"].as_str(), if ended { None } else { Some(sub) }, if ended { Some(sub) } else { None }, made, account],
+                )
+                .map_err(internal)?;
+            Ok(n > 0)
         }
-        _ => false,
-    };
-    Ok(Json(json!({ "ok": true, "handled": handled })))
+        _ => Ok(false),
+    }
 }
 
 pub fn routes() -> Router<Arc<AppState>> {

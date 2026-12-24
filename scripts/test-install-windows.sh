@@ -100,10 +100,13 @@ out=$(COSTORAH_NO_SETUP=1 run_ps "$h" pwsh.exe -File "$(win "$work/rel/install.p
 expect "$out" "Release signature checked." "pwsh: signature not checked"
 installed "$h" "pwsh"
 
-echo "== install.ps1 from a checkout (no release key yet)"
+echo "== install.ps1 without a release key: refused, unless asked for"
 h="$work/h4"
-out=$(COSTORAH_NO_SETUP=1 run_ps "$h" powershell.exe -File "$(win "$here/scripts/install.ps1")" 2>&1 < /dev/null) || { echo "$out"; fail "unsigned install failed"; }
-expect "$out" "not signed yet" "no unsigned notice"
+out=$(COSTORAH_NO_SETUP=1 run_ps "$h" powershell.exe -File "$(win "$here/scripts/install.ps1")" 2>&1 < /dev/null) && { echo "$out"; fail "an unsigned install went ahead (exit 0)"; }
+expect "$out" "has no release key" "no reason given"
+[ ! -e "$h/bin/aineb-agent.exe" ] || fail "an unsigned binary was installed"
+out=$(COSTORAH_ALLOW_UNSIGNED=1 COSTORAH_NO_SETUP=1 run_ps "$h" powershell.exe -File "$(win "$here/scripts/install.ps1")" 2>&1 < /dev/null) || { echo "$out"; fail "unsigned install failed"; }
+expect "$out" "skipping the signature check" "no unsigned notice"
 installed "$h" "unsigned"
 
 echo "== npm launcher"

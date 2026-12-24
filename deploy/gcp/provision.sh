@@ -42,7 +42,7 @@ grep -q "UUID=$uuid" /etc/fstab || echo "UUID=$uuid $DATA ext4 defaults,nofail,d
 mountpoint -q "$DATA" || mount "$DATA"
 
 say "Swap file (the Rust build needs more than 2 GB of memory)"
-if ! swapon --show=NAME --noheadings | grep -qx /swapfile; then
+if ! grep -qx /swapfile <<<"$(swapon --show=NAME --noheadings)"; then
   [ -f /swapfile ] || { fallocate -l 2G /swapfile; chmod 600 /swapfile; mkswap /swapfile >/dev/null; }
   swapon /swapfile
 fi
@@ -153,6 +153,9 @@ WorkingDirectory=/var/lib/costorah
 ExecStart=/usr/local/bin/costorah-cloud
 Restart=on-failure
 RestartSec=2
+# the server reports every 20 seconds that it can still read its database; after a minute of silence systemd restarts it
+WatchdogSec=60
+NotifyAccess=main
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -174,6 +177,8 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target
@@ -184,9 +189,9 @@ systemctl restart costorah-cloud
 # the server needs a moment to open its port; ask quietly until it answers, then once more out loud
 for _ in $(seq 1 30); do
   sleep 1
-  curl -fs -o /dev/null http://127.0.0.1:8787/v1/server-key 2>/dev/null && break
+  curl -fs -o /dev/null http://127.0.0.1:8787/healthz 2>/dev/null && break
 done
-curl -fsS -o /dev/null http://127.0.0.1:8787/v1/server-key || { journalctl -u costorah-cloud -n 30 --no-pager; die "the server did not start"; }
+curl -fsS -o /dev/null http://127.0.0.1:8787/healthz || { journalctl -u costorah-cloud -n 30 --no-pager; die "the server did not start"; }
 echo "server answers on 127.0.0.1:8787"
 
 # ---------- nginx ----------
@@ -218,6 +223,8 @@ map $remote_addr $costorah_client {
 }
 limit_req_zone $costorah_client zone=costorah_auth:10m rate=30r/m;
 limit_req_status 429;
+# the usual log line without the part after "?" and without the referring page: invite and laptop codes travel there
+log_format costorah '$remote_addr - [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent "$http_user_agent"';
 LIMITS
 
 write_site() { # $1 = with-tls | http-only
@@ -234,6 +241,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name $DOMAIN;
+    access_log /var/log/nginx/access.log costorah;
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
     location / { return 301 https://\$host\$request_uri; }
 }
@@ -254,7 +262,9 @@ server {
     ssl_certificate_key $CERT_DIR/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:costorah_tls:10m;
-    add_header Strict-Transport-Security "max-age=86400" always;
+    # Strict-Transport-Security and the other security headers come from costorah-cloud itself
+    access_log /var/log/nginx/access.log costorah;
+    error_log /var/log/nginx/error.log crit;  # lower levels write whole addresses, with the codes in them
     server_tokens off;
     client_max_body_size 256k;
 

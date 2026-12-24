@@ -31,9 +31,16 @@ async function api(method, path, body) {
     opt.headers["content-type"] = "application/json";
     opt.body = JSON.stringify(body);
   }
-  const r = await fetch(path, opt);
+  let r = await fetch(path, opt);
   let v = {};
   try { v = await r.json(); } catch (_) {}
+  // some changes need a sign-in from the last few minutes: ask for the passkey here, then try once more
+  if (r.status === 403 && v.sign_in_again && me) {
+    await passkeySession(me.email);
+    r = await fetch(path, opt);
+    v = {};
+    try { v = await r.json(); } catch (_) {}
+  }
   if (!r.ok) { const e = new Error(v.error || ("HTTP " + r.status)); e.status = r.status; throw e; }
   return v;
 }
@@ -208,26 +215,22 @@ function renderDevices(list) {
   ul.replaceChildren();
   if (!list.length) ul.append(el("li", { class: "empty" }, "No laptops yet. Run the command below on your laptop to connect it."));
   for (const d of list) {
-    const dot = el("span", { class: "dot" + (d.paused ? " paused" : isOnline(d) ? " on" : ""), title: d.paused ? "paused" : seenText(d) });
+    const dot = el("span", { class: "dot" + (isOnline(d) ? " on" : ""), title: seenText(d) });
     const txt = el("div", { class: "txt" },
       el("span", { class: "name", text: d.name }),
-      el("span", { class: "sub", text: d.platform + " · " + seenText(d) + (d.paused ? " · paused" : "") }),
+      el("span", { class: "sub", text: d.platform + " · " + seenText(d) }),
       el("span", { class: "sub mono", text: "key " + d.fingerprint }));
     const ren = el("button", { type: "button", class: "btn btn-quiet", text: "Rename", onclick: async () => {
       const n = prompt("New name", d.name);
       if (n) { try { await api("PATCH", "/v1/devices/" + encodeURIComponent(d.id), { name: n }); } catch (e) { say(e.message, true); } refresh(); }
     } });
-    const pause = el("button", { type: "button", class: "btn btn-quiet", text: d.paused ? "Resume" : "Pause", onclick: async () => {
-      try { await api("PATCH", "/v1/devices/" + encodeURIComponent(d.id), { paused: !d.paused }); } catch (e) { say(e.message, true); }
-      refresh();
-    } });
     const rm = el("button", { type: "button", class: "btn btn-quiet danger", text: "Remove", onclick: async () => {
-      if (confirm("Remove " + d.name + " from your account? It keeps its local protection.")) {
+      if (confirm("Remove " + d.name + " from your account? It keeps its own protection, but the kill switch, your web rules and phone approvals no longer reach it.")) {
         try { await api("DELETE", "/v1/devices/" + encodeURIComponent(d.id)); } catch (e) { say(e.message, true); }
         refresh();
       }
     } });
-    ul.append(el("li", {}, dot, txt, el("div", { class: "acts" }, ren, pause, rm)));
+    ul.append(el("li", {}, dot, txt, el("div", { class: "acts" }, ren, rm)));
   }
 
   // overview card and the side menu
@@ -236,11 +239,11 @@ function renderDevices(list) {
   if (!list.length) ov.append(el("li", { class: "empty" }, "No laptops yet. Step 1 above connects one."));
   for (const d of list.slice(0, 4)) {
     ov.append(el("li", {},
-      el("span", { class: "dot" + (d.paused ? " paused" : isOnline(d) ? " on" : "") }),
-      el("span", { class: "txt" }, el("span", { class: "name", text: d.name }), el("span", { class: "sub", text: seenText(d) + (d.paused ? " · paused" : "") }))));
+      el("span", { class: "dot" + (isOnline(d) ? " on" : "") }),
+      el("span", { class: "txt" }, el("span", { class: "name", text: d.name }), el("span", { class: "sub", text: seenText(d) }))));
   }
   if (list.length > 4) ov.append(el("li", { class: "empty" }, "and " + (list.length - 4) + " more"));
-  const online = list.filter((d) => isOnline(d) && !d.paused).length;
+  const online = list.filter((d) => isOnline(d)).length;
   $("ov-online").textContent = String(online);
   $("ov-online-sub").textContent = list.length ? "of " + list.length + (list.length === 1 ? " laptop" : " laptops") + " on your account" : "Connect a laptop to start";
   for (const b of $$("[data-online-big]")) b.textContent = list.length ? online + " of " + list.length + " online" : "No laptops yet";
@@ -337,14 +340,17 @@ async function goTo(path, body) {
 
 // ---------- sign in, sign up, connect a laptop ----------
 
+async function passkeySession(email) {
+  const s = await api("POST", "/v1/login/start", { email });
+  const cred = await navigator.credentials.get(requestOptions(s.options));
+  await api("POST", "/v1/login/finish", { ceremony: s.ceremony, credential: authJSON(cred) });
+}
+
 async function signIn(ev) {
   ev.preventDefault();
   say("");
   try {
-    const email = $("email").value;
-    const s = await api("POST", "/v1/login/start", { email });
-    const cred = await navigator.credentials.get(requestOptions(s.options));
-    await api("POST", "/v1/login/finish", { ceremony: s.ceremony, credential: authJSON(cred) });
+    await passkeySession($("email").value);
     await refresh();
   } catch (e) { say(e.message, true); }
 }
@@ -487,6 +493,19 @@ async function endSessions() {
     const r = await api("POST", "/v1/sessions/end", {});
     await refresh();
     say(r.signed_out ? "Signed out: " + r.signed_out + "." : "No other browser was signed in.");
+  } catch (e) { say(e.message, true); }
+}
+
+async function deleteAccount() {
+  say("");
+  const typed = prompt("This deletes your account and everything in it: passkeys, laptops, rules, requests and recovery codes. A paid plan ends now. It cannot be undone.\n\nType " + me.email + " to go ahead.");
+  if (typed === null) return;
+  try {
+    await api("DELETE", "/v1/account", { email: typed });
+    policy = null;
+    formsLoaded = false;
+    await refresh();
+    say("Your account was deleted. Your laptops keep their own protection.");
   } catch (e) { say(e.message, true); }
 }
 
@@ -937,6 +956,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("signup").addEventListener("click", signUpEmail);
   $("code-form").addEventListener("submit", signUpCode);
   $("sessions-end").addEventListener("click", endSessions);
+  $("account-delete").addEventListener("click", deleteAccount);
   $("recover-open").addEventListener("click", () => recoverMode(true));
   $("recover-close").addEventListener("click", () => recoverMode(false));
   $("rec-send").addEventListener("click", recoverSend);

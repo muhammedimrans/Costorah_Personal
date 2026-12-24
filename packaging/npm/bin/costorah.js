@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Installs Costorah Personal's agent (aineb-agent) from the GitHub release that matches this package's version, then
-// runs `aineb-agent setup`. The same checks as scripts/install.sh: the release manifest's Ed25519 signature (when this
-// package was built with a release key), its expiry, and the binary's SHA-256. No install scripts: nothing runs until
+// runs `aineb-agent setup`. The same checks as scripts/install.sh: the release manifest's Ed25519 signature,
+// its expiry and version, and the binary's SHA-256. No install scripts: nothing runs until
 // the person runs `costorah`.
 'use strict';
 
@@ -20,8 +20,9 @@ const MAX_MANIFEST = 1 << 20;
 const MAX_BINARY = 200 << 20;
 
 function releasePubkey(env) {
-  const k = env.COSTORAH_RELEASE_PUBKEY || RELEASE_PUBKEY_FILLED;
-  return k.startsWith('@') ? '' : k;
+  // only a checkout, which has no key of its own, takes one from outside
+  if (RELEASE_PUBKEY_FILLED && !RELEASE_PUBKEY_FILLED.startsWith('@')) return RELEASE_PUBKEY_FILLED;
+  return env.COSTORAH_RELEASE_PUBKEY || '';
 }
 
 /** The manifest target for this computer, e.g. linux-x86_64, macos-aarch64 or windows-x86_64. */
@@ -56,8 +57,9 @@ function releaseBase(env, version) {
   return `${REPO}/download/v${version}`;
 }
 
-/** Check the signature (when there is a key), the expiry and pick this computer's file. Throws on any problem. */
-function pickFile(manifestBytes, sigText, pubkeyB64, tgt, nowSecs) {
+/** Check the signature (when there is a key), the expiry and the version, and pick this computer's file. Throws on any
+ *  problem. `wantVersion`: this package's own version, so an older signed release cannot be served in its place. */
+function pickFile(manifestBytes, sigText, pubkeyB64, tgt, nowSecs, wantVersion) {
   if (pubkeyB64) {
     if (sigText == null) throw new Error('the release has no signature file; not installing');
     const raw = Buffer.from(pubkeyB64, 'base64');
@@ -74,6 +76,9 @@ function pickFile(manifestBytes, sigText, pubkeyB64, tgt, nowSecs) {
   }
   if (!Number.isInteger(m.expires_at)) throw new Error('the release manifest has no expiry; not installing');
   if (nowSecs >= m.expires_at) throw new Error('the release manifest has expired (an old copy may have been served); not installing');
+  if (wantVersion && !wantVersion.startsWith('0.0.0') && m.version !== wantVersion) {
+    throw new Error(`this package is version ${wantVersion} but the release says ${m.version}; not installing`);
+  }
   const f = (m.files || []).find((x) => x.target === tgt);
   if (!f) throw new Error(`release ${m.version} has no build for ${tgt} yet`);
   if (!/^https:\/\//.test(f.url)) throw new Error('refusing a download that is not https');
@@ -154,9 +159,12 @@ async function install(env, version, log) {
   if (key) {
     sig = (await fetchBytes(`${base}/manifest.json.sig`, 4096)).toString('utf8');
   } else {
-    log('This release is not signed yet (no release key in this package); skipping the signature check. The SHA-256 is still checked.');
+    if (env.COSTORAH_ALLOW_UNSIGNED !== '1') {
+      throw new Error('this package has no release key, so it cannot check the download (for a test of your own, COSTORAH_ALLOW_UNSIGNED=1 installs without the check)');
+    }
+    log('No release key in this package; skipping the signature check because COSTORAH_ALLOW_UNSIGNED=1 (the SHA-256 is still checked).');
   }
-  const f = pickFile(manifest, sig, key, tgt, Math.floor(Date.now() / 1000));
+  const f = pickFile(manifest, sig, key, tgt, Math.floor(Date.now() / 1000), version);
   const bytes = await fetchBytes(f.url, MAX_BINARY);
   const got = crypto.createHash('sha256').update(bytes).digest('hex');
   if (got !== f.sha256) throw new Error('checksum mismatch; not installing');

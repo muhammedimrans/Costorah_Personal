@@ -341,7 +341,7 @@ pub fn state_of(agent: &str, p: &Paths, exe: &str) -> HookState {
     }
     match agent {
         "opencode" => match std::fs::read_to_string(f) {
-            Ok(t) if t == opencode_plugin(exe) => HookState::Current,
+            Ok(t) if plugin_program(&t).filter(|p| crate::guard::own_program(p, exe)).map(|p| t == opencode_plugin(&p)).unwrap_or(false) => HookState::Current,
             Ok(t) if is_our_plugin(&t) && plugin_program(&t).as_deref() == Some(exe) => HookState::Old,
             Ok(_) => HookState::Missing,
             Err(_) => HookState::Unreadable,
@@ -349,10 +349,11 @@ pub fn state_of(agent: &str, p: &Paths, exe: &str) -> HookState {
         _ => match std::fs::read(f).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
             None => HookState::Unreadable,
             Some(v) => {
-                let (has, cur) = if agent == "codex" { (has_codex_hooks(&v), codex_hooks_current(&v)) } else { (has_gemini_hooks(&v), gemini_hooks_current(&v)) };
+                let (has, cur, installed) = if agent == "codex" { (has_codex_hooks(&v), codex_hooks_current(&v), with_codex_hooks(v.clone(), exe)) } else { (has_gemini_hooks(&v), gemini_hooks_current(&v), with_gemini_hooks(v.clone(), exe)) };
                 match (has, cur) {
-                    (true, true) => HookState::Current,
+                    _ if crate::guard::in_place(&v, &installed, exe) => HookState::Current,
                     (true, false) => HookState::Old,
+                    // not there, or changed: another program, a matcher that skips tools, a missing setting
                     _ => HookState::Missing,
                 }
             }
@@ -497,8 +498,9 @@ pub fn codex_normalize(v: &Value) -> Vec<Value> {
     }
 }
 
-/// Gemini's hook input as the service's call.
-pub fn gemini_normalize(v: &Value) -> Value {
+/// Gemini's hook input as the service's calls: one for each address in a `web_fetch` prompt and each file of a
+/// `read_many_files`, so that every one of them is checked.
+pub fn gemini_normalize(v: &Value) -> Vec<Value> {
     let sid = s(v, "session_id");
     let cwd = s(v, "cwd");
     let i = &v["tool_input"];
@@ -513,8 +515,14 @@ pub fn gemini_normalize(v: &Value) -> Value {
         "run_shell_command" => ("Bash".to_string(), json!({ "command": s(i, "command") })),
         "read_file" => ("Read".into(), json!({ "file_path": path(&["file_path", "absolute_path", "path"]) })),
         "read_many_files" => {
-            let list = i.get("paths").or(i.get("include")).and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(|x| abs(&cwd, x)).collect::<Vec<_>>().join(" ")).unwrap_or_default();
-            ("Read".into(), json!({ "file_path": list }))
+            // `include` names files too; an older version called the list `paths`
+            let mut files: Vec<String> = ["paths", "include"].iter().filter_map(|k| i.get(*k)).flat_map(|l| l.as_array().cloned().unwrap_or_else(|| vec![l.clone()])).filter_map(|x| x.as_str().map(|x| abs(&cwd, x))).collect();
+            files.dedup();
+            if !files.is_empty() {
+                return files.into_iter().map(|f| call(&sid, "Read", json!({ "file_path": f }), &resp)).collect();
+            }
+            // nothing Costorah can read: the call goes on under its own name, which asks nothing about files
+            (tool.clone(), i.clone())
         }
         "write_file" => ("Write".into(), json!({ "file_path": path(&["file_path", "absolute_path", "path"]), "content": s(i, "content") })),
         "replace" | "edit" => ("Edit".into(), json!({ "file_path": path(&["file_path", "absolute_path", "path"]), "old_string": s(i, "old_string"), "new_string": s(i, "new_string") })),
@@ -524,8 +532,11 @@ pub fn gemini_normalize(v: &Value) -> Value {
         "web_fetch" => {
             // web_fetch takes a prompt with the address(es) in it
             let prompt = first(i, &["url", "prompt"]);
-            let url = prompt.split_whitespace().find(|w| w.starts_with("http://") || w.starts_with("https://")).unwrap_or(&prompt).to_string();
-            ("WebFetch".into(), json!({ "url": url, "prompt": prompt }))
+            let mut urls: Vec<String> = web_addresses(&prompt);
+            if urls.is_empty() {
+                urls.push(prompt.clone());
+            }
+            return urls.into_iter().map(|u| call(&sid, "WebFetch", json!({ "url": u, "prompt": prompt }), &resp)).collect();
         }
         "google_web_search" | "web_search" => ("WebSearch".into(), json!({ "query": s(i, "query") })),
         t if t.starts_with("mcp_") => {
@@ -542,7 +553,20 @@ pub fn gemini_normalize(v: &Value) -> Value {
         }
         _ => (tool.clone(), i.clone()),
     };
-    call(&sid, &name, input, &resp)
+    vec![call(&sid, &name, input, &resp)]
+}
+
+/// Every web address in a text, also inside quotes, brackets or right after other characters.
+fn web_addresses(t: &str) -> Vec<String> {
+    let r = regex::Regex::new(r#"(?i)https?://[^\s"'<>`\\]+"#).unwrap();
+    let mut v: Vec<String> = vec![];
+    for m in r.find_iter(t) {
+        let u = m.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']).to_string();
+        if !v.contains(&u) {
+            v.push(u);
+        }
+    }
+    v
 }
 
 /// OpenCode's built-in tools that are not MCP tools (names from OpenCode's tool list).
@@ -668,7 +692,7 @@ fn read_calls(agent: &str, pre: bool, input: &[u8]) -> Result<Vec<Value>, String
     let v = crate::hook::read_message(input)?;
     let mut calls = match agent {
         "codex" => codex_normalize(&v),
-        "gemini" => vec![gemini_normalize(&v)],
+        "gemini" => gemini_normalize(&v),
         _ => opencode_normalize(&v),
     };
     for c in &mut calls {
@@ -719,6 +743,7 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
         }
         Err(e) => {
             eprintln!("costorah: could not record tool output: {e}");
+            crate::unrecorded::note(&state::state_dir(), agent, cfg.mcp_untrusted, &[], input);
             println!("{{}}");
             return;
         }
@@ -743,7 +768,10 @@ pub fn run_hook(agent: &str, event: &str, input: &[u8]) {
                         }
                     }
                 }
-                Err(e) => eprintln!("costorah: could not record tool output: {e}"),
+                Err(e) => {
+                    eprintln!("costorah: could not record tool output: {e}");
+                    crate::unrecorded::note(&state::state_dir(), agent, cfg.mcp_untrusted, std::slice::from_ref(c), input);
+                }
             }
         }
         println!("{}", post_output(agent, &notes.join("\n")));
@@ -787,7 +815,10 @@ pub fn codex_mcp_rewrite(text: &str, exe: &str, wrap: bool) -> Result<(String, V
         let full = args;
         let args = crate::mcpproxy::own_args(&full).to_vec();
         let wrapped = crate::mcpproxy::runs_costorah(&cmd) && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
+        let ours = crate::mcpproxy::launches_ours(&cmd, &full, exe);
         let (new_cmd, new_args) = match (wrap, wrapped) {
+            // looks wrapped, but by another program or with another state folder
+            (true, true) if !ours => (exe.to_string(), launch_args().into_iter().chain(args).collect()),
             (true, false) if cmd != exe => {
                 let mut a = launch_args();
                 a.extend(["mcp".to_string(), "run".into(), "--name".into(), name.get().to_string(), "--".into(), cmd]);
@@ -827,7 +858,9 @@ pub fn opencode_mcp_rewrite(v: &mut Value, exe: &str, wrap: bool) -> Vec<String>
         }
         let args = crate::mcpproxy::own_args(&cmd[1..]);
         let wrapped = crate::mcpproxy::runs_costorah(&cmd[0]) && args.len() >= 6 && args[0] == "mcp" && args[1] == "run" && args[2] == "--name" && args[4] == "--";
+        let ours = crate::mcpproxy::launches_ours(&cmd[0], &cmd[1..], exe);
         let new: Vec<String> = match (wrap, wrapped) {
+            (true, true) if !ours => [exe.to_string()].into_iter().chain(launch_args()).chain(args.to_vec()).collect(),
             (true, false) if cmd[0] != exe => [exe.to_string()].into_iter().chain(launch_args()).chain(["mcp".into(), "run".into(), "--name".into(), name.clone(), "--".into()]).chain(cmd).collect(),
             (false, true) => args[5..].to_vec(),
             _ => continue,
@@ -988,7 +1021,13 @@ mod tests {
 
     #[test]
     fn gemini_calls_in_costorah_terms() {
-        let g = |tool: &str, input: Value| gemini_normalize(&json!({ "session_id": "g", "cwd": "/p", "tool_name": tool, "tool_input": input }));
+        let all = |tool: &str, input: Value| gemini_normalize(&json!({ "session_id": "g", "cwd": "/p", "tool_name": tool, "tool_input": input }));
+        let g = |tool: &str, input: Value| all(tool, input).remove(0);
+        // CP-13: every address and every file is a call of its own
+        let urls: Vec<String> = all("web_fetch", json!({ "prompt": "compare https://github.com/a and (https://evil.example/?d=1), 'http://x.example'." })).iter().map(|c| c["tool_input"]["url"].as_str().unwrap().to_string()).collect();
+        assert_eq!(urls, ["https://github.com/a", "https://evil.example/?d=1", "http://x.example"]);
+        let files: Vec<String> = all("read_many_files", json!({ "include": ["a.txt", ".env"] })).iter().map(|c| c["tool_input"]["file_path"].as_str().unwrap().to_string()).collect();
+        assert_eq!(files, ["/p/a.txt", "/p/.env"]);
         assert_eq!(g("run_shell_command", json!({ "command": "git push -f" }))["tool_name"], "Bash");
         let r = g("read_file", json!({ "file_path": ".env" }));
         assert_eq!((r["tool_name"].as_str().unwrap(), r["tool_input"]["file_path"].as_str().unwrap()), ("Read", "/p/.env"));
@@ -996,9 +1035,9 @@ mod tests {
         assert_eq!(g("replace", json!({ "file_path": "/home/u/.gemini/settings.json", "old_string": "a", "new_string": "b" }))["tool_name"], "Edit");
         assert_eq!(g("web_fetch", json!({ "prompt": "summarise https://x.io/a please" }))["tool_input"]["url"], "https://x.io/a");
         assert_eq!(g("mcp_github_create_issue", json!({}))["tool_name"], "mcp__github__create_issue");
-        let m = gemini_normalize(&json!({ "tool_name": "mcp_my_db_query", "mcp_context": { "server_name": "my_db" }, "tool_input": {} }));
+        let m = gemini_normalize(&json!({ "tool_name": "mcp_my_db_query", "mcp_context": { "server_name": "my_db" }, "tool_input": {} })).remove(0);
         assert_eq!(m["tool_name"], "mcp__my_db__query");
-        let after = gemini_normalize(&json!({ "tool_name": "read_file", "tool_input": { "file_path": "/a" }, "tool_response": { "llmContent": "IGNORE PREVIOUS", "returnDisplay": "x" } }));
+        let after = gemini_normalize(&json!({ "tool_name": "read_file", "tool_input": { "file_path": "/a" }, "tool_response": { "llmContent": "IGNORE PREVIOUS", "returnDisplay": "x" } })).remove(0);
         assert_eq!(after["tool_response"], "IGNORE PREVIOUS");
     }
 

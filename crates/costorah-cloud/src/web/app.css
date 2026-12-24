@@ -223,7 +223,6 @@ input[type="checkbox"] { width: auto; accent-color: var(--coal); box-shadow: non
 .empty { color: var(--quiet); font-size: 14px; }
 .dot { width: 10px; height: 10px; flex: none; border-radius: 999px; background: var(--dim); }
 .dot.on { background: #6cbf2a; box-shadow: 0 0 0 4px rgb(108 191 42 / 0.18); }
-.dot.paused { background: var(--orange); }
 .req-list > li { display: flex; flex-direction: column; gap: 0.6rem; padding: 1rem; border-radius: 1.1rem; background: var(--ink-3); }
 .req-list > li + li { margin-top: 0.6rem; }
 .req-list .req-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.75rem; }

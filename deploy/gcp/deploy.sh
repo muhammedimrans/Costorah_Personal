@@ -180,7 +180,7 @@ if exists gc compute resource-policies describe "$POLICY" --region="$REGION"; th
   gc compute resource-policies create snapshot-schedule "$POLICY" --region="$REGION" \
     --daily-schedule --start-time=21:00 --max-retention-days=7 --on-source-disk-delete=keep-auto-snapshots
 fi
-if gc compute disks describe "$DISK" --zone="$ZONE" --format='value(resourcePolicies)' | grep -q "$POLICY"; then
+if grep -q "$POLICY" <<<"$(gc compute disks describe "$DISK" --zone="$ZONE" --format='value(resourcePolicies)')"; then
   info "snapshot schedule attached"
 else
   gc compute disks add-resource-policies "$DISK" --zone="$ZONE" --resource-policies="$POLICY"

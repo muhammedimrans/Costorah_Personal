@@ -4,18 +4,29 @@
 
 1. Make the release key on your own machine: `scripts/release-keygen.sh release-key.pem`. Keep `release-key.pem`
    offline and backed up.
-2. In the repository settings (Settings > Secrets and variables > Actions), add the printed public key on the
-   **Variables** tab as `RELEASE_PUBKEY` (a repository variable, not a secret and not an environment variable), and the
-   whole PEM file, with its BEGIN and END lines, on the **Secrets** tab as `RELEASE_SIGNING_KEY`. The Release
-   workflow's first job checks both and stops with a message saying what to change. Set both or neither: with the variable but not the
-   secret, install.sh, install.ps1 and the npm package expect a signature the release does not have, and refuse to install.
-   Until both are set, releases are unsigned: the installers check only the SHA-256 and say so, and built-in updates
-   refuse them.
-3. Licence: PolyForm Strict 1.0.0 (`LICENSE`). It is not on the SPDX list, so the Homebrew formula says
+2. Make a second key, the **recovery key**, the same way: `scripts/release-keygen.sh recovery-key.pem`. Its private half
+   never goes to GitHub or any other online place: keep it on a USB drive or on paper, somewhere else than the first one.
+   It is only used when the release key is lost or stolen (see below).
+3. In the repository settings:
+   - **Settings > Environments**: make the environment `release`. Tick **Required reviewers** and add yourself, and under
+     **Deployment branches and tags** allow only tags `v*`. Add the whole `release-key.pem`, with its BEGIN and END
+     lines, as the environment secret `RELEASE_SIGNING_KEY`. If the same secret exists under **Secrets and variables >
+     Actions**, delete it there: a repository secret can be read by any workflow on any branch, this one only by the
+     last job of a release, after you approved it.
+   - **Settings > Secrets and variables > Actions > Variables**: add the two public keys as `RELEASE_PUBKEY` and
+     `RELEASE_RECOVERY_PUBKEY` (variables, not secrets).
+   - **Settings > Rules > Rulesets**: protect the branch `main` (no force push, no deletion, changes only through a pull
+     request, the CI checks must pass) and the tags `v*` (only you may create, change or delete them).
+   - **Settings > Advanced Security**: turn on private vulnerability reporting, Dependabot alerts and secret scanning
+     with push protection.
+
+   The Release workflow stops with a message when a key is missing or wrong. It never makes an unsigned release, and it
+   refuses a tag that is not on `main` or does not match the version in `Cargo.toml`.
+4. Licence: PolyForm Strict 1.0.0 (`LICENSE`). It is not on the SPDX list, so the Homebrew formula says
    `license :cannot_represent` (copy that line into the homebrew-costorah tap's formula too), the npm package says
    `"license": "SEE LICENSE IN LICENSE"` (the Release workflow copies `LICENSE` into the package), Cargo uses
    `license-file`, and the `.deb` installs it as `/usr/share/doc/costorah/copyright`.
-4. For `npx costorah`: an npm account with two-factor sign-in, which owns the package name `costorah` once you
+5. For `npx costorah`: an npm account with two-factor sign-in, which owns the package name `costorah` once you
    publish it (the name was free on 19 Dec 2026).
 
 ## Each release
@@ -26,10 +37,12 @@
 3. The Release workflow tests on Linux (x86_64 and arm64), macOS and Windows, builds `aineb-agent` for linux-x86_64
    and linux-aarch64 (static musl builds, so they run on any distribution), macos-aarch64 and macos-x86_64 (built on
    the Apple-silicon runner) and windows-x86_64 (`aineb-agent-windows-x86_64.exe`), and makes a **draft** release with
-   the binaries, `manifest.json` (and `.sig` when signed), the `.deb` files (amd64, arm64), `install.sh` and
+   the binaries, `manifest.json` and its signature `manifest.json.sig`, the `.deb` files (amd64, arm64), `install.sh` and
    `install.ps1` (with the public key filled in), `costorah-VERSION.tgz` (the npm package), `costorah.rb` and
    `SHA256SUMS`.
-4. Check the draft (the notes say if the manifest is not signed), then publish it. Built-in updates and
+   Before the last job runs, GitHub asks you to approve it (the `release` environment): approve only a release you
+   started yourself.
+4. Check the draft, then publish it. Built-in updates and
    `curl .../releases/latest/download/install.sh | sh` use the latest **published** release, so neither works
    while it is a draft. The same goes for the short addresses `https://personal.costorah.com/install.sh` and
    `/install.ps1`, which redirect there (`site/_redirects`; they go live when the site deploys from `main`).
@@ -50,6 +63,22 @@ git tag v0.1.0 && git push origin v0.1.0
 
 Then steps 4 to 6. To try it before telling anyone: on a spare machine or VM, run the `curl ... | sh` line and
 `aineb-agent doctor`.
+
+## When the release key is lost or stolen
+
+Agents accept a release signed with the release key or with the recovery key built into them. So:
+
+1. Make a new release key and put it into the settings (step 3 above). Delete the old secret.
+2. Raise the version and build a release as usual. It carries the new public key, and the workflow signs its manifest
+   with the new key, which the installed agents do not know yet.
+3. Offline, sign the draft's `manifest.json` with the recovery key: `scripts/release-sign.sh manifest.json
+   recovery-key.pem`, and replace `manifest.json.sig` in the draft by the result, then publish. Installed agents take
+   this one update through the recovery key. The one-line installers and the npm package know only the new release key,
+   so they refuse this one release; publish the next release, signed as usual, soon after.
+4. If the key was stolen, say so in the release notes and as a GitHub security advisory. A thief can sign updates for
+   agents that have not updated yet, so ask people to update at once from the website.
+
+Agents older than the first version with a recovery key only know the old release key: they must reinstall.
 
 ## The manifest expires
 

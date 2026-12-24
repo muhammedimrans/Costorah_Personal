@@ -202,7 +202,7 @@ mod tests {
     use super::*;
 
     fn line(seq: u64, ts: u64, action: &str, decision: &str, detail: &str) -> Line {
-        Line { seq, ts, actor: "abcd".into(), action: action.into(), decision: decision.into(), detail: format!("{} {detail}", "a".repeat(64)), detail_mac: String::new(), prev: String::new() }
+        Line { seq, ts, actor: "abcd".into(), action: action.into(), decision: decision.into(), detail: format!("{} {detail}", "a".repeat(64)), detail_mac: String::new(), prev: String::new(), mac: String::new() }
     }
 
     #[test]

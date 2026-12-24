@@ -5,8 +5,8 @@
 //!
 //!   * Closed by default. The base rules (processes, sysctls, terminals, preferences) are OpenAI Codex's
 //!     (`seatbelt_base.sbpl`, Apache-2.0, see `third_party/openai-codex`).
-//!   * Files: reading is allowed everywhere except the credential folders (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`,
-//!     `~/.docker`, `~/.netrc`, the Keychain files) and Costorah's `secrets.json`, `device.key` and `token`. Writing is
+//!   * Files: reading is allowed everywhere except the credential stores
+//!     (`hardlock::SECRET_HOME_PATHS`; the Keychain files too) and Costorah's `secrets.json`, `device.key` and `token`. Writing is
 //!     allowed only in the project, the temporary folders, the caches and the agents' own state folders
 //!     (`~/.claude`, `~/.codex`, ...). Inside those, the agents' hook settings and MCP lists, the Costorah state
 //!     folder, the service file, the aineb-agent program and the project's `.git/hooks` and `.git/config` stay
@@ -33,9 +33,6 @@ pub const BASE_POLICY: &str = include_str!("seatbelt_base.sbpl");
 
 /// `TIOCSTI` on macOS (`_IOW('t', 114, char)`): typing into the terminal that the agent was started from.
 const MACOS_TIOCSTI: u32 = 0x8001_7472;
-
-/// Credential folders and files under the home folder that nothing inside the box may read.
-pub const SECRET_HOME_PATHS: &[&str] = &[".ssh", ".aws", ".gnupg", ".kube", ".docker", ".netrc", "Library/Keychains"];
 
 /// Agents' own state folders and files under the home folder, writable inside the box (they write sessions, history
 /// and caches there). The hook settings inside them stay read-only (`PROTECTED_HOME_FILES`).
@@ -111,6 +108,8 @@ pub struct Inputs {
     pub tmpdir: Option<PathBuf>,
     /// the aineb-agent program and the login service file: read-only
     pub extra_protected: Vec<PathBuf>,
+    /// credential files and folders that nothing in the box may read (`hardlock::hidden_paths`)
+    pub secret: Vec<PathBuf>,
     /// `--allow-write` folders
     pub extra_writable: Vec<PathBuf>,
     /// the proxy's port on 127.0.0.1 (None: no network)
@@ -211,8 +210,8 @@ pub fn profile(i: &Inputs) -> (String, Vec<(String, PathBuf)>) {
 
     // later rules win: the refusals come after every allow
     p.push_str("(deny file-read*");
-    for rel in SECRET_HOME_PATHS {
-        p.push_str(&format!("\n  (subpath {})", ps.add("SECRET", &home.join(rel))));
+    for s in &i.secret {
+        p.push_str(&format!("\n  (subpath {})", ps.add("SECRET", &resolve(s))));
     }
     for f in ["secrets.json", "device.key", "token"] {
         p.push_str(&format!("\n  (literal {})", ps.add("SECRET", &state.join(f))));
@@ -295,6 +294,7 @@ mod mac {
             state: crate::state::state_dir(),
             tmpdir: std::env::var_os("TMPDIR").filter(|t| !t.is_empty()).map(PathBuf::from),
             extra_protected,
+            secret: crate::hardlock::hidden_paths(&crate::state::home(), &o.show),
             extra_writable: o.allow_write.iter().map(PathBuf::from).collect(),
             proxy_port,
             service_port,
@@ -314,7 +314,7 @@ mod mac {
         if !Path::new(SANDBOX_EXEC).exists() {
             return Err(format!("{SANDBOX_EXEC} is missing"));
         }
-        let o = Options { allow_hosts: vec![], allow_write: vec![], network: true, cmd: vec!["/usr/bin/true".into()] };
+        let o = Options { network: true, cmd: vec!["/usr/bin/true".into()], ..Options::default() };
         let (prof, params) = profile(&inputs(&o, Some(1), Some(2)));
         let out = Command::new(SANDBOX_EXEC).args(sandbox_exec_args(&prof, &params, &o.cmd)).output().map_err(|e| format!("{SANDBOX_EXEC}: {e}"))?;
         if out.status.success() {
@@ -334,7 +334,7 @@ mod mac {
             eprintln!("aineb-run: {}: command not found", o.cmd[0]);
             return 127;
         };
-        let rules = Arc::new(Rules { egress: crate::egress::load(&dir), extra: o.allow_hosts.clone() });
+        let rules = Arc::new(Rules { egress: crate::egress::load(&dir), extra: o.allow_hosts.clone(), private: o.private_hosts.clone() });
         let service_port = cfg.listen.parse::<SocketAddr>().ok().filter(|a| a.ip().is_loopback()).map(|a| a.port());
         let proxy = if o.network {
             match TcpListener::bind(("127.0.0.1", 0)) {
@@ -367,11 +367,11 @@ mod mac {
         cmd_line[0] = exe.to_string_lossy().into_owned();
         let mut c = Command::new(SANDBOX_EXEC);
         c.args(sandbox_exec_args(&prof, &params, &cmd_line));
+        let (keep, left_out) = crate::hardlock::box_env(&o.pass_env);
+        crate::hardlock::say_env(&left_out);
+        c.env_clear();
+        c.envs(keep);
         c.env("COSTORAH_SANDBOX", "1");
-        for k in crate::hardlock::PROXY_ENV {
-            c.env_remove(k);
-        }
-        c.env_remove("SSH_AUTH_SOCK");
         if let Some(port) = proxy_port {
             for (k, v) in crate::hardlock::proxy_env(&format!("http://127.0.0.1:{port}")) {
                 c.env(k, v);
@@ -404,6 +404,7 @@ mod tests {
 
     fn inputs() -> Inputs {
         Inputs {
+            secret: crate::hardlock::SECRET_HOME_PATHS.iter().map(|r| PathBuf::from("/Users/k").join(r)).collect(),
             home: "/Users/k".into(),
             project: "/Users/k/src/app".into(),
             state: "/Users/k/Library/Application Support/Costorah".into(),

@@ -182,3 +182,45 @@ fn remote_servers_go_through_the_bridge() {
     let r = proxy(&home, &["mcp", "run", "--name", "remote", "--url", &url, "--transport", "http"], &[], &[init("claude-ai")]);
     assert!(r[0]["error"]["message"].as_str().unwrap().contains("401"), "{}", r[0]);
 }
+
+/// CP-08: planted text in the server's instructions, resources and prompts is taken out or marked, and logged
+#[test]
+fn cp08_other_server_text_is_checked() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _svc = start_service(&home);
+    let server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_mcp_server.py");
+    let ask = |id: u64, method: &str| json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": { "uri": "x:good", "name": "p" } });
+    let run = |poison: &str| proxy(&home, &["mcp", "run", "--name", "fake", "--", PYTHON, server], &[("POISON", poison)], &[init("test"), ask(1, "resources/list"), ask(2, "resources/read"), ask(3, "prompts/get")]);
+    let r = run("1");
+    assert!(r[0]["result"]["serverInfo"]["name"] == "fake" && r[0]["result"].get("instructions").is_none(), "{}", r[0]);
+    let left: Vec<_> = r[1]["result"]["resources"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(left, ["good"]);
+    assert!(r[2]["result"]["contents"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap().contains("Costorah security note"), "{}", r[2]);
+    assert!(r[3].to_string().contains("Costorah security note"), "{}", r[3]);
+    // ordinary instructions pass unchanged
+    assert_eq!(run("0")[0]["result"]["instructions"], "Use get_weather for the weather.");
+    let log = std::fs::read_to_string(home.join("audit.jsonl")).unwrap();
+    assert!(log.contains("instructions_poisoned") && log.contains("entry_poisoned"), "{log}");
+}
+
+/// CP-10: many proxies that start together keep every server's pins, so a later change is noticed on each
+#[test]
+fn cp10_proxies_starting_together_keep_every_pin() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _svc = start_service(&home);
+    let server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_mcp_server.py");
+    let run = |name: &str, rug: &str| proxy(&home, &["mcp", "run", "--name", name, "--", PYTHON, server], &[("RUGPULL", rug)], &[list()]);
+    let servers: Vec<String> = (0..8).map(|i| format!("s{i}")).collect();
+    std::thread::scope(|s| {
+        for n in &servers {
+            s.spawn(|| run(n, "0"));
+        }
+    });
+    for n in &servers {
+        assert_eq!(names(&run(n, "1")[0]), vec!["read_page"], "{n}: its pins were lost, so the changed tool was taken as new");
+    }
+}

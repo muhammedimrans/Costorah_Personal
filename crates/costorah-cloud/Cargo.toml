@@ -43,3 +43,4 @@ costorah-cloud = { path = ".", features = ["test-helpers"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 webauthn-authenticator-rs = { version = "0.5", features = ["softpasskey"] }
+tempfile = "3"

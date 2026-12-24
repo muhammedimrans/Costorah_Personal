@@ -24,15 +24,18 @@
 //! | DELETE | /v1/passkeys/{id} | web session (signed in in the last 10 minutes) | remove a passkey, never the last one; signs out other browsers |
 //! | POST | /v1/sessions/end | web session (signed in in the last 10 minutes) | sign out every other browser |
 //! | GET  | /v1/devices | web session | |
-//! | PATCH/DELETE | /v1/devices/{id} | web session | rename, pause, remove |
-//! | GET/PUT | /v1/policy | web session | rules and spending limits for every device |
+//! | PATCH | /v1/devices/{id} | web session | rename |
+//! | DELETE | /v1/devices/{id} | web session (signed in in the last 10 minutes) | remove |
+//! | DELETE | /v1/account `{email}` | web session (signed in in the last 10 minutes) | delete the account and everything in it |
+//! | GET | /healthz | anyone | does the server and its database answer |
+//! | GET/PUT | /v1/policy | web session (saving: signed in in the last 10 minutes) | rules and spending limits for every device |
 //! | GET  | /v1/usage | web session | counts only |
 //! | POST | /v1/device/code | laptop | RFC 8628 device authorization, with proof of the device key |
 //! | GET  | /v1/device/pending?code= | web session | what is asking to be approved |
-//! | POST | /v1/device/approve `{user_code, approve}` | web session | |
+//! | POST | /v1/device/approve `{user_code, approve}` | web session (approving: signed in in the last 10 minutes) | |
 //! | POST | /v1/device/token | laptop | poll; on approval returns the device id and the cloud's public key |
 //! | GET  | /v1/device/policy | signed device request | the signed policy for this device |
-//! | POST | /v1/device/heartbeat | signed device request | last seen, paused? and how many recovery codes are left (the count only) |
+//! | POST | /v1/device/heartbeat | signed device request | last seen, and how many recovery codes are left (the count only) |
 //! | GET  | /v1/server-key | anyone | the cloud's Ed25519 public key |
 
 pub mod beta;
@@ -154,6 +157,8 @@ pub struct Config {
     /// run (tests only).
     pub key_path: Option<PathBuf>,
     pub mail_from: String,
+    /// Make a new signing key even though accounts exist (the old one is lost)
+    pub new_key: bool,
 }
 
 pub struct AppState {
@@ -172,6 +177,9 @@ pub struct AppState {
     /// Phase 6: who may sign up (open, invite or closed)
     pub signup: beta::Signup,
     pub limits: Limits,
+    /// when each account saved its rules in the last hour, and a gate so that few of them are checked at once (CP-39)
+    saves: Mutex<HashMap<String, Vec<i64>>>,
+    checking: Arc<tokio::sync::Semaphore>,
     /// codes asked for in the last 24 hours, per client: when, and for which address. Kept in memory only
     asked: Mutex<HashMap<String, Vec<(i64, String)>>>,
     client_salt: [u8; 16],
@@ -209,14 +217,25 @@ impl AppState {
             return Err("the origin must be https (plain http is allowed only for localhost)".into());
         }
         let webauthn = WebauthnBuilder::new(&host, &cfg.origin).map_err(|e| format!("webauthn: {e}"))?.rp_name("Costorah").build().map_err(|e| format!("webauthn: {e}"))?;
+        let db = db::open(&cfg.db_path)?;
         let server_key = match &cfg.key_path {
-            Some(p) => load_or_create_key(p)?,
+            Some(p) => {
+                // a new key would make every laptop refuse our rules and kill signals, without a word (CP-42)
+                let accounts: i64 = db.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+                if accounts > 0 && !p.exists() && !cfg.new_key {
+                    return Err(format!(
+                        "the signing key {} is missing, but {} already has {accounts} account(s). Their laptops trust only that key: put it back from your backup. If it is lost for good, set COSTORAH_CLOUD_NEW_KEY=yes for one start; every laptop then has to run `aineb-agent login` again",
+                        p.display(),
+                        cfg.db_path
+                    ));
+                }
+                load_or_create_key(p)?
+            }
             None => SigningKey::from_bytes(&rand_bytes::<32>()),
         };
-        let db = db::open(&cfg.db_path)?;
         let vapid = push::vapid_key(&server_key.to_bytes());
         let (events, _) = tokio::sync::watch::channel(0u64);
-        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open, limits: Limits::from_env(), asked: Mutex::default(), client_salt: rand_bytes() })
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open, limits: Limits::from_env(), saves: Mutex::default(), checking: Arc::new(tokio::sync::Semaphore::new(1)), asked: Mutex::default(), client_salt: rand_bytes() })
     }
 
     pub fn with_pusher(mut self, p: push::Pusher) -> AppState {
@@ -237,6 +256,17 @@ impl AppState {
     pub fn with_billing(mut self, b: Option<billing::Stripe>) -> AppState {
         self.billing = b;
         self
+    }
+
+    /// The database. A crash in another request while it held the lock does not take the server down with it: an open
+    /// transaction was rolled back when that request unwound, so the connection is fine to use (CP-41).
+    pub fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Does the database answer? For /healthz and the systemd watchdog.
+    pub fn healthy(&self) -> Result<(), String> {
+        self.db().query_row("SELECT COUNT(*) FROM (SELECT 1 FROM accounts LIMIT 1)", [], |_| Ok(())).map_err(|e| e.to_string())
     }
 
     /// Wake everything waiting for a change.
@@ -276,7 +306,7 @@ impl AppState {
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-helpers"))]
     pub fn approve_device_for_test(&self, user_code: &str, email: &str) -> Result<(), String> {
-        let c = self.db.lock().unwrap();
+        let c = self.db();
         let id: String = match c.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).optional().map_err(|e| e.to_string())? {
             Some(id) => id,
             None => {
@@ -297,7 +327,7 @@ impl AppState {
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-helpers"))]
     pub fn add_approver_for_test(&self, email: &str, k: &aineb_core::passkey::ApproverKey) -> Result<(), String> {
-        let c = self.db.lock().unwrap();
+        let c = self.db();
         let account: String = c.query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())?;
         let raw = unb64(&k.cred_id).ok_or("cred id")?;
         c.execute(
@@ -315,14 +345,14 @@ impl AppState {
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-helpers"))]
     pub fn account_for_test(&self, email: &str) -> Result<String, String> {
-        self.db.lock().unwrap().query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())
+        self.db().query_row("SELECT id FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string())
     }
 
     /// Test helper: waiting approvals of an account as (id, device id, action hash).
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-helpers"))]
     pub fn pending_approvals_for_test(&self, email: &str) -> Vec<(String, String, String)> {
-        let c = self.db.lock().unwrap();
+        let c = self.db();
         let mut q = c.prepare("SELECT a.id, a.device_id, a.action_hash FROM approvals a JOIN accounts x ON x.id=a.account_id WHERE x.email=?1 AND a.status='pending'").unwrap();
         q.query_map([email], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().flatten().collect()
     }
@@ -332,7 +362,7 @@ impl AppState {
     #[cfg(any(test, feature = "test-helpers"))]
     pub fn set_policy_for_test(&self, email: &str, policy: &Value) -> Result<i64, String> {
         let p = validate_policy(policy).map_err(|e| e.1)?;
-        let c = self.db.lock().unwrap();
+        let c = self.db();
         c.execute("UPDATE accounts SET policy_json=?1, policy_version=policy_version+1 WHERE email=?2", params![p.to_string(), email]).map_err(|e| e.to_string())?;
         let v = c.query_row("SELECT policy_version FROM accounts WHERE email=?1", [email], |r| r.get(0)).map_err(|e| e.to_string());
         drop(c);
@@ -341,12 +371,16 @@ impl AppState {
     }
 }
 
+const FRESH_FIRST: &str = "for your safety, sign in again with your passkey before ";
+
 #[derive(Debug)]
 pub struct ApiError(pub StatusCode, pub String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({ "error": self.1 }))).into_response()
+        // the web app then asks for the passkey and tries again
+        let fresh = self.1.starts_with(FRESH_FIRST);
+        (self.0, Json(if fresh { json!({ "error": self.1, "sign_in_again": true }) } else { json!({ "error": self.1 }) })).into_response()
     }
 }
 
@@ -395,7 +429,7 @@ fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 fn session_account(st: &AppState, headers: &HeaderMap) -> R<String> {
     let tok = cookie_value(headers, st.cookie_name()).ok_or_else(unauth)?;
     let h = sha(&[b"costorah-session", tok.as_bytes()]);
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     c.query_row("SELECT account_id FROM sessions WHERE token_hash=?1 AND expires_at>?2", params![h, now()], |r| r.get(0)).optional().map_err(internal)?.ok_or_else(unauth)
 }
 
@@ -415,18 +449,19 @@ fn session_write(st: &AppState, headers: &HeaderMap) -> R<String> {
 }
 
 /// Like `session_write`, but the session must come from a sign-in in the last `FRESH_AUTH_SECS`. Used for adding or
-/// removing a passkey, signing out other browsers and making recovery codes (`what` says which): a passkey can approve the laptop's asks and switch the kill switch off, so a session cookie alone (a
+/// removing a passkey, signing out other browsers, making recovery codes, joining or removing a laptop, changing the
+/// rules and deleting the account (`what` says which): a passkey can approve the laptop's asks and switch the kill switch off, so a session cookie alone (a
 /// browser left open, a stolen cookie) must not be enough.
 fn fresh_session_write(st: &AppState, headers: &HeaderMap, what: &str) -> R<String> {
     same_origin(st, headers)?;
     let tok = cookie_value(headers, st.cookie_name()).ok_or_else(unauth)?;
     let h = sha(&[b"costorah-session", tok.as_bytes()]);
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let row: Option<(String, i64)> =
         c.query_row("SELECT account_id, created_at FROM sessions WHERE token_hash=?1 AND expires_at>?2", params![h, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
     let (account, created) = row.ok_or_else(unauth)?;
     if created < now() - FRESH_AUTH_SECS {
-        return Err(ApiError(StatusCode::FORBIDDEN, format!("for your safety, sign out and sign in again with your passkey before {what}")));
+        return Err(ApiError(StatusCode::FORBIDDEN, format!("{FRESH_FIRST}{what}")));
     }
     Ok(account)
 }
@@ -523,7 +558,7 @@ fn allow_code(st: &AppState, c: &Connection, client: &str, key: &str, t: i64) ->
     // address can get and the guesses at its codes, and one stranger does not use up the owner's share
     let (mut to_addr, mut from_client) = (0, 0);
     if !client.is_empty() {
-        for (at, k) in st.asked.lock().unwrap().get(client).into_iter().flatten() {
+        for (at, k) in st.asked.lock().unwrap_or_else(|e| e.into_inner()).get(client).into_iter().flatten() {
             to_addr += (k == key && *at > t - 86400) as i64;
             from_client += (*at > t - 3600) as i64;
         }
@@ -550,7 +585,7 @@ fn allow_code(st: &AppState, c: &Connection, client: &str, key: &str, t: i64) ->
 fn count_code(st: &AppState, c: &Connection, client: &str, key: &str, mailed: bool, t: i64) -> R<()> {
     c.execute("INSERT INTO email_sends (email, sent_at, mailed) VALUES (?1, ?2, ?3)", params![key, t, mailed]).map_err(internal)?;
     if !client.is_empty() {
-        let mut asked = st.asked.lock().unwrap();
+        let mut asked = st.asked.lock().unwrap_or_else(|e| e.into_inner());
         asked.retain(|_, v| {
             v.retain(|(at, _)| *at > t - 86400);
             !v.is_empty()
@@ -565,7 +600,7 @@ async fn signup_email(State(st): St, headers: HeaderMap, Json(r): Json<EmailReq>
     let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
     let t = now();
     let exists = {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         db::sweep(&c, t);
         beta::check_signup(&st, &c, r.invite.as_deref())?;
         let exists: bool = c.query_row("SELECT 1 FROM accounts WHERE email=?1", [&email], |_| Ok(())).optional().map_err(internal)?.is_some();
@@ -577,7 +612,7 @@ async fn signup_email(State(st): St, headers: HeaderMap, Json(r): Json<EmailReq>
     if exists {
         // same answer as for a new address, so the form does not reveal who has an account
         {
-            let c = st.db.lock().unwrap();
+            let c = st.db();
             c.execute("INSERT OR REPLACE INTO email_codes (email, code_hash, created_at, expires_at, attempts) VALUES (?1, ?2, ?3, ?4, ?5)", params![email, vec![0u8; 32], t, t + EMAIL_CODE_SECS, EMAIL_CODE_ATTEMPTS])
                 .map_err(internal)?;
         }
@@ -587,7 +622,7 @@ async fn signup_email(State(st): St, headers: HeaderMap, Json(r): Json<EmailReq>
     } else {
         let code = format!("{:06}", u32::from_be_bytes(rand_bytes::<4>()) % 1_000_000);
         {
-            let c = st.db.lock().unwrap();
+            let c = st.db();
             let h = sha(&[b"costorah-email-code", email.as_bytes(), code.as_bytes()]);
             c.execute("INSERT OR REPLACE INTO email_codes (email, code_hash, created_at, expires_at, attempts) VALUES (?1, ?2, ?3, ?4, 0)", params![email, h, t, t + EMAIL_CODE_SECS])
                 .map_err(internal)?;
@@ -610,7 +645,7 @@ struct VerifyReq {
 async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>> {
     let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
     let code: String = r.code.chars().filter(|c| c.is_ascii_digit()).collect();
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let row: Option<(Vec<u8>, i64)> = c.query_row("SELECT code_hash, attempts FROM email_codes WHERE email=?1 AND expires_at>?2", params![email, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
     let wrong = || bad("that code is wrong or has expired");
     let Some((h, attempts)) = row else { return Err(wrong()) };
@@ -660,7 +695,7 @@ fn passkey_name(n: Option<&str>) -> String {
 }
 
 async fn signup_finish(State(st): St, Json(r): Json<RegFinish>) -> R<Response> {
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let cer = take_ceremony(&c, &r.ceremony, "signup")?;
     let reg: PasskeyRegistration = serde_json::from_str(&cer.state).map_err(internal)?;
     let pk = st.webauthn.finish_passkey_registration(&r.credential, &reg).map_err(|e| bad(&format!("the passkey could not be registered ({e})")))?;
@@ -683,7 +718,7 @@ async fn signup_finish(State(st): St, Json(r): Json<RegFinish>) -> R<Response> {
 async fn login_start(State(st): St, headers: HeaderMap, Json(r): Json<EmailReq>) -> R<Json<Value>> {
     let client = st.client(&headers);
     let email = normalize_email(&r.email).ok_or_else(|| bad("that does not look like an e-mail address"))?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let account: Option<String> = c.query_row("SELECT id FROM accounts WHERE email=?1", [&email], |r| r.get(0)).optional().map_err(internal)?;
     let Some(account) = account else { return Err(ApiError(StatusCode::NOT_FOUND, "no account with this address; sign up first".into())) };
     let keys = account_passkeys(&c, &account)?;
@@ -722,12 +757,16 @@ fn finish_assertion(st: &AppState, c: &Connection, account: &str, state: &Passke
     Ok(())
 }
 
-async fn login_finish(State(st): St, Json(r): Json<AuthFinish>) -> R<Response> {
-    let c = st.db.lock().unwrap();
+async fn login_finish(State(st): St, headers: HeaderMap, Json(r): Json<AuthFinish>) -> R<Response> {
+    let c = st.db();
     let cer = take_ceremony(&c, &r.ceremony, "login")?;
     let account = cer.account.ok_or_else(|| internal("login ceremony without account"))?;
     let auth: PasskeyAuthentication = serde_json::from_str(&cer.state).map_err(internal)?;
     finish_assertion(&st, &c, &account, &auth, &r.credential)?;
+    // signing in again in the same browser takes the place of its old session
+    if let Some(tok) = cookie_value(&headers, st.cookie_name()) {
+        c.execute("DELETE FROM sessions WHERE token_hash=?1 AND account_id=?2", params![sha(&[b"costorah-session", tok.as_bytes()]), account]).map_err(internal)?;
+    }
     let cookie = start_session(&st, &c, &account)?;
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": cer.email }))).into_response())
 }
@@ -735,7 +774,7 @@ async fn login_finish(State(st): St, Json(r): Json<AuthFinish>) -> R<Response> {
 async fn logout(State(st): St, headers: HeaderMap) -> R<Response> {
     same_origin(&st, &headers)?;
     if let Some(tok) = cookie_value(&headers, st.cookie_name()) {
-        let c = st.db.lock().unwrap();
+        let c = st.db();
         c.execute("DELETE FROM sessions WHERE token_hash=?1", [sha(&[b"costorah-session", tok.as_bytes()])]).map_err(internal)?;
     }
     let secure = if st.secure { "; Secure" } else { "" };
@@ -745,13 +784,69 @@ async fn logout(State(st): St, headers: HeaderMap) -> R<Response> {
 
 // ---------- account ----------
 
+/// Tell the owner about a change that someone else could have made. The change stands even if the mail cannot go out.
+fn notice(st: &AppState, email: &str, subject: &str, body: &str) {
+    if let Err(e) = st.mailer.send(&st.cfg.mail_from, email, subject, body) {
+        eprintln!("costorah-cloud: could not send a notice: {e}");
+    }
+}
+
+fn email_of(c: &Connection, account: &str) -> R<String> {
+    c.query_row("SELECT email FROM accounts WHERE id=?1", [account], |r| r.get(0)).map_err(internal)
+}
+
+#[derive(Deserialize)]
+struct DeleteAccount {
+    /// typed by the person, so a wrong click deletes nothing
+    email: String,
+}
+
+/// Delete the account and everything kept about it: passkeys, laptops, rules, requests, sessions, recovery codes. A
+/// paid subscription is ended at Stripe first; if that fails nothing is deleted.
+async fn account_delete(State(st): St, headers: HeaderMap, Json(r): Json<DeleteAccount>) -> R<Response> {
+    let account = fresh_session_write(&st, &headers, "deleting your account")?;
+    let (email, sub): (String, Option<String>) =
+        st.db().query_row("SELECT email, stripe_sub FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    if normalize_email(&r.email).as_deref() != Some(email.as_str()) {
+        return Err(bad("type the e-mail address of this account to delete it"));
+    }
+    if let (Some(sub), Some(stripe)) = (sub, st.billing.clone()) {
+        tokio::task::spawn_blocking(move || stripe.cancel(&sub)).await.map_err(internal)?.map_err(|e| {
+            eprintln!("costorah-cloud: could not end a subscription: {e}");
+            ApiError(StatusCode::BAD_GATEWAY, "your subscription could not be ended, so nothing was deleted; try again in a few minutes".into())
+        })?;
+    }
+    {
+        let mut c = st.db();
+        let t = c.transaction().map_err(internal)?;
+        // the rest goes with the account (ON DELETE CASCADE); these are not tied to it
+        t.execute("DELETE FROM nonces WHERE device_id IN (SELECT id FROM devices WHERE account_id=?1)", [&account]).map_err(internal)?;
+        t.execute("DELETE FROM device_codes WHERE account_id=?1", [&account]).map_err(internal)?;
+        t.execute("DELETE FROM ceremonies WHERE account_id=?1 OR email=?2", params![account, email]).map_err(internal)?;
+        recovery::forget(&t, &email)?;
+        t.execute("DELETE FROM accounts WHERE id=?1", [&account]).map_err(internal)?;
+        t.commit().map_err(internal)?;
+    }
+    st.saves.lock().unwrap_or_else(|e| e.into_inner()).remove(&account);
+    st.bump();
+    notice(
+        &st,
+        &email,
+        "Your Costorah account was deleted",
+        "Your Costorah account and everything in it were just deleted: passkeys, laptops, rules, approval requests and recovery codes.\n\nCostorah keeps protecting your laptops with their own rules. Your web rules stay on each laptop until you run `aineb-agent logout` there.\n\nIf this was not you, someone else could sign in to your account. You can make a new account with this address.",
+    );
+    let secure = if st.secure { "; Secure" } else { "" };
+    let clear = HeaderValue::from_str(&format!("{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}", st.cookie_name())).map_err(internal)?;
+    Ok(([(header::SET_COOKIE, clear)], Json(json!({ "ok": true }))).into_response())
+}
+
 fn devices_json(c: &Connection, account: &str) -> R<Vec<Value>> {
-    let mut q = c.prepare("SELECT id, name, platform, created_at, last_seen, paused, pubkey FROM devices WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let mut q = c.prepare("SELECT id, name, platform, created_at, last_seen, pubkey FROM devices WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
     let rows = q
         .query_map([account], |r| {
-            let pk: Vec<u8> = r.get(6)?;
+            let pk: Vec<u8> = r.get(5)?;
             Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "platform": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?,
-                "last_seen": r.get::<_, Option<i64>>(4)?, "paused": r.get::<_, i64>(5)? != 0, "fingerprint": cloudproto::fingerprint(&pk) }))
+                "last_seen": r.get::<_, Option<i64>>(4)?, "fingerprint": cloudproto::fingerprint(&pk) }))
         })
         .map_err(internal)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(internal)
@@ -759,7 +854,7 @@ fn devices_json(c: &Connection, account: &str) -> R<Vec<Value>> {
 
 async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     let mut q = c.prepare("SELECT cred_id, name, created_at, last_used FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
     let approvers = phone::approver_keys(&c, &account)?;
@@ -781,7 +876,7 @@ async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
 
 async fn passkey_add_start(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
     let account = fresh_session_write(&st, &headers, "adding another one")?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let (email, handle): (String, String) = c.query_row("SELECT email, user_handle FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
     let existing = account_passkeys(&c, &account)?;
     let exclude: Vec<CredentialID> = existing.iter().map(|p| p.cred_id().clone()).collect();
@@ -793,7 +888,7 @@ async fn passkey_add_start(State(st): St, headers: HeaderMap, Json(_r): Json<Val
 
 async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<RegFinish>) -> R<Json<Value>> {
     let account = fresh_session_write(&st, &headers, "adding another one")?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let cer = take_ceremony(&c, &r.ceremony, "addkey")?;
     if cer.account.as_deref() != Some(account.as_str()) {
         return Err(unauth());
@@ -823,7 +918,7 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
 async fn passkey_remove(State(st): St, headers: HeaderMap, Path(id): Path<String>) -> R<Json<Value>> {
     let account = fresh_session_write(&st, &headers, "removing a passkey")?;
     let cred = unb64(&id).ok_or_else(|| bad("no such passkey"))?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let name: Option<String> = c.query_row("SELECT name FROM passkeys WHERE cred_id=?1 AND account_id=?2", params![cred, account], |r| r.get(0)).optional().map_err(internal)?;
     let name = name.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such passkey".into()))?;
     // in one step, so two requests at once cannot remove the last two
@@ -856,7 +951,7 @@ fn end_other_sessions(st: &AppState, c: &Connection, headers: &HeaderMap, accoun
 /// Sign out everywhere but here.
 async fn sessions_end(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
     let account = fresh_session_write(&st, &headers, "signing out your other browsers")?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let ended = end_other_sessions(&st, &c, &headers, &account)?;
     let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     drop(c);
@@ -869,16 +964,13 @@ async fn sessions_end(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) 
 
 async fn devices(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     Ok(Json(json!({ "devices": devices_json(&c, &account)? })))
 }
 
 #[derive(Deserialize)]
 struct DevicePatch {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    paused: Option<bool>,
+    name: String,
 }
 
 fn clean_label(s: &str, max: usize) -> String {
@@ -887,27 +979,29 @@ fn clean_label(s: &str, max: usize) -> String {
 
 async fn device_patch(State(st): St, headers: HeaderMap, Path(id): Path<String>, Json(r): Json<DevicePatch>) -> R<Json<Value>> {
     let account = session_write(&st, &headers)?;
-    let c = st.db.lock().unwrap();
-    let mut n = 0;
-    if let Some(name) = r.name.as_deref().map(|s| clean_label(s, 60)).filter(|s| !s.is_empty()) {
-        n += c.execute("UPDATE devices SET name=?1 WHERE id=?2 AND account_id=?3", params![name, id, account]).map_err(internal)?;
-    }
-    if let Some(p) = r.paused {
-        n += c.execute("UPDATE devices SET paused=?1 WHERE id=?2 AND account_id=?3", params![p as i64, id, account]).map_err(internal)?;
-    }
+    let c = st.db();
+    let name = Some(clean_label(&r.name, 60)).filter(|s| !s.is_empty()).ok_or_else(|| bad("give the laptop a name"))?;
+    let n = c.execute("UPDATE devices SET name=?1 WHERE id=?2 AND account_id=?3", params![name, id, account]).map_err(internal)?;
     if n == 0 {
         return Err(ApiError(StatusCode::NOT_FOUND, "no such device".into()));
     }
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Take a laptop off the account. It then no longer hears the kill switch or gets web rules, so this needs a fresh
+/// sign-in and the owner is told (CP-37).
 async fn device_delete(State(st): St, headers: HeaderMap, Path(id): Path<String>) -> R<Json<Value>> {
-    let account = session_write(&st, &headers)?;
-    let c = st.db.lock().unwrap();
-    let n = c.execute("DELETE FROM devices WHERE id=?1 AND account_id=?2", params![id, account]).map_err(internal)?;
-    if n == 0 {
-        return Err(ApiError(StatusCode::NOT_FOUND, "no such device".into()));
-    }
+    let account = fresh_session_write(&st, &headers, "removing a laptop")?;
+    let (name, email) = {
+        let c = st.db();
+        let name: Option<String> = c.query_row("SELECT name FROM devices WHERE id=?1 AND account_id=?2", params![id, account], |r| r.get(0)).optional().map_err(internal)?;
+        let name = name.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such device".into()))?;
+        c.execute("DELETE FROM devices WHERE id=?1 AND account_id=?2", params![id, account]).map_err(internal)?;
+        (name, email_of(&c, &account)?)
+    };
+    st.bump();
+    let body = format!("The laptop \"{name}\" was just removed from your Costorah account. The kill switch, your web rules and phone approvals no longer reach it. Its own protection stays on, with the web rules it had.\n\nIf this was not you, someone else can sign in to your account: remove passkeys you do not know, sign out other browsers, and connect the laptop again with `aineb-agent login`.");
+    notice(&st, &email, "A laptop was removed from your Costorah account", &body);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -915,6 +1009,9 @@ async fn device_delete(State(st): St, headers: HeaderMap, Path(id): Path<String>
 
 /// Check a policy the person saved on the web: the same shape as the local `rules.json` and `limits.json`. Unknown
 /// fields and broken patterns are refused, so a typo never silently weakens a rule.
+///
+/// Patterns get the same limits as on the laptop (`cloudproto::PATTERN_*`): a pattern of a few characters can otherwise
+/// take seconds and gigabytes to prepare, here and on every laptop (CP-39).
 pub fn validate_policy(v: &Value) -> Result<Value, ApiError> {
     let obj = v.as_object().ok_or_else(|| bad("policy must be an object with rules and limits"))?;
     if obj.keys().any(|k| k != "rules" && k != "limits") {
@@ -925,6 +1022,10 @@ pub fn validate_policy(v: &Value) -> Result<Value, ApiError> {
     let limits = obj.get("limits").map(|r| r.as_array().ok_or_else(|| bad("limits must be a list"))).transpose()?.unwrap_or(&empty);
     if rules.len() > MAX_RULES || limits.len() > MAX_LIMITS {
         return Err(bad("too many rules or limits"));
+    }
+    let text: usize = rules.iter().filter_map(|r| r["match"].as_str()).map(str::len).sum();
+    if text > cloudproto::PATTERN_TEXT {
+        return Err(bad("the patterns of all rules together are too long"));
     }
     for (i, r) in rules.iter().enumerate() {
         let o = r.as_object().ok_or_else(|| bad(&format!("rule {} must be an object", i + 1)))?;
@@ -939,7 +1040,10 @@ pub fn validate_policy(v: &Value) -> Result<Value, ApiError> {
         }
         if let Some(m) = o.get("match") {
             let m = m.as_str().filter(|m| m.len() <= 1000).ok_or_else(|| bad(&format!("rule {}: match must be text", i + 1)))?;
-            regex::Regex::new(m).map_err(|e| bad(&format!("rule {}: bad match pattern: {e}", i + 1)))?;
+            regex::RegexBuilder::new(m).size_limit(cloudproto::PATTERN_SIZE).build().map_err(|e| match e {
+                regex::Error::CompiledTooBig(_) => bad(&format!("rule {}: this pattern is too large; use a shorter or simpler one", i + 1)),
+                e => bad(&format!("rule {}: bad match pattern: {e}", i + 1)),
+            })?;
         }
         if let Some(rs) = o.get("reason") {
             rs.as_str().filter(|s| s.len() <= 300).ok_or_else(|| bad(&format!("rule {}: reason must be short text", i + 1)))?;
@@ -966,31 +1070,62 @@ pub fn validate_policy(v: &Value) -> Result<Value, ApiError> {
 
 async fn policy_get(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let (p, v): (String, i64) = c.query_row("SELECT policy_json, policy_version FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
     let mut p: Value = serde_json::from_str(&p).map_err(internal)?;
     p["version"] = json!(v);
     Ok(Json(p))
 }
 
+/// How often an account may save its rules in an hour. Checking them costs time.
+pub const SAVES_PER_HOUR: usize = 60;
+
 async fn policy_put(State(st): St, headers: HeaderMap, Json(v): Json<Value>) -> R<Json<Value>> {
-    let account = session_write(&st, &headers)?;
+    let account = fresh_session_write(&st, &headers, "changing your rules")?;
+    {
+        let mut saves = st.saves.lock().unwrap_or_else(|e| e.into_inner());
+        let t = now();
+        saves.retain(|_, v| {
+            v.retain(|at| *at > t - 3600);
+            !v.is_empty()
+        });
+        let mine = saves.entry(account.clone()).or_default();
+        if mine.len() >= SAVES_PER_HOUR {
+            return Err(too_many("you saved your rules very often in the last hour; try again later"));
+        }
+        mine.push(t);
+    }
     let mut v = v;
     if let Some(o) = v.as_object_mut() {
         o.remove("version");
     }
-    let p = validate_policy(&v)?;
-    let c = st.db.lock().unwrap();
-    c.execute("UPDATE accounts SET policy_json=?1, policy_version=policy_version+1 WHERE id=?2", params![p.to_string(), account]).map_err(internal)?;
-    let ver: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
-    drop(c);
+    // away from the workers that answer requests, and one at a time: preparing patterns takes the processor
+    let turn = st.checking.clone().acquire_owned().await.map_err(internal)?;
+    let p = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        validate_policy(&v)
+    })
+    .await
+    .map_err(internal)??;
+    let (ver, email, changed) = {
+        let c = st.db();
+        let before: String = c.query_row("SELECT policy_json FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+        c.execute("UPDATE accounts SET policy_json=?1, policy_version=policy_version+1 WHERE id=?2", params![p.to_string(), account]).map_err(internal)?;
+        let ver: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+        (ver, email_of(&c, &account)?, serde_json::from_str::<Value>(&before).ok().as_ref() != Some(&p))
+    };
     st.bump();
+    if changed {
+        let n = |k: &str| p[k].as_array().map_or(0, Vec::len);
+        let body = format!("The rules for all your laptops were just changed on the web. There are now {} rule(s) and {} spending limit(s).\n\nIf this was not you, someone else can sign in to your account: turn the kill switch on, remove passkeys you do not know and sign out other browsers.", n("rules"), n("limits"));
+        notice(&st, &email, "Your Costorah rules were changed", &body);
+    }
     Ok(Json(json!({ "ok": true, "version": ver })))
 }
 
 async fn usage(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let devices: i64 = c.query_row("SELECT COUNT(*) FROM devices WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     let active: i64 = c.query_row("SELECT COUNT(*) FROM devices WHERE account_id=?1 AND last_seen>?2", params![account, now() - 7 * 86400], |r| r.get(0)).map_err(internal)?;
     let passkeys: i64 = c.query_row("SELECT COUNT(*) FROM passkeys WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
@@ -1037,7 +1172,7 @@ async fn device_code(State(st): St, Json(r): Json<CodeReq>) -> R<Json<Value>> {
     let platform = clean_label(&r.platform, 20);
     let device_code = b64(&rand_bytes::<32>());
     let t = now();
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     db::sweep(&c, t);
     let open: i64 = c.query_row("SELECT COUNT(*) FROM device_codes WHERE expires_at>?1", [t], |r| r.get(0)).map_err(internal)?;
     if open >= st.limits.device_codes {
@@ -1070,7 +1205,7 @@ struct PendingQ {
 async fn device_pending(State(st): St, headers: HeaderMap, Query(q): Query<PendingQ>) -> R<Json<Value>> {
     session_account(&st, &headers)?;
     let code = normalize_user_code(&q.code);
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let row: Option<(String, String, Vec<u8>, i64)> = c
         .query_row("SELECT name, platform, pubkey, expires_at FROM device_codes WHERE user_code=?1 AND status='pending' AND expires_at>?2", params![code, now()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
@@ -1088,24 +1223,37 @@ struct ApproveReq {
 }
 
 async fn device_approve(State(st): St, headers: HeaderMap, Json(r): Json<ApproveReq>) -> R<Json<Value>> {
-    let account = session_write(&st, &headers)?;
+    // a joined laptop sees your rules and can ask your phone, so joining needs a fresh sign-in; refusing does not
+    let account = if r.approve { fresh_session_write(&st, &headers, "connecting a laptop")? } else { session_write(&st, &headers)? };
     let code = normalize_user_code(&r.user_code);
-    let c = st.db.lock().unwrap();
-    if r.approve {
+    let status = if r.approve { "approved" } else { "denied" };
+    let (name, email) = {
+        let c = st.db();
+        let gone = || ApiError(StatusCode::NOT_FOUND, "no laptop is waiting with that code (it may have expired)".into());
+        let (name, again): (String, bool) = c
+            .query_row(
+                "SELECT d.name, EXISTS(SELECT 1 FROM devices v WHERE v.pubkey=d.pubkey AND v.account_id=?2) FROM device_codes d WHERE d.user_code=?1 AND d.status='pending' AND d.expires_at>?3",
+                params![code, account, now()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(internal)?
+            .ok_or_else(gone)?;
         // a laptop that is already on this account (logging in again) needs no room
-        let again: bool = c
-            .query_row("SELECT EXISTS(SELECT 1 FROM device_codes d JOIN devices v ON v.pubkey=d.pubkey WHERE d.user_code=?1 AND v.account_id=?2)", params![code, account], |r| r.get(0))
-            .map_err(internal)?;
-        if !again {
+        if r.approve && !again {
             billing::check_device_room(&st, &c, &account)?;
         }
-    }
-    let status = if r.approve { "approved" } else { "denied" };
-    let n = c
-        .execute("UPDATE device_codes SET status=?1, account_id=?2 WHERE user_code=?3 AND status='pending' AND expires_at>?4", params![status, account, code, now()])
-        .map_err(internal)?;
-    if n == 0 {
-        return Err(ApiError(StatusCode::NOT_FOUND, "no laptop is waiting with that code (it may have expired)".into()));
+        let n = c
+            .execute("UPDATE device_codes SET status=?1, account_id=?2 WHERE user_code=?3 AND status='pending' AND expires_at>?4", params![status, account, code, now()])
+            .map_err(internal)?;
+        if n == 0 {
+            return Err(gone());
+        }
+        (name, email_of(&c, &account)?)
+    };
+    if r.approve {
+        let body = format!("The laptop \"{name}\" was just connected to your Costorah account.\n\nIf this was not you, remove it on the Laptops page, then remove passkeys you do not know and sign out other browsers.");
+        notice(&st, &email, "A laptop was connected to your Costorah account", &body);
     }
     Ok(Json(json!({ "ok": true, "status": status })))
 }
@@ -1123,7 +1271,7 @@ fn oauth_err(code: &str) -> ApiError {
 async fn device_token(State(st): St, Json(r): Json<TokenReq>) -> R<Json<Value>> {
     let h = sha(&[b"costorah-device-code", r.device_code.as_bytes()]);
     let t = now();
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let row: Option<(Vec<u8>, String, String, i64, String, Option<String>, i64)> = c
         .query_row("SELECT pubkey, name, platform, expires_at, status, account_id, last_poll FROM device_codes WHERE device_code_hash=?1", [&h], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
@@ -1183,7 +1331,6 @@ async fn device_token(State(st): St, Json(r): Json<TokenReq>) -> R<Json<Value>> 
 pub struct DeviceRow {
     pub id: String,
     pub account: String,
-    pub paused: bool,
 }
 
 pub fn device_auth(st: &AppState, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> R<DeviceRow> {
@@ -1199,9 +1346,9 @@ pub fn device_auth(st: &AppState, method: &Method, uri: &Uri, headers: &HeaderMa
         return Err(denied());
     }
     let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or(uri.path());
-    let c = st.db.lock().unwrap();
-    let row: Option<(Vec<u8>, String, i64)> = c.query_row("SELECT pubkey, account_id, paused FROM devices WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(internal)?;
-    let Some((pk, account, paused)) = row else { return Err(ApiError(StatusCode::UNAUTHORIZED, "this device is not enrolled (it may have been removed from your account)".into())) };
+    let c = st.db();
+    let row: Option<(Vec<u8>, String)> = c.query_row("SELECT pubkey, account_id FROM devices WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
+    let Some((pk, account)) = row else { return Err(ApiError(StatusCode::UNAUTHORIZED, "this device is not enrolled (it may have been removed from your account)".into())) };
     if !cloudproto::verify_b64(&pk, &cloudproto::request_message(method.as_str(), pq, ts, &nonce, body), &sig) {
         return Err(denied());
     }
@@ -1213,12 +1360,12 @@ pub fn device_auth(st: &AppState, method: &Method, uri: &Uri, headers: &HeaderMa
         return Err(ApiError(StatusCode::UNAUTHORIZED, "replayed request".into()));
     }
     c.execute("UPDATE devices SET last_seen=?1 WHERE id=?2", params![t, id]).map_err(internal)?;
-    Ok(DeviceRow { id, account, paused: paused != 0 })
+    Ok(DeviceRow { id, account })
 }
 
 async fn device_policy(State(st): St, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
     let d = device_auth(&st, &method, &uri, &headers, &body)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let (p, v): (String, i64) = c.query_row("SELECT policy_json, policy_version FROM accounts WHERE id=?1", [&d.account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
     let p: Value = serde_json::from_str(&p).map_err(internal)?;
     let payload = PolicyPayload {
@@ -1237,16 +1384,25 @@ async fn device_policy(State(st): St, method: Method, uri: Uri, headers: HeaderM
 
 async fn device_heartbeat(State(st): St, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
     let d = device_auth(&st, &method, &uri, &headers, &body)?;
-    let c = st.db.lock().unwrap();
+    let c = st.db();
     let v: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&d.account], |r| r.get(0)).map_err(internal)?;
     // the count only, so the laptop dashboard can warn when none are left; codes are made and shown only on the web,
     // after a fresh passkey sign-in
     let left = recovery::codes_left(&c, &d.account)?;
-    Ok(Json(json!({ "device_id": d.id, "paused": d.paused, "policy_version": v, "time": now(), "recovery_codes_left": left, "recovery_codes_total": recovery::CODES })))
+    Ok(Json(json!({ "device_id": d.id, "policy_version": v, "time": now(), "recovery_codes_left": left, "recovery_codes_total": recovery::CODES })))
 }
 
 async fn server_key(State(st): St) -> Json<Value> {
     Json(json!({ "server_key": b64(&st.server_pubkey()), "fingerprint": cloudproto::fingerprint(&st.server_pubkey()) }))
+}
+
+/// For an uptime check from outside: answers only when the database does too.
+async fn healthz(State(st): St) -> Response {
+    let h = tokio::task::spawn_blocking(move || st.healthy());
+    match tokio::time::timeout(std::time::Duration::from_secs(5), h).await {
+        Ok(Ok(Ok(()))) => (StatusCode::OK, "ok\n").into_response(),
+        _ => (StatusCode::SERVICE_UNAVAILABLE, "the database does not answer\n").into_response(),
+    }
 }
 
 async fn security_headers(State(st): St, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
@@ -1282,6 +1438,8 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/v1/recover/verify", post(recovery::verify))
         .route("/v1/recover/finish", post(recovery::finish))
         .route("/v1/logout", post(logout))
+        .route("/v1/account", axum::routing::delete(account_delete))
+        .route("/healthz", get(healthz))
         .route("/v1/me", get(me))
         .route("/v1/passkeys/start", post(passkey_add_start))
         .route("/v1/passkeys/finish", post(passkey_add_finish))

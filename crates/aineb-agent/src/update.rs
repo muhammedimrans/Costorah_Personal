@@ -36,6 +36,17 @@ pub fn built_in_key() -> Option<&'static str> {
     option_env!("COSTORAH_RELEASE_PUBKEY").filter(|k| !k.is_empty())
 }
 
+/// The recovery key, kept offline by the maintainer: when the release key is lost or stolen, a release signed with it
+/// brings a new release key to every laptop (CP-11).
+fn recovery_key() -> Option<&'static str> {
+    option_env!("COSTORAH_RECOVERY_PUBKEY").filter(|k| !k.is_empty())
+}
+
+/// The keys a release may be signed with.
+pub fn trusted_keys() -> Result<Vec<VerifyingKey>, String> {
+    [built_in_key(), recovery_key()].into_iter().flatten().map(parse_key).collect()
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct File {
     pub target: String,
@@ -95,10 +106,13 @@ pub fn parse_key(k: &str) -> Result<VerifyingKey, String> {
     VerifyingKey::from_bytes(&b).map_err(|e| format!("release key: {e}"))
 }
 
-/// Check the signature and read the manifest.
-pub fn verify(key: &VerifyingKey, manifest: &[u8], sig_b64: &str) -> Result<Manifest, String> {
+/// Check the signature, by any one of `keys`, and read the manifest.
+pub fn verify(keys: &[VerifyingKey], manifest: &[u8], sig_b64: &str) -> Result<Manifest, String> {
     let sig: [u8; 64] = decode_b64(sig_b64).and_then(|b| b.try_into().ok()).ok_or("signature: expected 64 bytes of base64")?;
-    key.verify(manifest, &Signature::from_bytes(&sig)).map_err(|_| "the release signature does not match the built-in release key".to_string())?;
+    let sig = Signature::from_bytes(&sig);
+    if !keys.iter().any(|k| k.verify(manifest, &sig).is_ok()) {
+        return Err("the release signature does not match the built-in release key".into());
+    }
     let m: Manifest = serde_json::from_slice(manifest).map_err(|e| format!("manifest: {e}"))?;
     if m.v != 1 {
         return Err(format!("manifest version {} is not understood; update by hand", m.v));
@@ -152,16 +166,16 @@ fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
-/// What the update server offers, checked against `key`. None when this is the newest version.
-pub fn check(url: &str, key: &VerifyingKey, current: &str) -> Result<Option<Manifest>, String> {
-    check_at(url, key, current, now_unix())
+/// What the update server offers, checked against `keys`. None when this is the newest version.
+pub fn check(url: &str, keys: &[VerifyingKey], current: &str) -> Result<Option<Manifest>, String> {
+    check_at(url, keys, current, now_unix())
 }
 
 /// `check` at a given time (unix seconds).
-pub fn check_at(url: &str, key: &VerifyingKey, current: &str, now: i64) -> Result<Option<Manifest>, String> {
+pub fn check_at(url: &str, keys: &[VerifyingKey], current: &str, now: i64) -> Result<Option<Manifest>, String> {
     let m = fetch(url, MAX_MANIFEST)?;
     let sig = fetch(&format!("{url}.sig"), 1024)?;
-    let m = verify(key, &m, &String::from_utf8_lossy(&sig))?;
+    let m = verify(keys, &m, &String::from_utf8_lossy(&sig))?;
     fresh(&m, now)?;
     Ok(newer(&m.version, current).then_some(m))
 }
@@ -248,7 +262,7 @@ mod tests {
             let u = aineb_core::cloudproto::b64(&k.verifying_key().to_bytes()).replace('-', "+").replace('_', "/");
             format!("{u}=")
         };
-        let key = parse_key(&std_b64).unwrap();
+        let key = [parse_key(&std_b64).unwrap()];
         assert_eq!(verify(&key, &b, &s).unwrap().version, "9.9.9");
         let mut tampered = b.clone();
         let n = tampered.len();
@@ -257,6 +271,9 @@ mod tests {
         let evil = SigningKey::from_bytes(&[6u8; 32]);
         let (b2, s2) = signed(&evil, &m);
         assert!(verify(&key, &b2, &s2).is_err(), "another key");
+        // the recovery key counts next to the release key
+        assert!(verify(&[key[0], evil.verifying_key()], &b2, &s2).is_ok());
+        assert!(verify(&[], &b, &s).is_err());
         assert!(parse_key("short").is_err());
     }
 
@@ -287,7 +304,7 @@ mod tests {
         let s = Command::new("bash").arg(scripts.join("release-sign.sh")).arg(d.path().join("manifest.json")).arg(d.path().join("k.pem")).output().unwrap();
         assert!(s.status.success(), "{}", String::from_utf8_lossy(&s.stderr));
         let sig = std::fs::read_to_string(d.path().join("manifest.json.sig")).unwrap();
-        let man = verify(&parse_key(&pubkey).unwrap(), &m.stdout, &sig).unwrap();
+        let man = verify(&[parse_key(&pubkey).unwrap()], &m.stdout, &sig).unwrap();
         assert_eq!(man.version, "1.2.3");
         assert_eq!(man.expires_at - man.released_at, 90 * 86400, "the release scripts set an expiry");
         assert!(fresh(&man, now_unix()).is_ok());
@@ -343,7 +360,7 @@ mod tests {
                 let _ = std::io::Write::write_all(&mut s, &body);
             }
         });
-        let key = k.verifying_key();
+        let key = [k.verifying_key()];
         assert!(check(&format!("{base}/manifest.json"), &key, "9.0.0").unwrap().is_none(), "already newest");
         let m = check(&format!("{base}/manifest.json"), &key, "0.1.0").unwrap().expect("offered");
         let old = install(&m, &exe).unwrap();

@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "aineb-agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aineb-core",
  "axum",
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "aineb-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -363,7 +363,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "costorah-cloud"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aineb-core",
  "axum",
@@ -379,6 +379,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tower",
  "ureq 2.12.1",

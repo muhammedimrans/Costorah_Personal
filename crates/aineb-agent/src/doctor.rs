@@ -48,6 +48,8 @@ pub struct Ctx {
     pub managed_by: Option<&'static str>,
     /// whether the hard lock (`aineb-run`) can run here, and on Linux how much of Landlock the kernel enforces
     pub hard_lock: Result<String, String>,
+    /// Costorah's hooks in Claude Code's managed settings, which a project cannot switch off
+    pub managed_hooks: crate::managed::State,
 }
 
 /// Undo `shell_quote` from install.rs: a bare path, or one in single quotes with '\'' for a quote.
@@ -250,6 +252,9 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
             if s["kill_switch"] == true {
                 out.push(warn("the kill switch is ON: every agent tool call is refused", "aineb-agent kill --off"));
             }
+            for p in s["problems"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).filter(|p| Some(*p) != s["rules_error"].as_str()) {
+                out.push(fail(p.to_string(), "aineb-agent dashboard, or fix the file by hand"));
+            }
             if let Some(e) = s["rules_error"].as_str().filter(|e| !e.is_empty()) {
                 out.push(fail(format!("rules.json is broken ({e}); the last good rules stay in force"), "fix rules.json (see the dashboard's Rules list)"));
             }
@@ -281,6 +286,15 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     let cursor_dir = c.cursor_hooks.parent().map(|p| p.exists()).unwrap_or(false);
     let claude_dir = c.claude_settings.parent().map(|p| p.exists()).unwrap_or(false);
     out.push(agent_hooks("Claude Code", &c.claude_settings, " hook claude-code ", "claude-code", &c.exe, claude_dir));
+    if claude_dir || c.managed_hooks != crate::managed::State::Missing {
+        use crate::managed::State;
+        let what = format!("Claude Code: {}", crate::managed::describe(&c.managed_hooks));
+        out.push(match c.managed_hooks {
+            State::Good => ok(what),
+            State::Missing => warn(what, "aineb-agent managed-hooks enable (asks for your password; skip it if you share this computer)"),
+            State::Different | State::Writable => warn(what, "aineb-agent managed-hooks enable, from the copy you want to keep"),
+        });
+    }
     if claude_dir {
         let files = crate::guard::Files { claude_settings: c.claude_settings.clone(), cursor_hooks: c.cursor_hooks.clone(), mcp: vec![], agents: c.agents.clone() };
         for (project, by) in crate::guard::projects_without_hooks(&files) {
@@ -298,7 +312,7 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     // cloud
     match &c.cloud {
         None => out.push(ok("cloud: not connected (local protection works without it)")),
-        Some(Ok(v)) if v["paused"] == true => out.push(warn("cloud: this laptop is paused on the web, so web rules and phone approvals are off", "resume it on the web")),
+        Some(Err(e)) if e.contains("not enrolled") => out.push(fail("cloud: your account no longer knows this laptop, so the web kill switch, your web rules and phone approvals do not reach it", "check your account on the web if you did not remove it, then aineb-agent login")),
         Some(Ok(_)) => out.push(ok("cloud: connected and answering")),
         Some(Err(e)) => out.push(warn(format!("cloud: connected, but the cloud did not answer ({e})"), "check the network; the service retries every minute")),
     }
@@ -353,6 +367,7 @@ mod tests {
             release_key: false,
             managed_by: None,
             hard_lock: Ok("test".into()),
+            managed_hooks: crate::managed::State::Good,
         }
     }
     fn find<'a>(c: &'a [Check], s: &str) -> &'a Check {

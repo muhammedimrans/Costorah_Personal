@@ -33,6 +33,8 @@ pub struct Expect {
     pub mcp_files: BTreeSet<String>,
     /// Codex CLI, Gemini CLI and OpenCode ("codex", "gemini", "opencode") with Costorah's hook or plugin installed
     pub agents: BTreeSet<String>,
+    /// the copies of Costorah's program that the person's own commands ran (the newest last): hooks may point at these
+    pub programs: Vec<String>,
     /// the person wrapped the MCP servers in Codex's config.toml and OpenCode's opencode.json
     pub agent_mcp: bool,
 }
@@ -54,7 +56,86 @@ pub fn save(dir: &Path, e: &Expect) -> Result<(), String> {
 pub fn update(dir: &Path, f: impl FnOnce(&mut Expect)) -> Result<(), String> {
     let mut e = load(dir).unwrap_or_default();
     f(&mut e);
+    if let Some(p) = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(|p| state::plain_path(p).to_string_lossy().into_owned()) {
+        e.programs.retain(|x| *x != p);
+        e.programs.push(p);
+        let extra = e.programs.len().saturating_sub(5);
+        e.programs.drain(..extra);
+    }
     save(dir, &e)
+}
+
+/// Is this program Costorah's own, and not a file that only has its name? It must be the program that runs now
+/// (`exe`, also through a link such as Homebrew's), one that the person's own commands ran, or one in a folder for
+/// installed programs, which agents may not change (policy.rs).
+pub fn own_program(program: &str, exe: &str) -> bool {
+    if !crate::mcpproxy::runs_costorah(program) {
+        return program == exe;
+    }
+    // no path given: the caller only wants to know whether it looks like ours
+    if program == exe || !exe.contains(['/', '\\']) {
+        return true;
+    }
+    let real = |p: &str| Path::new(p).canonicalize().ok().map(state::plain_path);
+    let Some(p) = Path::new(program).is_absolute().then(|| real(program)).flatten() else { return false };
+    if Some(&p) == real(exe).as_ref() {
+        return true;
+    }
+    let known = load(&state::state_dir()).map(|e| e.programs).unwrap_or_default();
+    if known.iter().any(|k| real(k).as_ref() == Some(&p)) {
+        return true;
+    }
+    let home = state::home();
+    let places = ["/usr/local/bin", "/usr/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin", "/usr/lib/costorah"].map(PathBuf::from).into_iter().chain([home.join(".local/bin"), home.join(".cargo/bin")]);
+    let folder = Path::new(program).parent();
+    places.into_iter().any(|d| folder == Some(d.as_path()))
+}
+
+/// Are Costorah's hooks in this file exactly as this version writes them? `installed` is the file with the hooks put
+/// in again: apart from the order and the name of the program (checked with `own_program`) nothing may differ, or a
+/// `matcher`, a shorter time limit or another program could switch the checks off while they still seem to be there.
+pub fn in_place(v: &Value, installed: &Value, exe: &str) -> bool {
+    fn canon(v: &Value, exe: &str) -> Value {
+        match v {
+            Value::Object(o) => Value::Object(
+                o.iter()
+                    .map(|(k, x)| match (k.as_str(), x.as_str()) {
+                        ("command", Some(c)) => (k.clone(), Value::from(with_program(c, exe))),
+                        _ => (k.clone(), canon(x, exe)),
+                    })
+                    .collect(),
+            ),
+            Value::Array(a) => Value::Array(a.iter().map(|x| canon(x, exe)).collect()),
+            x => x.clone(),
+        }
+    }
+    // hooks of other programs may stand before or after ours
+    let events = |v: &Value| -> BTreeMap<String, Vec<String>> {
+        let Some(o) = canon(&v["hooks"], exe).as_object().cloned() else { return BTreeMap::new() };
+        o.into_iter()
+            .map(|(k, x)| {
+                let mut l: Vec<String> = x.as_array().map(|a| a.iter().map(|g| g.to_string()).collect()).unwrap_or_else(|| vec![x.to_string()]);
+                l.sort();
+                (k, l)
+            })
+            .collect()
+    };
+    events(v) == events(installed)
+}
+
+/// A hook command with the name of Costorah's program written as `exe`, when it is Costorah's.
+fn with_program(c: &str, exe: &str) -> String {
+    let (program, rest) = match c.strip_prefix('\'') {
+        Some(t) => t.split_once('\'').map(|(p, r)| (p.to_string(), r)).unwrap_or((c.to_string(), "")),
+        // Windows: the whole command is the program, whose path may hold spaces
+        None if c.ends_with(".exe") => (c.to_string(), ""),
+        None => c.find(' ').map(|i| (c[..i].to_string(), &c[i..])).unwrap_or((c.to_string(), "")),
+    };
+    if own_program(&program, exe) {
+        format!("{}{rest}", crate::install::shell_quote(exe))
+    } else {
+        c.to_string()
+    }
 }
 
 /// The files the guard watches.
@@ -229,6 +310,7 @@ pub fn adopt(dir: &Path, files: &Files) -> Expect {
             .filter(|(a, _)| crate::agents::hook_programs(a, &files.agents).map(|p| !p.is_empty()).unwrap_or(false))
             .map(|(a, _)| a.to_string())
             .collect(),
+        programs: vec![],
         agent_mcp: crate::agents::mcp_counts(&files.agents, "aineb-agent").0 > 0,
     };
     let _ = save(dir, &e);
@@ -243,16 +325,21 @@ pub fn check(dir: &Path, files: &Files, exe: &str) -> Vec<String> {
         let p = &files.claude_settings;
         match read_json(p) {
             // all in place; an older install with a shorter hook time limit is updated quietly below (not tampering)
-            Some(v) if has_claude_hooks(&v) && claude_hooks_current(&v) && v.get("disableAllHooks") != Some(&Value::Bool(true)) => {}
+            Some(v) if in_place(&v, &crate::install::with_hooks(v.clone(), exe), exe) && v.get("disableAllHooks") != Some(&Value::Bool(true)) => {}
             Some(mut v) => {
                 let off = v.get("disableAllHooks") == Some(&Value::Bool(true));
                 if off {
                     v.as_object_mut().map(|o| o.remove("disableAllHooks"));
                 }
                 let missing = !has_claude_hooks(&v);
+                // the hooks are there, for the time limit of this version, but not as Costorah writes them
+                let changed = !missing && claude_hooks_current(&v) && !in_place(&v, &crate::install::with_hooks(v.clone(), exe), exe);
                 if crate::install::write_settings(p, &crate::install::with_hooks(v, exe)).is_ok() {
                     if missing {
                         fixed.push(format!("put Costorah's hooks back into {} (they had been removed)", p.display()));
+                    }
+                    if changed {
+                        fixed.push(format!("put Costorah's hooks in {} back as they were (they had been changed: another program, a filter or a missing setting)", p.display()));
                     }
                     if off {
                         fixed.push(format!("took \"disableAllHooks\" out of {} (it switched Costorah's hooks off)", p.display()));
@@ -279,9 +366,9 @@ pub fn check(dir: &Path, files: &Files, exe: &str) -> Vec<String> {
     if e.cursor {
         let p = &files.cursor_hooks;
         match read_json(p) {
-            Some(v) if cursor_hooks_current(&v) => {}
+            Some(v) if in_place(&v, &crate::install::with_cursor_hooks(v.clone(), exe), exe) => {}
             // an install from before a newer hook existed: add it quietly, this is not tampering
-            Some(v) if has_cursor_hooks(&v) => {
+            Some(v) if has_cursor_hooks(&v) && !cursor_hooks_current(&v) => {
                 let _ = crate::install::install_cursor(p, exe);
             }
             Some(_) => {
@@ -598,5 +685,65 @@ mod tests {
         assert!(projects_setting_costorah(&f).is_empty());
         std::fs::write(&shared, r#"{"env":{"COSTORAH_HOME":".x","PORT":"1"}}"#).unwrap();
         assert_eq!(projects_setting_costorah(&f), vec![shared.clone()]);
+    }
+
+    /// CP-07: hooks that only look like Costorah's are put back
+    #[test]
+    fn cp07_changed_hooks_are_put_back() {
+        let (h, dir, files) = setup();
+        let name = if cfg!(windows) { "aineb-agent.exe" } else { "aineb-agent" };
+        let exe = h.path().join("prog").join(name);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "x").unwrap();
+        let exe = exe.to_string_lossy().into_owned();
+        let fake = h.path().join("fake").join(name);
+        std::fs::create_dir_all(fake.parent().unwrap()).unwrap();
+        std::fs::write(&fake, "y").unwrap();
+        save(&dir, &Expect { claude_code: true, cursor: true, agents: ["codex", "gemini", "opencode"].map(String::from).into(), mcp_files: [files.mcp[1].to_string_lossy().into_owned()].into(), ..Expect::default() }).unwrap();
+        crate::install::install_claude_code(&files.claude_settings, &exe).unwrap();
+        crate::install::install_cursor(&files.cursor_hooks, &exe).unwrap();
+        for a in ["codex", "gemini", "opencode"] {
+            crate::agents::install(a, &files.agents, &exe).unwrap();
+        }
+        std::fs::write(&files.mcp[1], json!({ "mcpServers": { "a": { "command": "npx", "args": ["srv"] } } }).to_string()).unwrap();
+        crate::mcpproxy::rewrite_file(&files.mcp[1], &exe, true).unwrap();
+        assert!(check(&dir, &files, &exe).is_empty(), "all in place");
+        let watched = [&files.claude_settings, &files.cursor_hooks, &files.agents.codex_hooks, &files.agents.gemini_settings, &files.agents.opencode_plugin, &files.mcp[1]];
+        for f in watched {
+            let good = std::fs::read_to_string(f).unwrap();
+            // in the files a Windows path has its backslashes doubled
+            let esc = |p: &str| p.replace('\\', "\\\\");
+            let bad = good.replace(&esc(&exe), &esc(&fake.to_string_lossy()));
+            assert_ne!(good, bad, "{}", f.display());
+            std::fs::write(f, bad).unwrap();
+            assert_eq!(check(&dir, &files, &exe).len(), 1, "another program in {}", f.display());
+            assert_eq!(std::fs::read_to_string(f).unwrap(), good, "{}", f.display());
+            assert!(check(&dir, &files, &exe).is_empty());
+        }
+        // a filter, or the setting that blocks when the hook fails
+        let mut v = read_json(&files.claude_settings).unwrap();
+        v["hooks"]["PreToolUse"][0]["matcher"] = json!("NoSuchTool");
+        std::fs::write(&files.claude_settings, v.to_string()).unwrap();
+        assert_eq!(check(&dir, &files, &exe).len(), 1);
+        let mut v = read_json(&files.claude_settings).unwrap();
+        assert!(v["hooks"]["PreToolUse"][0].get("matcher").is_none());
+        v["hooks"]["PreToolUse"][0]["hooks"][0].as_object_mut().unwrap().remove("onFailure");
+        std::fs::write(&files.claude_settings, v.to_string()).unwrap();
+        assert_eq!(check(&dir, &files, &exe).len(), 1);
+        // hooks of the person's own before and after ours are not touched
+        let mut v = read_json(&files.claude_settings).unwrap();
+        let own = json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-check" }] });
+        v["hooks"]["PreToolUse"].as_array_mut().unwrap().insert(0, own.clone());
+        v["hooks"]["PreToolUse"].as_array_mut().unwrap().push(own);
+        std::fs::write(&files.claude_settings, v.to_string()).unwrap();
+        assert!(check(&dir, &files, &exe).is_empty());
+        #[cfg(unix)]
+        {
+            // a link to the running program (Homebrew) is the program
+            let link = h.path().join("bin-aineb-agent");
+            std::os::unix::fs::symlink(&exe, &link).unwrap();
+            crate::install::install_claude_code(&files.claude_settings, &link.to_string_lossy()).unwrap();
+            assert!(check(&dir, &files, &exe).is_empty());
+        }
     }
 }
