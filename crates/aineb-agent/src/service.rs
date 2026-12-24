@@ -21,6 +21,7 @@ use crate::spend::{self, Spend};
 use crate::state::{kill_path, Config, Kept, Keys};
 use aineb_core::engine::{Action, Engine};
 use aineb_core::httpx::{read_request, write_response, Limits, Request};
+use crate::history::{self, History, Mark, Mode as Linked};
 use aineb_core::taint::{Decision, Mode, Session};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -126,6 +127,9 @@ pub struct Service {
     /// saved conversations could not be read: until then (unix time) every conversation counts as having read outside
     /// content
     careful_until: AtomicU64,
+    /// what an agent read, followed into other conversations, agents and files (history.rs)
+    history: History,
+    linked: Mutex<Linked>,
     /// what is wrong with a settings file, by file
     problems: Mutex<Vec<String>>,
     /// fingerprints of passkeys waiting for confirmation that were already written to the log
@@ -193,7 +197,10 @@ impl Service {
         let rules = RuleFile::new(&dir);
         let cloud_rules = RuleFile::at(dir.join("cloud-rules.json"), "web rule");
         let spend = Spend::new(&dir);
+        let (history, history_problem) = History::open(&dir, now());
         let svc = Service {
+            history,
+            linked: Mutex::new(cfg.history),
             dir,
             cfg,
             engine,
@@ -220,6 +227,9 @@ impl Service {
         };
         for n in &notes {
             svc.audit_plain("service", "log", "error", n);
+        }
+        if let Some(e) = history_problem {
+            svc.audit_plain("service", "history", "error", &e);
         }
         *svc.secret_files.lock().unwrap() = std::fs::read(svc.dir.join("secret-files.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         // updated from a version without pinned passkeys: trust the ones already in use, so phone approvals go on
@@ -424,7 +434,129 @@ impl Service {
         if let (Answer::Deny(_), Some(id)) = (&answer, set_aside) {
             self.spend.release(id);
         }
+        if !matches!(answer, Answer::Deny(_)) {
+            self.goes_ahead(agent, input, &answer);
+        }
         answer
+    }
+
+    pub fn linked_mode(&self) -> Linked {
+        *self.linked.lock().unwrap()
+    }
+
+    /// Linked history: what this call names, and what reached its conversation from elsewhere before it.
+    fn met(&self, agent: &str, sess: &[u8; 32], input: &Value, named: &[String]) -> Mark {
+        if self.linked_mode() == Linked::Off || input["session_id"].as_str().unwrap_or("").trim().is_empty() {
+            return Mark::default();
+        }
+        if agent == "mcp-proxy" {
+            // an app whose servers are all there is to see of it: they share what one of them showed it
+            return match (input["app"].as_str(), input["since"].as_u64()) {
+                (Some(app), Some(since)) => self.history.app_seen(app, since),
+                _ => Mark::default(),
+            };
+        }
+        let cwd = input["cwd"].as_str().unwrap_or("");
+        let past = || input["transcript_path"].as_str().map(|t| history::past(t, self.cfg.mcp_untrusted, &self.protected, cwd)).unwrap_or_default();
+        for m in self.history.meet(sess, agent, cwd, named, now(), past) {
+            self.note_link(sess, &m);
+        }
+        self.history.linked(sess, now())
+    }
+
+    fn note_link(&self, sess: &[u8; 32], m: &Mark) {
+        for why in [&m.outside, &m.secrets].into_iter().flatten() {
+            self.audit_plain(&sess_label(sess), "history", "linked", &format!("This conversation {why}"));
+        }
+    }
+
+    /// The call was not refused. Remember what it is about to bring in, and which agents it starts.
+    fn goes_ahead(&self, agent: &str, input: &Value, answer: &Answer) {
+        let mode = self.linked_mode();
+        let session_id = input["session_id"].as_str().unwrap_or("");
+        if mode == Linked::Off || session_id.trim().is_empty() || agent == "mcp-proxy" {
+            return;
+        }
+        let (tool, sess, cwd) = (input["tool_name"].as_str().unwrap_or(""), session_key(agent, session_id), input["cwd"].as_str().unwrap_or(""));
+        let args = &input["tool_input"];
+        let command = history::command(tool, args);
+        let exposure = self.exposure(&sess);
+        if let Some(cmd) = &command {
+            self.history.starts(cmd, cwd, &exposure, now());
+        }
+        // in `on` mode the person was asked about a change to an instruction file: what they agreed to is not marked
+        if mode == Linked::On && exposure.outside.is_some() && *answer != Answer::NoObjection {
+            let files: Vec<String> = history::written(tool, args, cwd).into_iter().filter(|f| history::is_instruction_file(f)).collect();
+            self.history.asked(&sess, &files);
+        }
+        // (not for MCP tools: most of them write, and an answer that was refused in the agent's prompt never comes back)
+        if judge::brings_outside(false, tool, command.as_deref()) {
+            self.history.running(&sess, history::source(tool, args, false), now());
+        }
+    }
+
+    /// All that this conversation has seen, itself or through a link, and why.
+    fn exposure(&self, sess: &[u8; 32]) -> Mark {
+        let (s, linked) = (self.engine.session_snapshot(sess), self.history.linked(sess, now()));
+        Mark {
+            outside: if s.untrusted_seen { Some(self.history.reason(sess, now())) } else { linked.outside },
+            secrets: if s.sensitive_seen { Some("saw secrets".into()) } else { linked.secrets },
+        }
+    }
+
+    /// What the answer to this call would be if links counted: the stricter verdict and why, or None when it is the
+    /// same. `now_is` is the verdict without them.
+    #[allow(clippy::too_many_arguments)]
+    fn with_links(&self, tool: &str, input: &Value, cwd: &str, seen: &Session, link: &Mark, c: &judge::Context, effect: aineb_core::taint::Effect, now_is: Verdict) -> Option<(Verdict, Vec<String>)> {
+        let mut why = vec![];
+        let mut verdict = now_is;
+        let new = Mark { outside: link.outside.clone().filter(|_| !seen.untrusted_seen), secrets: link.secrets.clone().filter(|_| !seen.sensitive_seen) };
+        if !new.is_empty() {
+            let s = Session { mode: Mode::Open, untrusted_seen: seen.untrusted_seen || new.outside.is_some(), sensitive_seen: seen.sensitive_seen || new.secrets.is_some(), taint_epoch: 0 };
+            let c = judge::Context { seen: crate::egress::Seen { outside: c.seen.outside || s.untrusted_seen, secrets: c.seen.secrets || s.sensitive_seen }, ..*c };
+            let a = judge::judge(tool, input, &c).a;
+            // (a payment within the person's limits is not asked about for being a payment)
+            let rules = if effect == aineb_core::taint::Effect::Money && a.verdict == Verdict::Ask { Verdict::Allow } else { a.verdict };
+            let step = if s.decide(effect) == Decision::StepUp { Verdict::Ask } else { Verdict::Allow };
+            if rules.max(step) > verdict {
+                verdict = rules.max(step);
+                why.extend([new.outside, new.secrets].into_iter().flatten().map(|w| format!("comes from a conversation that {w}")));
+                if rules == verdict {
+                    why.extend(a.reasons);
+                }
+            }
+        }
+        let outside = seen.untrusted_seen || link.outside.is_some();
+        if outside && verdict == Verdict::Allow {
+            if let Some(f) = history::written(tool, input, cwd).into_iter().find(|f| history::is_instruction_file(f)) {
+                let name = f.rsplit(['/', '\\']).next().unwrap_or(&f).to_string();
+                verdict = Verdict::Ask;
+                why.push(format!("changes {name}, which later conversations follow as instructions, after reading outside content"));
+            }
+        }
+        (verdict > now_is).then_some((verdict, why))
+    }
+
+    /// The linked files for `aineb-agent history` and the dashboard.
+    pub fn history_json(&self, under: Option<&str>) -> Value {
+        json!({ "mode": self.linked_mode(), "files": self.history.files(under) })
+    }
+
+    pub fn set_linked_mode(&self, v: &Value) -> Result<Value, String> {
+        let mode: Linked = serde_json::from_value(v["mode"].clone()).map_err(|_| "the mode is watch, on or off".to_string())?;
+        crate::state::set_config(&self.dir, "history", json!(mode))?;
+        *self.linked.lock().unwrap() = mode;
+        self.audit_plain("person", "history.mode", "ok", &format!("Linked history: {}", v["mode"].as_str().unwrap_or("")));
+        Ok(json!({ "mode": mode }))
+    }
+
+    /// The person looked at a file, or at everything in a folder, and clears the marks on it.
+    pub fn trust_files(&self, v: &Value) -> Result<Value, String> {
+        let path = v["path"].as_str().filter(|p| std::path::Path::new(p).has_root()).ok_or("give the full path of a file or folder")?;
+        let path = policy::resolve(path, "").ok_or("that path cannot be read")?;
+        let gone = self.history.trust(&path);
+        self.audit_plain("person", "history.trust", "ok", &format!("You looked at {path}: {} file(s) no longer count as coming from outside content", gone.len()));
+        Ok(json!({ "path": path, "files": gone }))
     }
 
     fn decide(&self, agent: &str, input: &Value, set_aside: &mut Option<u64>) -> Answer {
@@ -442,12 +574,16 @@ impl Service {
         if let Some((o, s)) = crate::unrecorded::pending(&self.dir, agent, session_id) {
             self.audit_plain(&sess_label(&sess), "taint.catch-up", "recorded", "the agent saw this while Costorah was not running: it counts from now on");
             self.mark(sess, o, s);
+            if o && self.linked_mode() != Linked::Off {
+                self.history.own(&sess, "read outside content while Costorah was not running");
+            }
             crate::unrecorded::clear(&self.dir, agent, session_id);
         }
         // calls without a conversation cannot be told apart, so they count as having seen everything
         let nameless = session_id.trim().is_empty();
         self.mark(sess, nameless || now() < self.careful_until.load(SeqCst), nameless);
         let named = policy::named_files(tool, &tool_input, cwd);
+        let link = self.met(agent, &sess, input, &named);
         let from_secrets = {
             let l = self.secret_files.lock().unwrap();
             !l.is_empty() && named.iter().any(|f| l.contains(f))
@@ -457,18 +593,16 @@ impl Service {
         let web = self.cloud_rules.current().0;
         let shell = policy::shell_input(tool, &tool_input);
         let subject = policy::subject(tool, &tool_input);
-        let judged = judge::judge(
-            tool,
-            &tool_input,
-            &judge::Context {
-                protected: &self.protected,
-                egress: &crate::egress::load(&self.dir),
-                seen: crate::egress::Seen { outside: seen.untrusted_seen, secrets: seen.sensitive_seen || from_secrets },
-                user: &user,
-                web: &web,
-                cwd,
-            },
-        );
+        let egress = crate::egress::load(&self.dir);
+        let context = judge::Context {
+            protected: &self.protected,
+            egress: &egress,
+            seen: crate::egress::Seen { outside: seen.untrusted_seen, secrets: seen.sensitive_seen || from_secrets },
+            user: &user,
+            web: &web,
+            cwd,
+        };
+        let judged = judge::judge(tool, &tool_input, &context);
         let mut a = judged.a;
         if a.sensitive_read || from_secrets {
             if let Some(cmd) = shell.as_ref().or((tool == "Bash" || tool == "PowerShell").then_some(&tool_input)).and_then(|i| i["command"].as_str()) {
@@ -499,6 +633,18 @@ impl Service {
             self.save_kill();
             self.audit_plain(&sess_label(&sess), "action", "deny:killswitch", &detail);
             return Answer::Deny(KILLED.into());
+        }
+        // linked history: what would change if what reached this conversation from elsewhere counted as well
+        let mode = self.linked_mode();
+        if mode != Linked::Off && a.verdict != Verdict::Deny && seen.mode == Mode::Open {
+            let step = if seen.decide(a.effect) == Decision::StepUp { Verdict::Ask } else { Verdict::Allow };
+            if let Some((v, why)) = self.with_links(tool, &tool_input, cwd, &seen, &link, &context, a.effect, a.verdict.max(step)) {
+                if mode == Linked::On {
+                    why.into_iter().for_each(|w| a.raise(v, w));
+                } else {
+                    self.audit_plain(&sess_label(&sess), "history", if v == Verdict::Deny { "would-deny" } else { "would-ask" }, &format!("{detail} | {}", why.join("; ")));
+                }
+            }
         }
         let act = Action { method: tool.to_string(), path: a.target.clone(), body: serde_json::to_vec(&tool_input).unwrap_or_default(), effect: a.effect };
         // a call that carries a planted decoy goes to the engine even when a rule refuses it (an unlisted host, say),
@@ -544,8 +690,8 @@ impl Service {
         let text = judge::response_text(input);
         let judge::Observed { a, outside: untrusted, secrets, injection } = judge::observe(self.cfg.mcp_untrusted, &self.protected, input);
         let cwd = input.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
+        let named = policy::named_files(tool, &tool_input, cwd);
         let from_secrets = {
-            let named = policy::named_files(tool, &tool_input, cwd);
             let l = self.secret_files.lock().unwrap();
             !l.is_empty() && named.iter().any(|f| l.contains(f))
         };
@@ -570,6 +716,7 @@ impl Service {
             self.engine.on_tool_response(sess, untrusted, sensitive, now());
             self.save_sessions(sess);
         }
+        self.follow(agent, input, &sess, &named, &text, untrusted.then_some(!injection.is_empty()), sensitive);
         let mut note = format!("{tool} {}", a.target);
         if !injection.is_empty() {
             note.push_str(&format!(" | output looked like a prompt injection ({})", injection.join(", ")));
@@ -582,6 +729,43 @@ impl Service {
             ""
         };
         json!({ "tainted": untrusted, "injection": !injection.is_empty(), "sensitive": sensitive, "context": context })
+    }
+
+    /// Linked history after a call ran: where its outside content came from (`outside`: it brought some, and whether
+    /// that looked like planted instructions), which marked files it read, and which files it wrote.
+    #[allow(clippy::too_many_arguments)]
+    fn follow(&self, agent: &str, input: &Value, sess: &[u8; 32], named: &[String], text: &str, outside: Option<bool>, secrets: bool) {
+        if self.linked_mode() == Linked::Off || input["session_id"].as_str().unwrap_or("").trim().is_empty() {
+            return;
+        }
+        let (tool, args, cwd) = (input["tool_name"].as_str().unwrap_or(""), &input["tool_input"], input["cwd"].as_str().unwrap_or(""));
+        let from = outside.map(|planted| history::source(tool, args, planted));
+        if agent == "mcp-proxy" {
+            if let Some(app) = input["app"].as_str() {
+                self.history.app_saw(app, &Mark { outside: from, secrets: secrets.then(|| "saw secrets".into()) }, now());
+            }
+            return;
+        }
+        self.met(agent, sess, input, named);
+        self.history.came_back(sess, &history::source(tool, args, false));
+        if let Some(f) = &from {
+            self.history.own(sess, f);
+        }
+        let command = history::command(tool, args);
+        let writes = history::written(tool, args, cwd);
+        let edits = matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit");
+        // a search names a folder and prints the files it found something in
+        let search = (tool == "Grep" || command.as_deref().is_some_and(history::searches)).then_some((cwd, text));
+        let reads: Vec<String> = named.iter().filter(|f| !edits && !writes.contains(f)).cloned().collect();
+        if let Some(m) = self.history.read(sess, &reads, search, now()) {
+            self.note_link(sess, &m);
+        }
+        let why = self.exposure(sess).outside;
+        for f in self.history.wrote(sess, &writes, why.as_deref(), tool == "Write", now()) {
+            if history::is_instruction_file(&f) {
+                self.audit_plain(&sess_label(sess), "history", "marked", &format!("{f} was changed by a conversation that {}; conversations that load it count as having read outside content until you have looked at it (`aineb-agent trust {f}`)", why.as_deref().unwrap_or("")));
+            }
+        }
     }
 
     /// Put a session into quarantine (raise-only): every later call from it that can change anything is refused.
@@ -614,6 +798,8 @@ impl Service {
             "auto_allow": self.cfg.auto_allow,
             "user_rules": self.rules.current().0.len(),
             "egress_mode": crate::egress::load(&self.dir).mode,
+            "history": self.linked_mode(),
+            "marked_files": self.history.files(None).len(),
             "canaries": crate::canaries::load(&self.dir).planted.len(),
             "rules_error": self.rules.current().1,
             "problems": self.check_files(),
@@ -1068,6 +1254,14 @@ impl Service {
                 Err(e) => e,
             },
             ("GET", "/v1/status") => (200, self.status()),
+            ("GET", "/v1/history") => (200, self.history_json(None)),
+            ("POST", "/v1/history/mode") | ("POST", "/v1/history/trust") => match body() {
+                Ok(v) => match if path.ends_with("/mode") { self.set_linked_mode(&v) } else { self.trust_files(&v) } {
+                    Ok(r) => (200, r),
+                    Err(e) => (400, json!({ "error": e })),
+                },
+                Err(e) => e,
+            },
             ("POST", "/v1/canary/reload") => {
                 let n = crate::canaries::register(&self.dir, &self.engine.canary);
                 self.audit_plain("person", "canary.plant", "ok", &format!("{n} canaries watched"));
@@ -1203,7 +1397,7 @@ pub fn decision_kind(decision: &str) -> &'static str {
     let head = decision.split(':').next().unwrap_or("");
     match head {
         "deny" | "sink" | "quarantine" => "deny",
-        "ask" | "required" | "rejected" | "tainted" | "error" => "ask",
+        "ask" | "required" | "rejected" | "tainted" | "error" | "would-ask" | "would-deny" | "linked" | "marked" => "ask",
         _ => "allow",
     }
 }

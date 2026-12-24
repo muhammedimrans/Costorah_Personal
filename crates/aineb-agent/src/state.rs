@@ -19,6 +19,7 @@
 //!   lastgood/        the last good copy of the rules, settings and saved conversations, used when one is damaged
 //!   unrecorded/      notes of the hooks about what an agent saw while the service was down (see unrecorded.rs)
 //!   secret-files.json files that an agent filled from a file with credentials
+//!   history.json     links between conversations, agents and files (see history.rs)
 //!   killswitch       present = every tool call is refused
 //!   config.json      optional settings (see `Config`)
 //!   cloud.json, cloud-policy.json, cloud-rules.json, cloud-limits.json
@@ -305,6 +306,9 @@ pub struct Config {
     pub auto_allow: bool,
     /// treat output of every MCP tool as untrusted (may carry prompt injection). Default true.
     pub mcp_untrusted: bool,
+    /// what an agent read follows it into other conversations, agents and files (history.rs): "watch" (default: only
+    /// write to the log what would have been asked because of it), "on" (ask) or "off"
+    pub history: crate::history::Mode,
     /// what the MCP proxy does with a call that needs the person's OK: "auto" (default: pass it on to Claude Code
     /// and Cursor, whose own hooks ask; refuse it for other agents), "pass" (always pass it on) or "deny"
     pub mcp_ask: String,
@@ -331,7 +335,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
     }
 }
 
@@ -359,6 +363,20 @@ impl Config {
         }
         (c, problem)
     }
+}
+
+/// Change one setting in config.json and leave the others as they stand.
+pub fn set_config(dir: &Path, key: &str, value: serde_json::Value) -> Result<(), String> {
+    let p = dir.join("config.json");
+    let mut v = match fs::read_to_string(&p) {
+        Ok(t) => serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&t).map_err(|e| format!("{}: {e}; repair it first", p.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(format!("{}: {e}", p.display())),
+    };
+    v.insert(key.into(), value);
+    let text = serde_json::to_string_pretty(&v).unwrap() + "\n";
+    serde_json::from_str::<Config>(&text).map_err(|e| e.to_string())?;
+    write_private(&p, text.as_bytes()).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 pub fn kill_path(dir: &Path) -> PathBuf {

@@ -116,7 +116,9 @@ switches protection off, and the remote kill switch is never behind a plan.
    - otherwise no objection.
 3. The taint engine (`aineb-core`): after a session has read untrusted content (web pages, MCP output, anything with
    planted instructions), irreversible and money actions need an OK; after it has also seen secrets, anything outbound
-   needs an OK. Taint never goes down within a session, and survives a service restart.
+   needs an OK. Taint never goes down within a session, and survives a service restart. Linked history (`history.rs`)
+   follows it into files, other conversations, started agents and an app's other MCP servers. It is kept apart from the
+   engine's mark, so the person can clear a file, and by default it only logs what it would have asked.
 4. "Ask": the phone is asked first when the laptop is connected and a passkey can approve (Phase 4); otherwise, or with no answer in time, the agent's own permission prompt asks.
 5. Every decision and every completed call is written to the audit chain; `aineb-agent audit verify` checks it.
 

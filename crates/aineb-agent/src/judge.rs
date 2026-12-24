@@ -144,6 +144,11 @@ pub struct Observed {
     pub injection: Vec<&'static str>,
 }
 
+/// Does this call bring in text from outside this computer, whatever that text says?
+pub fn brings_outside(mcp_untrusted: bool, tool: &str, command: Option<&str>) -> bool {
+    policy::untrusted_source(tool) && (mcp_untrusted || !tool.starts_with("mcp__")) || command.map(policy::fetches_outside_content).unwrap_or(false)
+}
+
 /// What a call that ran put in front of the agent.
 pub fn observe(mcp_untrusted: bool, protected: &Protected, input: &Value) -> Observed {
     let tool = input["tool_name"].as_str().unwrap_or("");
@@ -152,8 +157,7 @@ pub fn observe(mcp_untrusted: bool, protected: &Protected, input: &Value) -> Obs
     injection.dedup();
     let shell = policy::shell_input(tool, &input["tool_input"]);
     let command = shell.as_ref().or(matches!(tool, "Bash" | "PowerShell").then_some(&input["tool_input"])).and_then(|i| i["command"].as_str());
-    let from_outside = policy::untrusted_source(tool) && (mcp_untrusted || !tool.starts_with("mcp__"));
-    let outside = from_outside || !injection.is_empty() || command.map(policy::fetches_outside_content).unwrap_or(false);
+    let outside = brings_outside(mcp_untrusted, tool, command) || !injection.is_empty();
     let a = policy::assess_in(tool, &input["tool_input"], protected, input["cwd"].as_str().unwrap_or(""));
     let secrets = a.sensitive_read || dlp::scan_secrets(&text, false).iter().any(|h| h.severity == dlp::Severity::High);
     Observed { a, outside, secrets, injection }

@@ -524,7 +524,7 @@ fn one_path(a: &mut Assessment, path: &str, writing: bool, p: &Protected) {
 /// Split a shell command into its simple commands and their words, with quotes and backslashes taken off, so that
 /// `'kill' --off` reads the same as `kill --off`. Redirect signs become words of their own. Brackets, `$(` and
 /// backticks are dropped: what matters here is which words stand next to each other.
-fn shell_words(cmd: &str) -> Vec<Vec<String>> {
+pub fn shell_words(cmd: &str) -> Vec<Vec<String>> {
     let cmd = cmd.replace("\\\n", "").replace("${IFS}", " ").replace("$IFS", " ");
     let (mut out, mut words, mut w, mut any) = (vec![], vec![], String::new(), false);
     let mut quote: Option<char> = None;
@@ -572,7 +572,7 @@ fn shell_words(cmd: &str) -> Vec<Vec<String>> {
 fn own_cli_reads(args: &[&str]) -> bool {
     match args {
         [] | ["--help" | "-h" | "help" | "--version"] | [_, "--help" | "-h"] | ["status"] | ["version"] | ["doctor"] | ["check", ..] | ["stats", ..] | ["log"] | ["log", _] => true,
-        ["egress"] | ["egress", "list"] | ["rules"] | ["rules", "list" | "path" | "help"] | ["mcp", "pins"] | ["canary", "list"] => true,
+        ["egress"] | ["egress", "list"] | ["rules"] | ["rules", "list" | "path" | "help"] | ["mcp", "pins"] | ["canary", "list"] | ["history"] | ["history", "list"] => true,
         ["audit", "verify", ..] | ["approvers"] | ["approvers", "list"] | ["cloud", "status"] | ["hardlock", "status"] | ["managed-hooks"] | ["managed-hooks", "status"] | ["ext", "status"] => true,
         ["update", "--check"] | ["run", ..] => true,
         _ => false,
@@ -581,7 +581,7 @@ fn own_cli_reads(args: &[&str]) -> bool {
 
 const OWN_COMMANDS: &[&str] = &[
     "setup", "rules", "serve", "install", "uninstall", "service", "kill", "resume", "log", "mcp", "egress", "ext", "hardlock", "canary",
-    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "feedback", "hook",
+    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "feedback", "hook", "history", "trust",
 ];
 
 /// Does this command use Costorah's own command line for more than looking?

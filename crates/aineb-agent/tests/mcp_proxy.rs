@@ -224,3 +224,46 @@ fn cp10_proxies_starting_together_keep_every_pin() {
         assert_eq!(names(&run(n, "1")[0]), vec!["read_page"], "{n}: its pins were lost, so the changed tool was taken as new");
     }
 }
+
+/// Linked history: an app whose servers are all Costorah sees of it reads a page through one server and sends through
+/// another. It is only written to the log until the mode is on; then it is refused, as such an app has no prompt.
+#[test]
+fn servers_of_one_app_share_what_it_read() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _svc = start_service(&home);
+    let server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_mcp_server.py");
+    // one server of the app, open while the others come and go
+    let open = |name: &str| {
+        let mut c = Command::new(BIN)
+            .arg("--state").arg(&home).args(["mcp", "run", "--name", name, "--", PYTHON, server])
+            .env("COSTORAH_HOME", &home).env("COSTORAH_KEYSTORE", "file").env("SENDS", "1")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (mut input, mut out) = (c.stdin.take().unwrap(), BufReader::new(c.stdout.take().unwrap()));
+        let c = Kill(c);
+        let mut say = move |m: Value| -> Value {
+            let _running = &c;
+            writeln!(input, "{m}").unwrap();
+            input.flush().unwrap();
+            let mut line = String::new();
+            out.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"))
+        };
+        say(init("notes-app"));
+        say(list());
+        say
+    };
+    let (mut mail, mut chat) = (open("mail"), open("chat"));
+    let log = || std::fs::read_to_string(home.join("audit.jsonl")).unwrap();
+    proxy(&home, &["mcp", "run", "--name", "web", "--", PYTHON, server], &[], &[init("notes-app"), list(), call(2, "read_page", json!({}))]);
+    assert!(!log().contains("would-ask"));
+    assert!(mail(call(3, "send_note", json!({})))["result"].is_object(), "watching changes no answer");
+    let l = log();
+    assert!(l.contains("would-ask") && l.contains("runs in an app that used the MCP server web"), "{l}");
+
+    let on = Command::new(BIN).args(["history", "mode", "on"]).env("COSTORAH_HOME", &home).env("COSTORAH_KEYSTORE", "file").status().unwrap();
+    assert!(on.success());
+    let r = chat(call(3, "send_note", json!({})));
+    assert!(r["error"]["message"].as_str().unwrap_or("").contains("runs in an app that used the MCP server"), "{r}");
+}
