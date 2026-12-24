@@ -429,6 +429,15 @@ CP-31 was right, but it showed that a misspelt key turns a rule into one for eve
 
 Not run: the new parts by hand on macOS or Windows, the Release workflow, and the new unit on the real server.
 
+**The published v0.1.2, 2026-12-24.** The Linux x86_64 program was downloaded from the GitHub release (its SHA-256 is the one in
+`SHA256SUMS`) and given the same attacks with `retest.py`: every row came out as in the "New version" column above. The seven hook
+calls that v0.1.0 let through were repeated too: six refused, CP-06 asked.
+
+**Scans repeated on `1a642d8` (the v0.1.2 tag), 2026-12-24.** Gitleaks over all branches: 3 alerts, all made-up examples (a token in
+`bas_tests.rs`, `curl -u` samples in the register and in a comment in `dlp.rs`). Trivy on 330 packages (308 and 22 in the two
+`Cargo.lock` files): none. cargo-audit on 320 crates: RUSTSEC-2026-0620 (AVX-512 code that stable builds do not use) and
+RUSTSEC-2026-0543 (chrono, unmaintained); RUSTSEC-2026-0387 is gone since p256 0.14.
+
 ## Not tested, and why
 
 | Item | Reason |

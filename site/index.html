@@ -42,7 +42,7 @@
 <main id="main">
   <section class="wrap hero">
     <div class="hero-copy">
-      <p class="pill"><span class="dot" aria-hidden="true"></span>Early release v0.1.1 · Linux, macOS, Windows preview</p>
+      <p class="pill"><span class="dot" aria-hidden="true"></span>Early release v0.1.2 · Linux, macOS, Windows preview</p>
       <h1>Let your AI agents work. Keep your laptop safe.</h1>
       <p class="lead">Costorah checks every tool call your coding agent makes, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a record you can check. Costorah never uploads your code or prompts.</p>
       <ul class="chips" aria-label="Highlights">
@@ -129,13 +129,13 @@
     <div class="card dark">
       <p class="eyebrow">Security audit, December 2026</p>
       <h2>We attacked it ourselves and published everything</h2>
-      <p class="muted-on-dark">We tested for hard-coded secrets, known vulnerabilities, data leaks, misled agents, forged approvals and server attacks. The audit found 49 weaknesses, none of them critical. 46 are fixed in the code, all 9 serious ones included: 13 in v0.1.1, today's download, and 33 more in v0.1.2, which is being tested. The other 3 need a setting or can't be closed by code alone.</p>
+      <p class="muted-on-dark">We tested for hard-coded secrets, known vulnerabilities, data leaks, misled agents, forged approvals and server attacks. The audit found 49 weaknesses, none of them critical. 46 are fixed in the code, all 9 serious ones included: 13 in v0.1.1 and 33 more in v0.1.2, today's download. The other 3 need a setting or can't be closed by code alone.</p>
       <div class="btns"><a class="btn btn-lime" href="/security">See what we tested</a></div>
     </div>
     <div class="card">
       <p class="eyebrow">Already installed?</p>
-      <h2>Move from v0.1.0 to v0.1.1 now</h2>
-      <p class="muted">Version 0.1.0 has none of the audit's fixes. Run <code>aineb-agent version</code> to see which one you have.</p>
+      <h2>Update to v0.1.2 now</h2>
+      <p class="muted">Version 0.1.1 has 13 of the audit's 46 fixes, and 0.1.0 has none. Run <code>aineb-agent version</code> to see which one you have.</p>
       <a class="more" href="/security#update">How to update</a>
     </div>
   </section>
@@ -148,9 +148,9 @@
           <thead><tr><th scope="col">The worry</th><th scope="col" class="hl">What Costorah does</th></tr></thead>
           <tbody>
             <tr><th scope="row">The agent runs something destructive (<code>rm -rf ~</code>, a force push, dropping a database)</th><td class="hl">Blocks the worst outright and asks you about the rest</td></tr>
-            <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td class="hl">Blocks known key formats and credential files in web requests and uploads. <a href="/security#next">v0.1.2 covers more ways out</a></td></tr>
+            <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td class="hl">Blocks known key formats and credential files in web requests, uploads, name lookups, raw connections and mail</td></tr>
             <tr><th scope="row">A web page or tool output hijacks it (prompt injection)</th><td class="hl">Marks the session after a web page, an MCP result or text that looks like an attack; from then on risky actions need your OK</td></tr>
-            <tr><th scope="row">It spends money</th><td class="hl">Payment APIs and money-moving MCP tools need your OK. You can set spending limits; <a href="/security#next">wait for v0.1.2</a> before you rely on them</td></tr>
+            <tr><th scope="row">It spends money</th><td class="hl">Payment APIs and money-moving MCP tools need your OK. You can set spending limits, and unclear amounts ask you</td></tr>
             <tr><th scope="row">An MCP server changes a tool after you trusted it</th><td class="hl">The changed tool is hidden until you approve it</td></tr>
             <tr><th scope="row">"What did it do while I was away?"</th><td class="hl">A signed, hash-chained log in plain words; <code>aineb-agent audit verify</code> checks it</td></tr>
             <tr><th scope="row">"Stop it now"</th><td class="hl">The kill switch, on the laptop or from your phone</td></tr>
@@ -178,7 +178,7 @@
       <ul class="list">
         <li>Your account: e-mail and passkey public keys</li>
         <li>Your laptops' names and public keys</li>
-        <li>Approval requests: a one-line summary with known key formats removed (some password forms can remain), a hash of the action and your answer, for 30 days</li>
+        <li>Approval requests: a one-line summary with known key and password forms removed, a hash of the action and your answer, for 30 days</li>
         <li>Kill switch signals, and the rules and limits you set on the web</li>
         <li>Your phones' push notification addresses, if you turn on notifications</li>
         <li>If you buy a plan: the plan and Stripe customer and subscription ids (your card details go to Stripe, never to us)</li>
@@ -191,7 +191,7 @@
     <div class="card start">
       <div>
         <h2 class="section-title">Help shape the beta</h2>
-        <p class="muted">Costorah Personal is new, and the beta is how it gets better. When it asks about something it didn't need to, run <code>aineb-agent false-alarm last</code>. <code>aineb-agent report</code> prints counts you can paste into your feedback. Nothing is sent for you.</p>
+        <p class="muted">Costorah Personal is new, and the beta is how it gets better. When it asks about something it didn't need to, run <code>aineb-agent false-alarm last</code>. Something broken, or an idea? <code>aineb-agent feedback</code> makes a report without your project names. You read it and send it yourself.</p>
         <div class="btns">
           <a class="btn btn-dark" href="https://github.com/muhammedimrans/Costorah_Personal/issues">Report a problem</a>
           <a class="btn btn-soft" href="https://github.com/muhammedimrans/Costorah_Personal">Read the source</a>

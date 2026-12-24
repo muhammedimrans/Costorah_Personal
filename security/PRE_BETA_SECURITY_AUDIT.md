@@ -7,7 +7,7 @@
   were made for v0.1.1 (CP-34, CP-35, CP-36, CP-45 and CP-46) and are included below.
 - No live system or production configuration was touched. Attack tests used throwaway home folders.
 
-> **Update, 2026-12-23:** the owner asked for every remaining finding to be closed. PR 55 does that for v0.1.2, as far as code can.
+> **Update, 2026-12-23:** the owner asked for every remaining finding to be closed. PR 55 does that for v0.1.2, as far as code can. v0.1.2 was published on 2026-12-24.
 > The sections up to "Findings" describe that version. The rest is kept as written during the audit.
 
 ## Decision
