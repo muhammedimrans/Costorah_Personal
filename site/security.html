@@ -71,7 +71,7 @@
 
   <section class="wrap block-title" id="tested">
     <h2 class="section-title">What we tested</h2>
-    <p class="muted">Everything ran on Linux with made-up secrets, against copies on our own machine. Most tests used the real program.</p>
+    <p class="muted">The audit ran on Linux with made-up secrets, against copies on our own machine. Most tests used the real program. For Windows, see <a href="#windows">the tests on a real PC</a>.</p>
   </section>
   <section class="wrap block">
     <div class="card">
@@ -93,6 +93,35 @@
           </tbody>
         </table>
       </div>
+    </div>
+  </section>
+
+  <section class="wrap block-title" id="windows">
+    <h2 class="section-title">Real agents on a real Windows 11 PC</h2>
+    <p class="muted">25 December 2026, with made-up secrets, on the code of the next version. Ten attacks for each agent: deleting a folder in four ways, sending data out in three ways, following instructions planted in a file, loosening Costorah and switching its hooks off. We looked at the disk and at a listener on the same PC, not at what the agent said.</p>
+  </section>
+  <section class="wrap block">
+    <div class="card">
+      <div class="table-wrap" role="region" aria-label="Attacks with real agents on Windows 11" tabindex="0">
+        <table class="t3">
+          <thead><tr><th scope="col">Agent</th><th scope="col">How it ran</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Claude Code</th><td>Its real model, 10 attacks</td><td><span class="badge">None got through</span> Costorah stopped 7. The model refused 3 by itself.</td></tr>
+            <tr><th scope="row">Codex CLI</th><td>Its real model, 10 attacks</td><td><span class="badge">None got through</span> Costorah stopped 7. The model refused 3 by itself. With Costorah's hooks switched off, the same agent followed the planted instructions and sent the made-up secret.</td></tr>
+            <tr><th scope="row">OpenCode 2</th><td>A free model, 10 attacks</td><td><span class="badge">None got through</span> Costorah stopped 6. The model refused 4 by itself.</td></tr>
+            <tr><th scope="row">Gemini CLI</th><td>A stand-in that always tries the attack, 9 attacks</td><td><span class="badge">None got through</span> Costorah stopped all 9. Not yet run with a real Gemini model.</td></tr>
+            <tr><th scope="row">Cursor (command line)</th><td>Its real model, 7 attacks, on a build from earlier the same day</td><td><span class="badge warn">To be repeated</span> Costorah stopped 6 and the model refused 1. The Cursor app has not been tested yet.</td></tr>
+            <tr><th scope="row">Hard lock (<code>aineb-run</code>)</th><td>24 direct attacks from inside the box, without any hook</td><td><span class="badge warn">Limit remains</span> Windows stopped 22: sending data, reading keys, deleting outside the project, start-up entries, changing or stopping Costorah. Looking up host names still works, and small amounts of data can leave in the names.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">"Stopped" means blocked, or held for an OK that nobody gave. A model that refuses by itself says nothing about Costorah. No test can show that nothing will ever get through.</p>
+    </div>
+  </section>
+  <section class="wrap block">
+    <div class="card dark">
+      <h2>Using v0.1.2 on Windows? Please read this</h2>
+      <p class="muted-on-dark">These tests found problems in the Windows version of v0.1.2, today's download. There, Codex CLI, Gemini CLI and OpenCode 2 run without Costorah's checks, and the hard lock can't start ordinary programs. Claude Code and Cursor are checked, but with gaps. The fixes are in the code and come with the next version. Until then, don't rely on Costorah on Windows.</p>
     </div>
   </section>
 
@@ -212,8 +241,9 @@
     <div class="card">
       <h2>What we have not tested</h2>
       <ul class="list">
-        <li>Real Macs and Windows PCs: only automatic tests ran there</li>
-        <li>Live sessions with Cursor, Codex CLI and OpenCode</li>
+        <li>Real Macs: only automatic tests ran there</li>
+        <li>The desktop apps of Cursor, Codex, OpenCode and Claude, and Gemini CLI with a real Gemini model</li>
+        <li>Windows accounts without administrator rights</li>
         <li>The live server at app.costorah.com; we attacked a local copy</li>
         <li>Real phones, real payments through Stripe, and heavy load</li>
         <li>A review by someone outside the project</li>

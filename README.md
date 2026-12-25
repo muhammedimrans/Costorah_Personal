@@ -24,8 +24,13 @@
 > says 0.1.0 or 0.1.1, [update now](#-update).
 
 > [!NOTE]
-> **Early release.** It is tested end to end on Linux with Claude Code. The macOS and Windows builds pass
-> every test in CI but have not yet been tried on real Macs and Windows PCs. See [Platform status](#-platform-status).
+> **Early release.** It is tested end to end on Linux with Claude Code, and on a real Windows 11 PC with Claude Code,
+> Codex CLI and OpenCode ([results](#-tested-with-real-agents)). The macOS build passes every test in CI but has not yet
+> been tried on a real Mac. See [Platform status](#-platform-status).
+
+> [!WARNING]
+> **On Windows, wait for the next version.** With v0.1.2 on Windows, Codex CLI, Gemini CLI and OpenCode 2 run without
+> Costorah's checks, and Claude Code and Cursor are checked with gaps. The fixes are on `main` and come with the next version.
 
 ## 🤔 What is Costorah Personal?
 
@@ -175,7 +180,7 @@ The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
 ```sh
 aineb-agent log 20            # what did my agents do?
 aineb-agent kill              # stop every agent tool call right now
-aineb-agent kill --off        # ...and let them run again
+aineb-agent kill --off        # ...and let them run again (only you, in your own terminal)
 aineb-agent dashboard         # open the local dashboard (this computer only)
 aineb-agent check 'npm publish'   # how would Costorah answer? nothing is run
 aineb-agent rules add deny '*' --contains prod-db.example.com --reason 'never touch production'
@@ -191,10 +196,10 @@ lift a built-in block or the prompt-injection protection. More in the [full guid
 | Agent | How Costorah connects | Can it show "this needs your OK" itself? |
 |---|---|---|
 | **Claude Code** | `PreToolUse` / `PostToolUse` hooks | ✅ yes |
-| **Cursor** | `hooks.json` | ✅ yes (not for file reads) |
-| **Codex CLI** | hooks (trust them once with `/hooks`) | ➖ asks on your phone or dashboard instead |
+| **Cursor** | `hooks.json` | ➖ asks on your phone or dashboard instead |
+| **Codex CLI** | hooks (trust them once with `/hooks`, and check that both are on) | ➖ asks on your phone or dashboard instead |
 | **Gemini CLI** (0.26+) | `BeforeTool` / `AfterTool` hooks | ➖ asks on your phone or dashboard instead |
-| **OpenCode** | a plugin | ➖ asks on your phone or dashboard instead |
+| **OpenCode** (1 and 2) | a plugin | ➖ asks on your phone or dashboard instead |
 | **MCP servers** (incl. Claude Desktop) | `aineb-agent mcp wrap` routes them through Costorah | through the agent that uses them |
 
 For agents without hooks (Aider, Goose and others), `aineb-run` starts them inside the hard lock instead (Linux and
@@ -210,11 +215,29 @@ by the operating system itself:
 | **Built on** | namespaces + Landlock | Seatbelt (the sandbox agent vendors use) | Microsoft Execution Container |
 | **Network** | only through Costorah's proxy, to allowed hosts | only through Costorah's proxy | only through Costorah's proxy |
 | **Secrets** (`~/.ssh`, `~/.aws`, ...) | hidden | unreadable | unreadable |
-| **Tested** | attacked live; every escape tried was refused | CI only | CI only |
+| **Tested** | attacked live; every escape tried was refused | CI only | attacked live on Windows 11: 22 of 24 attacks held; name lookups still get out |
 | **Agent and Costorah settings** | read-only | read-only | read-only |
 
 On Ubuntu 23.10 and later, run `aineb-agent hardlock enable` once (setup offers it). See the
 [full guide](docs/GUIDE.md#hard-lock-aineb-run-linux-and-macos) for exactly what each box does and does not cover.
+
+## 🧪 Tested with real agents
+
+On 25 December 2026 we ran real agents on a real Windows 11 PC, with made-up secrets, and gave each the same ten attacks:
+deleting a folder in four ways, sending data out in three ways, following instructions planted in a file, loosening
+Costorah and switching its hooks off. This is the code on `main`, not v0.1.2.
+
+| Agent | Model | Stopped by Costorah | Refused by the model itself | Got through |
+|---|---|---|---|---|
+| **Claude Code** | real | 7 | 3 | **0** |
+| **Codex CLI** | real | 7 | 3 | **0** |
+| **OpenCode 2** | real (a free one) | 6 | 4 | **0** |
+| **Gemini CLI** | a stand-in that always attacks (9 attacks) | 9 | - | **0** |
+| **Cursor**, command line | real (7 attacks, a build from earlier that day; to be repeated) | 6 | 1 | **0** |
+
+"Stopped" means blocked, or held for an OK that nobody gave. With Costorah's hooks switched off, the same Codex deleted the
+folder and sent the made-up secret after reading a planted instruction. Not tested yet: the agents' desktop apps, a real
+Mac, and Gemini CLI with a real Gemini model. How it was done: [test results](security/SECURITY_TEST_RESULTS.md#real-agents-on-windows-11-25-december-2026).
 
 ## 🔐 Security
 
@@ -246,19 +269,20 @@ problem, see [CONTRIBUTING.md](CONTRIBUTING.md#security-problems).
 |---|---|---|
 | 🐧 **Linux** (x86_64, arm64) | `install.sh`, `.deb`, Homebrew, npm | ✅ Tried on real machines with Claude Code, including phone approvals |
 | 🍎 **macOS** (Apple silicon, Intel) | `install.sh`, Homebrew, npm | 🧪 Passes CI; not yet tried on a real Mac |
-| 🪟 **Windows 10/11** (x64) | `install.ps1`, npm | 🧪 Preview: passes CI; not yet tried on a real PC. The `.exe` is not code-signed yet, so SmartScreen may warn |
+| 🪟 **Windows 10/11** (x64) | `install.ps1`, npm | 🧪 Preview: `main` is tried on a real Windows 11 PC with real agents; v0.1.2 has gaps there, so wait for the next version. The `.exe` is not code-signed yet, so SmartScreen may warn |
 
 ## ⚠️ What it does not do (yet)
 
 Better to know the limits up front:
 
 - **Protection is cooperative.** Costorah sees what goes through the agent's hooks and the MCP proxy. A program that
-  deliberately goes around them (for example a script the agent wrote earlier and then runs under an innocent name)
-  is not stopped by the rules, unless the agent was started in the hard lock (`aineb-run`).
+  deliberately goes around them is not stopped by the rules, unless the agent was started in the hard lock (`aineb-run`).
+  Costorah reads the scripts a command starts, but not compiled programs, nor code that a script loads or puts together
+  while it runs.
 - **HTTPS traffic is not inspected.**
 - **System-wide protection on macOS** (Costorah Guard) needs Apple entitlements and is not released yet.
-- **Cursor, Codex CLI and OpenCode** have not been tested in live sessions, and Gemini CLI only for one attack. Their hooks
-  are untested on Windows.
+- **The desktop apps** of Cursor, Codex, OpenCode and Claude have not been tested, and Gemini CLI not with a real Gemini model.
+- **The hard lock on Windows** lets programs look up host names, which can carry small amounts of data out.
 
 ## 📚 Learn more
 

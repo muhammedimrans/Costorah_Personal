@@ -69,7 +69,7 @@
 
   <section class="wrap block-title" id="laptop">
     <h2 class="section-title">On your laptop</h2>
-    <p class="muted">macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything. It has been tested live on Linux; the macOS and Windows versions pass the automatic tests but have not been tried on real machines yet.</p>
+    <p class="muted">macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything. It has been tested live on Linux. The macOS version passes the automatic tests but has not been tried on a real Mac yet. On Windows, wait for the next version: <a href="/security#windows">our tests on a real PC</a> found gaps in v0.1.2 that are fixed in the code.</p>
   </section>
   <section class="wrap grid g-wide">
     <div class="card">
@@ -85,7 +85,7 @@
           Setup finds Claude Code, Cursor, Codex CLI, Gemini CLI and OpenCode, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
         <li><strong>Check the version.</strong> It should say 0.1.2 or later. Older versions miss important security fixes; if you have one, <a href="/security#update">update it</a>.
 <pre class="code" tabindex="0"><code>aineb-agent version</code></pre></li>
-        <li><strong>Using Codex CLI?</strong> Codex runs a new hook only after you trust it: open Codex, type <code>/hooks</code> and trust Costorah's two hooks. Gemini CLI needs version 0.26 or later; OpenCode loads Costorah's plugin when it starts. Codex, Gemini CLI and OpenCode can't ask you in their own window, so a call Costorah would ask about waits for your phone or the dashboard and is refused if nobody answers.
+        <li><strong>Using Codex CLI?</strong> Codex runs a new hook only after you trust it: open Codex, type <code>/hooks</code>, trust Costorah's two hooks and make sure both are switched on. Until then Codex runs without Costorah. Gemini CLI needs version 0.26 or later; OpenCode loads Costorah's plugin when it starts. Codex, Gemini CLI and OpenCode can't ask you in their own window, so a call Costorah would ask about waits for your phone or the dashboard and is refused if nobody answers.
 <pre class="code" tabindex="0"><code>aineb-agent install codex      # or: gemini, opencode</code></pre></li>
         <li><strong>Your rules, from the terminal.</strong> <code>aineb-agent rules</code> lists them and where the file is; <code>aineb-agent check</code> shows how Costorah would answer a command without running it.
 <pre class="code" tabindex="0"><code>aineb-agent rules add ask Bash --starts-with 'git push'
@@ -135,7 +135,7 @@ cargo build --release
         <li>Save the ten recovery codes you get at sign-up. With one of them and a code sent to your e-mail, you can get back in after losing every passkey.</li>
         <li>Lost a device? Remove its passkey under Account and plan. That signs out your other browsers too.</li>
         <li>A passkey you add later can approve on a laptop only after you confirm it there: <code>aineb-agent approvers</code>.</li>
-        <li>If neither your phone nor the local dashboard answers in 60 seconds, your agent's own prompt asks (Codex, Gemini CLI and OpenCode refuse the step instead). Change that with <code>phone_wait_secs</code> in <code>config.json</code>.</li>
+        <li>If neither your phone nor the local dashboard answers in 60 seconds, your agent's own prompt asks (Cursor, Codex, Gemini CLI and OpenCode refuse the step instead). Change that with <code>phone_wait_secs</code> in <code>config.json</code>.</li>
         <li><code>aineb-agent logout</code> disconnects the laptop. Local protection stays on.</li>
       </ul>
     </div>

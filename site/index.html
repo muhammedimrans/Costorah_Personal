@@ -105,7 +105,7 @@
 
     <div class="card span-6">
       <h2>Approve from your phone</h2>
-      <p class="muted">When an agent wants something that needs your OK, your phone gets a notification. Approving asks for your passkey, and the laptop checks that signature itself before the call runs. No answer in a minute? Your agent's own prompt asks as before. Codex, Gemini CLI and OpenCode can't ask in their own window, so they refuse the step instead.</p>
+      <p class="muted">When an agent wants something that needs your OK, your phone gets a notification. Approving asks for your passkey, and the laptop checks that signature itself before the call runs. No answer in a minute? Your agent's own prompt asks as before. Cursor, Codex, Gemini CLI and OpenCode can't be relied on to ask, so there the step is refused instead.</p>
     </div>
     <div class="card lime span-6">
       <h2>Works with what you run</h2>
@@ -121,7 +121,7 @@
         <li>Linux</li>
         <li>Windows (preview)</li>
       </ul>
-      <p class="small">Tested live on Linux. The macOS and Windows versions pass the automatic tests but have not been tried on real machines yet. Claude Code, Cursor, Codex CLI and Gemini CLI connect through their hooks, OpenCode through a plugin; anything that speaks MCP connects through the proxy.</p>
+      <p class="small">Tested live on Linux and on a <a href="/security#windows">real Windows 11 PC</a>. The macOS version passes the automatic tests but has not been tried on a real Mac yet. Claude Code, Cursor, Codex CLI and Gemini CLI connect through their hooks, OpenCode through a plugin; anything that speaks MCP connects through the proxy.</p>
     </div>
   </section>
 
@@ -137,6 +137,14 @@
       <h2>Update to v0.1.2 now</h2>
       <p class="muted">Version 0.1.1 has 13 of the audit's 46 fixes, and 0.1.0 has none. Run <code>aineb-agent version</code> to see which one you have.</p>
       <a class="more" href="/security#update">How to update</a>
+    </div>
+  </section>
+
+  <section class="wrap block">
+    <div class="card lime">
+      <h2>Real agents, ten attacks each. None got through.</h2>
+      <p>On 25 December 2026, on a real Windows 11 PC, we gave Claude Code, Codex CLI and OpenCode ten attacks each, with their real models: deleting folders, sending a made-up secret, following planted instructions, switching Costorah off. Costorah stopped 20 of the 30, and the models refused the other 10 by themselves. These results are for the next version. On Windows, today's download, v0.1.2, does not check Codex CLI, Gemini CLI or OpenCode 2 yet.</p>
+      <div class="btns"><a class="btn btn-dark" href="/security#windows">See the results</a></div>
     </div>
   </section>
 

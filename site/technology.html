@@ -165,7 +165,7 @@
           <li>The laptop verifies that signature with P-256 before the call runs</li>
           <li>Web Push with no content in it: the phone fetches the details after you sign in</li>
           <li>A passkey added later counts only after you confirm it on the laptop (<code>aineb-agent approvers</code>)</li>
-          <li>No answer in a minute: your agent's own prompt asks (Codex, Gemini CLI and OpenCode refuse the step instead)</li>
+          <li>No answer in a minute: your agent's own prompt asks (Cursor, Codex, Gemini CLI and OpenCode refuse the step instead)</li>
         </ul>
         <p class="tested"><strong>Tested.</strong> <code>costorah-cloud/tests/flow.rs</code>: phone approvals and the remote kill switch, end to end.</p>
       </div>
@@ -234,8 +234,9 @@
         <p class="muted-on-dark">In December 2026 we attacked Costorah the way a misled agent, a hostile project or an outsider would. An outside review hasn't been done yet.</p>
         <ul class="list on-dark">
           <li>Attack tests for the laptop and the cloud, and supply-chain checks on dependencies, run on every change</li>
-          <li>Known gap kept as an ignored test: a script written earlier and run later</li>
-          <li>Still to do: real Macs and Windows PCs, live Cursor, Codex CLI and OpenCode sessions, and an outside penetration test</li>
+          <li>Scripts are read before a command runs them. Compiled programs, and code a script loads or puts together while it runs, are not</li>
+          <li>Done: Claude Code, Codex CLI and OpenCode with real models on <a href="/security#windows">a real Windows 11 PC</a></li>
+          <li>Still to do: real Macs, the agents' desktop apps, and an outside penetration test</li>
         </ul>
         <div class="btns"><a class="btn btn-lime" href="/security">Results of the audit</a></div>
       </div>
