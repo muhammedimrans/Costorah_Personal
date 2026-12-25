@@ -641,10 +641,13 @@ pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: 
     ask.say("  when they cannot reach it. Say no if you share this computer.");
     let question = "  Make the hooks permanent for this computer?";
     // Windows: a yes here could only fail, so say where it works instead of asking
-    if admin == Admin::OtherTerminal && o.managed_hooks.is_none() {
-        ask.say("  Windows allows this only to an administrator, so setup cannot do it from this terminal. If you want it, open");
-        ask.say("  PowerShell with \"Run as administrator\" and run `aineb-agent managed-hooks enable`.");
+    if admin == Admin::OtherTerminal && o.managed_hooks.is_none() && !ask.interactive {
+        ask.say("  Windows allows this only to an administrator, so setup cannot do it here. Open PowerShell with");
+        ask.say("  \"Run as administrator\" and run `aineb-agent managed-hooks enable`.");
         return;
+    }
+    if admin == Admin::OtherTerminal {
+        ask.say("  Windows asks you to allow it in its own window.");
     }
     if !ask.interactive && o.managed_hooks.is_none() {
         ask.say(&format!("{question} no (it needs an administrator, and there is no terminal here)"));
@@ -656,7 +659,8 @@ pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: 
         return;
     }
     let _ = ask.out.flush();
-    match crate::managed::enable(&crate::exe(), &mut ask.out) {
+    let done = if admin == Admin::OtherTerminal { crate::managed::enable_elevated(&crate::exe()) } else { crate::managed::enable(&crate::exe(), &mut ask.out) };
+    match done {
         Ok(()) => {
             ask.say("  Done. Before you delete Costorah, run `aineb-agent managed-hooks disable`: without the program, Claude Code");
             ask.say("  refuses every tool call.");
@@ -762,13 +766,17 @@ mod tests {
     }
 
     #[test]
-    fn windows_without_administrator_rights_is_told_where_to_run_it_and_not_asked() {
+    fn windows_without_administrator_rights_is_asked_or_told_where_to_run_it() {
         use crate::managed::{Admin, State};
-        let mut out = Vec::new();
-        managed_step(&Opts::default(), &mut Ask { interactive: true, input: std::io::Cursor::new("y\n"), out: &mut out }, State::Missing, Admin::OtherTerminal);
-        let t = String::from_utf8(out).unwrap();
-        assert!(t.contains("Run as administrator") && t.contains("managed-hooks enable"), "{t}");
-        assert!(!t.contains("[Y/n]") && !t.contains("Could not"), "{t}");
+        let step = |interactive, input: &'static str| {
+            let mut out = Vec::new();
+            managed_step(&Opts::default(), &mut Ask { interactive, input: std::io::Cursor::new(input), out: &mut out }, State::Missing, Admin::OtherTerminal);
+            String::from_utf8(out).unwrap()
+        };
+        let t = step(false, "");
+        assert!(t.contains("Run as administrator") && t.contains("managed-hooks enable") && !t.contains("[Y/n]"), "{t}");
+        let t = step(true, "n\n");
+        assert!(t.contains("in its own window") && t.contains("[Y/n]") && t.contains("Skipped"), "{t}");
     }
 
     #[test]

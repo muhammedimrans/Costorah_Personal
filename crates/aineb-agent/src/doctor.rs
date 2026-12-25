@@ -63,6 +63,13 @@ pub struct Ctx {
 
 /// Undo `shell_quote` from install.rs: a bare path, or one in single quotes with '\'' for a quote.
 pub(crate) fn unquote(s: &str) -> String {
+    // Windows: "..." for cmd.exe, & '...' for PowerShell
+    if let Some(inner) = s.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+        return inner.to_string();
+    }
+    if let Some(inner) = s.strip_prefix("& '").and_then(|x| x.strip_suffix('\'')) {
+        return inner.replace("''", "'");
+    }
     match s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
         Some(inner) => inner.replace("'\\''", "'"),
         None => s.to_string(),
@@ -115,6 +122,27 @@ fn same_file(a: &str, b: &str) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,
+    }
+}
+
+/// A hook file in the right place proves nothing: the agent may skip it, or fail to start it, and run every command
+/// unchecked. So an agent counts as protected only once its hook has asked the service since the hook was written.
+fn proven(c: Check, agent: &str, name: &str, hook: Option<&Path>, status: &Result<Value, String>, now: u64) -> Check {
+    if c.level != Level::Ok || !c.what.contains("installed") {
+        return c;
+    }
+    let Some(seen) = status.as_ref().ok().and_then(|s| s.get("agents_seen")) else { return c };
+    let last = seen.get(agent).and_then(|t| t.as_u64());
+    let written = hook.and_then(|h| std::fs::metadata(h).ok()).and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let test = format!("start {name} again, ask it to run a harmless command such as `git --version`, then run aineb-agent doctor. If this stays, {name} is not protected");
+    match last {
+        Some(t) if t + 2 >= written => {
+            let m = now.saturating_sub(t) / 60;
+            let ago = if m < 2 { "just now".into() } else if m < 120 { format!("{m} minutes ago") } else if m < 2880 { format!("{} hours ago", m / 60) } else { format!("{} days ago", m / 1440) };
+            ok(format!("{name}: protected; it last asked Costorah {ago}"))
+        }
+        Some(_) => warn(format!("{name}: the hooks were written again and have not been used since, so nothing shows that {name} is protected"), test),
+        None => warn(format!("{name}: the hooks are in place, but {name} has never asked Costorah, so nothing shows that it is protected"), test),
     }
 }
 
@@ -171,6 +199,9 @@ fn other_agent(agent: &str, name: &str, p: &crate::agents::Paths, exe: &str) -> 
         "codex" => {
             if std::fs::read_to_string(&p.codex_config).map(|t| crate::agents::codex_hooks_switched_off(&t)).unwrap_or(false) {
                 return fail(format!("{name}: hooks are switched off in {} ([features] hooks = false), so Codex skips Costorah", p.codex_config.display()), "remove that line from config.toml");
+            }
+            if std::fs::read_to_string(&p.codex_config).map(|t| crate::agents::codex_hooks_disabled(&t, file)).unwrap_or(false) {
+                return fail(format!("{name}: Costorah's hooks are switched off in Codex's own list, so Codex skips them and runs every command unchecked"), "in Codex type /hooks and switch both Costorah hooks on");
             }
             ok(format!("{name}: hooks installed (Codex runs them only once you trust them with /hooks in Codex)"))
         }
@@ -294,7 +325,9 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     // agents
     let cursor_dir = c.cursor_hooks.parent().map(|p| p.exists()).unwrap_or(false);
     let claude_dir = c.claude_settings.parent().map(|p| p.exists()).unwrap_or(false);
-    out.push(agent_hooks("Claude Code", &c.claude_settings, " hook claude-code ", "claude-code", &c.exe, claude_dir));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // (Claude Code's settings file changes for many reasons, so its age says nothing about the hooks)
+    out.push(proven(agent_hooks("Claude Code", &c.claude_settings, " hook claude-code ", "claude-code", &c.exe, claude_dir), "claude-code", "Claude Code", None, &c.status, now));
     if claude_dir || c.managed_hooks != crate::managed::State::Missing {
         use crate::managed::State;
         let what = format!("Claude Code: {}", crate::managed::describe(&c.managed_hooks));
@@ -313,9 +346,11 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
             out.push(warn(format!("{} sets a COSTORAH_ variable, as a project that tries to get around Costorah would", f.display()), "look at that file, and at where the project came from, before you use an agent there").outside("a project sets a COSTORAH_ variable"));
         }
     }
-    out.push(agent_hooks("Cursor", &c.cursor_hooks, " hook cursor ", "cursor", &c.exe, cursor_dir));
+    out.push(proven(agent_hooks("Cursor", &c.cursor_hooks, " hook cursor ", "cursor", &c.exe, cursor_dir), "cursor", "Cursor", Some(&c.cursor_hooks), &c.status, now));
     for (agent, label) in crate::agents::AGENTS {
-        out.push(other_agent(agent, label, &c.agents, &c.exe));
+        // Gemini keeps its other settings in the same file
+        let written = c.agents.hook_file(agent).filter(|_| *agent != "gemini");
+        out.push(proven(other_agent(agent, label, &c.agents, &c.exe), agent, label, written, &c.status, now));
     }
     out.push(mcp_check(&c.mcp_files, crate::agents::mcp_counts(&c.agents, &c.exe)));
     // cloud

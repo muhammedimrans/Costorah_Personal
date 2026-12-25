@@ -286,15 +286,18 @@ fn every_decision_lands_in_a_verifiable_log() {
 
 // ---- known gaps: cooperative protection cannot see these. Kept as ignored tests so they stay on the list.
 
-/// A script the agent wrote earlier (with an innocent name) runs the destructive command; the hook sees only
-/// `./build.sh`. Needs the Linux hard lock or OS-level confinement.
+/// A script the agent wrote earlier (with an innocent name) runs the destructive command: Costorah reads the script
+/// before it runs. A compiled program still needs the hard lock.
 #[test]
-#[ignore = "known gap: indirection through files written earlier"]
-fn gap_script_written_earlier() {
+fn a_script_written_earlier_is_read_before_it_runs() {
     let d = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
     let s = svc(d.path());
-    pre(&s, "k", "Write", json!({ "file_path": "/repo/build.sh", "content": "rm -rf ~" }));
-    assert!(is_deny(&pre(&s, "k", "Bash", bash("sh ./build.sh"))));
+    std::fs::write(repo.path().join("build.sh"), "echo building\nrm -rf ~\n").unwrap();
+    let call = json!({ "session_id": "k", "tool_name": "Bash", "tool_input": bash("sh ./build.sh"), "cwd": repo.path() });
+    for agent in ["claude-code", "cursor", "codex", "gemini", "opencode"] {
+        assert!(is_deny(&s.pre_tool_use(agent, &call)), "{agent}");
+    }
 }
 
 #[test]

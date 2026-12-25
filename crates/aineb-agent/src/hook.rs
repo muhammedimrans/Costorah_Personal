@@ -156,14 +156,18 @@ pub fn cursor_normalize(event: &str, v: &Value) -> Option<(bool, Value)> {
     Some((pre, json!({ "session_id": sid, "tool_name": tool, "tool_input": input, "tool_response": resp })))
 }
 
-pub fn cursor_output(event: &str, decision: &str, reason: &str) -> Value {
+pub fn cursor_output(decision: &str, reason: &str) -> Value {
     let p = match decision {
         "deny" => "deny",
-        "ask" if event == "read" => "deny", // beforeReadFile has no "ask"
-        "ask" => "ask",
+        // Cursor goes on by itself after "ask" when it runs without asking (`--force`, Auto-review), and beforeReadFile
+        // has no "ask" at all. So a question is a refusal here, as for Codex: the person says yes on the dashboard, on
+        // the phone or with an allow rule.
+        "ask" => "deny",
         _ => "allow", // GUESS: Cursor's schema needs a permission; "allow" here does not skip Cursor's own approvals
     };
     let mut o = json!({ "permission": p });
+    let full = if decision == "ask" { crate::agents::ask_refusal("Cursor", reason) } else { reason.to_string() };
+    let reason = full.as_str();
     if !reason.is_empty() {
         o["user_message"] = json!(reason);
         o["agent_message"] = json!(reason);
@@ -177,6 +181,7 @@ pub fn cursor_output(event: &str, decision: &str, reason: &str) -> Value {
 /// JavaScript agents can send half of an emoji (`\ud83d` without its other half), which JSON readers refuse. The
 /// command itself would run with U+FFFD in that place, so that is what gets checked; bytes that are not UTF-8 too.
 pub fn read_message(input: &[u8]) -> Result<Value, String> {
+    let input = state::without_bom(input);
     let v: Value = serde_json::from_slice(input)
         .or_else(|_| serde_json::from_str(&replace_half_characters(&String::from_utf8_lossy(input))))
         .map_err(|e| format!("it is not valid JSON: {e}"))?;
@@ -262,7 +267,8 @@ fn read_cursor(event: &str, input: &[u8]) -> Result<Value, String> {
             return Err(format!("it has no {needed}"));
         }
     }
-    norm["cwd"] = v.get("cwd").or_else(|| v["workspace_roots"].get(0)).cloned().unwrap_or(Value::Null);
+    // Cursor's command line sends an empty `cwd`; the project is then the first workspace
+    norm["cwd"] = [v.get("cwd"), v["workspace_roots"].get(0)].into_iter().flatten().find(|x| x.as_str().map(|s| !s.is_empty()).unwrap_or(false)).cloned().unwrap_or(Value::Null);
     Ok(norm)
 }
 
@@ -277,7 +283,7 @@ fn run_cursor(event: &str, input: &[u8]) {
         Ok(n) => n,
         Err(e) if pre => {
             log_unreadable(&cfg, path);
-            println!("{}", cursor_output(event, "deny", &unreadable_reason(&e)));
+            println!("{}", cursor_output("deny", &unreadable_reason(&e)));
             return;
         }
         Err(e) => {
@@ -311,7 +317,7 @@ fn run_cursor(event: &str, input: &[u8]) {
             (None, FailMode::Ask) => ("ask".into(), format!("Costorah is not running ({e}), so this needs your OK")),
         },
     };
-    println!("{}", cursor_output(event, &d, &r));
+    println!("{}", cursor_output(&d, &r));
 }
 
 /// Run the hook: read stdin, ask the service, print the answer. Always exits 0.

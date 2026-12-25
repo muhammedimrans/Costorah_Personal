@@ -21,11 +21,12 @@ fn unsupported_pcs_are_refused_not_run_unconfined() {
     let check = run(&["run", "--check"]);
     let check_text = format!("{}{}", String::from_utf8_lossy(&check.stdout), String::from_utf8_lossy(&check.stderr));
     eprintln!("{check_text}");
-    let o = run(&["run", "--", "cmd.exe", "/c", &format!("echo ran> \"{}\"", marker.display())]);
+    let o = run(&["run", "--", "cmd.exe", "/c", "echo ran> ran.txt"]);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     eprintln!("exit {:?}\n{err}", o.status.code());
     if check.status.success() {
         assert_eq!(o.status.code(), Some(0), "{err}");
+        assert!(marker.exists(), "it ran, in the project");
     } else {
         assert!(check_text.contains("Windows 11 24H2"), "says what is needed: {check_text}");
         assert_eq!(o.status.code(), Some(2), "{err}");

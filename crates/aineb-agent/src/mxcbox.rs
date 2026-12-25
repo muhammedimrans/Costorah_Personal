@@ -173,7 +173,7 @@ pub use win::{check, run};
 mod win {
     use super::*;
     use crate::hardlock::{audit, handle_proxy_or_service, Options, Rules};
-    use mxc_sdk::v1::{self, configs::ProcessContainerConfig, ContainerRequest, Containment, FilesystemPolicy, NetworkAction, NetworkEgressPolicy, NetworkIngressPolicy, NetworkPolicy, NetworkRuntimeConfig, SpawnExtendedOptions, SpawnStdio, WaitResult};
+    use mxc_sdk::v1::{self, ClipboardPolicy, configs::ProcessContainerConfig, ContainerRequest, Containment, FilesystemPolicy, NetworkAction, NetworkEgressPolicy, NetworkIngressPolicy, NetworkPolicy, NetworkRuntimeConfig, SpawnExtendedOptions, SpawnStdio, UiPolicy, WaitResult};
     use std::net::{SocketAddr, TcpListener};
     use std::sync::Arc;
 
@@ -223,6 +223,10 @@ mod win {
             ingress: Some(NetworkIngressPolicy { default: Some(NetworkAction::Allow), host_loopback: Some(NetworkAction::Allow) }),
             runtime_config: Some(NetworkRuntimeConfig { network_proxy: Some(proxy) }),
         });
+        // MXC's default takes the whole window system (win32k) away, and then PowerShell, Node, git and nearly every other
+        // program that loads user32.dll ends at once with 0xC0000142. It stays, without the clipboard, without typing or
+        // clicking into other windows, and on a desktop of its own (ProcessContainerConfig's default).
+        r.ui = Some(UiPolicy { disable: false, clipboard: ClipboardPolicy::None, allow_input_injection: false });
         r.containment = Containment::ProcessContainer(ProcessContainerConfig::default());
         r.environment = Some(env);
         // only what `box_env` lets through, not the variables saved in the person's account
@@ -244,7 +248,22 @@ mod win {
 
     pub fn check() -> Result<String, String> {
         let r = request("cmd.exe /d /c exit 0".into(), &inputs(&Options { network: true, ..Options::default() }), 1, crate::hardlock::box_env(&[]).0);
-        probe(&r).map(|_| "Microsoft Execution Containers (ProcessContainer) can run Costorah's box".to_string()).map_err(|e| format!("{e}; {NEEDS}"))
+        probe(&r).map_err(|e| format!("{e}; {NEEDS}"))?;
+        tried()
+    }
+
+    /// Being able to make the container is not enough: start PowerShell in it, as an agent would.
+    fn tried() -> Result<String, String> {
+        const CODE: i32 = 77;
+        let o = Options { network: true, ..Options::default() };
+        let r = request(format!("powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"exit {CODE}\""), &inputs(&o), 1, crate::hardlock::box_env(&[]).0);
+        let mut child = v1::spawn_with_extended_options(r, SpawnExtendedOptions::default()).map_err(|e| format!("the box does not start: {e}"))?;
+        match child.wait() {
+            Ok(WaitResult::Exited(CODE)) => Ok("PowerShell ran in Costorah's box (Microsoft Execution Containers)".into()),
+            Ok(WaitResult::Exited(c)) => Err(format!("programs do not run in the box: PowerShell ended with 0x{:X}", c as u32)),
+            Ok(other) => Err(format!("programs do not run in the box: {other:?}")),
+            Err(e) => Err(format!("programs do not run in the box: {e}")),
+        }
     }
 
     pub fn run(o: Options) -> i32 {

@@ -104,11 +104,12 @@ function Install-Costorah {
     if (-not $releases.StartsWith('https://')) { throw "refusing $releases`: not https" }
     # 64-bit Windows on Intel or AMD; Windows on ARM runs the x64 build through its built-in emulation
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-    $targets = switch ($arch) {
-        'AMD64' { @('windows-x86_64') }
-        'ARM64' { @('windows-aarch64', 'windows-x86_64') }
+    # @( ) around it: PowerShell turns a list of one into plain text, and $targets[0] would be its first letter
+    $targets = @(switch ($arch) {
+        'AMD64' { 'windows-x86_64' }
+        'ARM64' { 'windows-aarch64'; 'windows-x86_64' }
         default { throw "Costorah needs 64-bit Windows (this is $arch)" }
-    }
+    })
 
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ("costorah-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp | Out-Null

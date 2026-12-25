@@ -28,7 +28,7 @@
 //! Costorah would ask about waits for your phone or the local dashboard as usual (the shared wait), and is refused
 //! when nobody answers, with a reason that says how to let it through.
 
-use crate::install::{launch, launch_args, launch_current, read_settings, shell_quote, write_settings, PRE_HOOK_TIMEOUT};
+use crate::install::{launch_args, launch_in, launch_current, read_settings, shell_quote, write_settings, HookShell, PRE_HOOK_TIMEOUT};
 use crate::state;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -49,6 +49,8 @@ pub struct Paths {
     pub codex_config: PathBuf,
     pub gemini_settings: PathBuf,
     pub opencode_plugin: PathBuf,
+    /// the plugin for OpenCode 2, which does not run version 1's
+    pub opencode_plugin_v2: PathBuf,
     pub opencode_config: PathBuf,
 }
 
@@ -64,6 +66,7 @@ impl Paths {
             codex_config: codex.join("config.toml"),
             gemini_settings: gemini.join("settings.json"),
             opencode_plugin: opencode.join("plugins/costorah.js"),
+            opencode_plugin_v2: opencode.join("plugins/costorah-v2.js"),
             opencode_config: opencode.join("opencode.json"),
         }
     }
@@ -135,7 +138,7 @@ pub fn with_codex_hooks(mut v: Value, exe: &str) -> Value {
         v = json!({});
     }
     strip_event_hooks(&mut v, "codex", CODEX_EVENTS);
-    let cmd = |ev: &str| format!("{} hook codex {ev}", launch(exe));
+    let cmd = |ev: &str| format!("{} hook codex {ev}", launch_in(exe, HookShell::Cmd));
     push_group(&mut v, "PreToolUse", json!({ "hooks": [{ "type": "command", "command": cmd("pre"), "timeout": CODEX_PRE_TIMEOUT, "statusMessage": "Costorah is checking this" }] }));
     push_group(&mut v, "PostToolUse", json!({ "hooks": [{ "type": "command", "command": cmd("post"), "timeout": 30 }] }));
     v
@@ -152,7 +155,7 @@ pub fn with_gemini_hooks(mut v: Value, exe: &str) -> Value {
         v = json!({});
     }
     strip_event_hooks(&mut v, "gemini", GEMINI_EVENTS);
-    let cmd = |ev: &str| format!("{} hook gemini {ev}", launch(exe));
+    let cmd = |ev: &str| format!("{} hook gemini {ev}", launch_in(exe, HookShell::PowerShell));
     push_group(&mut v, "BeforeTool", json!({ "matcher": ".*", "hooks": [{ "name": "costorah-check", "type": "command", "command": cmd("pre"), "timeout": PRE_HOOK_TIMEOUT * 1000, "description": "Costorah checks this tool call" }] }));
     push_group(&mut v, "AfterTool", json!({ "matcher": ".*", "hooks": [{ "name": "costorah-record", "type": "command", "command": cmd("post"), "timeout": 30_000, "description": "Costorah records what the tool returned" }] }));
     v
@@ -172,7 +175,12 @@ fn group_present(v: &Value, ev: &str, agent: &str, which: &str) -> Option<u64> {
 /// Every command of ours in this file names the state folder this version would write.
 fn launches_current(v: &Value, agent: &str) -> bool {
     let Some(events) = v["hooks"].as_object() else { return false };
-    events.values().filter_map(|g| g.as_array()).flatten().filter_map(|g| g["hooks"].as_array()).flatten().filter_map(|h| h["command"].as_str()).filter(|c| is_ours(c, agent)).all(launch_current)
+    events.values().filter_map(|g| g.as_array()).flatten().filter_map(|g| g["hooks"].as_array()).flatten().filter_map(|h| h["command"].as_str()).filter(|c| is_ours(c, agent)).all(|c| launch_current(c) && !(cfg!(windows) && starts_nowhere(c)))
+}
+
+/// Versions up to 0.1.2 wrote `'C:\...' hook ...` on Windows, which neither cmd.exe nor PowerShell can start.
+fn starts_nowhere(command: &str) -> bool {
+    command.starts_with('\'')
 }
 
 /// Our Codex hooks are in this hooks.json, with the time limit this version sets.
@@ -194,8 +202,19 @@ pub fn gemini_hooks_current(v: &Value) -> bool {
 /// Codex's `[features]` switch that turns every hook off (`hooks = false`, or the older `codex_hooks = false`).
 pub fn codex_hooks_switched_off(config_toml: &str) -> bool {
     let Ok(doc) = config_toml.parse::<toml_edit::DocumentMut>() else { return false };
-    let f = &doc["features"];
+    // `doc["features"]` would panic when the table is missing, and most people have none
+    let Some(f) = doc.get("features") else { return false };
     ["hooks", "codex_hooks"].iter().any(|k| f.get(k).and_then(|x| x.as_bool()) == Some(false))
+}
+
+/// Did the person switch Costorah's hooks off in Codex's `/hooks` list (`[hooks.state.'<file>:pre_tool_use:0:0']` with
+/// `enabled = false`)? Codex 0.180 keeps "trusted" and "enabled" apart, and skips a trusted hook that is not enabled.
+pub fn codex_hooks_disabled(config_toml: &str, hooks_file: &Path) -> bool {
+    let Ok(doc) = config_toml.parse::<toml_edit::DocumentMut>() else { return false };
+    let Some(state) = doc.get("hooks").and_then(|h| h.get("state")).and_then(|s| s.as_table_like()) else { return false };
+    let file = hooks_file.to_string_lossy().to_ascii_lowercase();
+    let off = state.iter().any(|(k, v)| k.to_ascii_lowercase().starts_with(&file) && v.get("enabled").and_then(|e| e.as_bool()) == Some(false));
+    off
 }
 
 /// Gemini's `/hooks disable` switches. GUESS: the field names (`hooksConfig.enabled`, `hooksConfig.disabled`) are
@@ -208,12 +227,12 @@ pub fn gemini_hooks_switched_off(v: &Value) -> bool {
 
 pub const OPENCODE_HEADER: &str = "// Costorah for OpenCode: installed by `aineb-agent install opencode`.";
 
-/// The OpenCode plugin Costorah installs, for this copy of aineb-agent. A refusal (or no answer) throws, which
-/// stops the call; the after-hook only records and, when the output looked like a prompt injection, adds a warning.
-pub fn opencode_plugin(exe: &str) -> String {
+/// The part both OpenCode plugins share: ask Costorah on this computer and wait for the answer.
+fn opencode_shared(exe: &str, about: &str) -> String {
     let exe_js = serde_json::to_string(exe).unwrap();
     format!(
         r#"{OPENCODE_HEADER}
+// {about}
 // Before each tool call OpenCode makes, this asks Costorah on this computer, and a refusal stops the call.
 // Remove it with `aineb-agent uninstall opencode`. Costorah puts this file back if it is changed or deleted.
 import {{ spawn }} from "node:child_process";
@@ -229,7 +248,7 @@ function costorah(event, payload, timeoutMs) {{
     const refuse = (why) => finish({{ decision: "deny", reason: `Costorah ${{why}}, so this tool call was refused. Check it with: aineb-agent doctor` }});
     let child;
     try {{
-      child = spawn(EXE, [{state}"hook", "opencode", event], {{ stdio: ["pipe", "pipe", "ignore"] }});
+      child = spawn(EXE, [{state}"hook", "opencode", event], {{ stdio: ["pipe", "pipe", "ignore"], windowsHide: true }});
     }} catch (e) {{
       return refuse(`could not start (${{e}})`);
     }}
@@ -242,9 +261,19 @@ function costorah(event, payload, timeoutMs) {{
   }});
 }}
 
-export const Costorah = async ({{ directory }}) => ({{
+"#,
+        state = launch_args().iter().map(|a| serde_json::to_string(a).unwrap() + ", ").collect::<String>(),
+    )
+}
+
+/// The plugin for OpenCode 1. A refusal (or no answer) throws, which stops the call; the after-hook only records and,
+/// when the output looked like a prompt injection, adds a warning.
+pub fn opencode_plugin(exe: &str) -> String {
+    opencode_shared(exe, "For OpenCode 1. OpenCode 2 skips this file and uses costorah-v2.js next to it.")
+        + &format!(
+            r#"export const Costorah = async ({{ directory }}) => ({{
   "tool.execute.before": async (input, output) => {{
-    const r = await costorah("pre", {{ session_id: input.sessionID, call_id: input.callID, tool: input.tool, args: output.args, cwd: directory }}, {pre_ms});
+    const r = await costorah("pre", {{ session_id: input.sessionID, call_id: input.callID, tool: input.tool, args: output.args, cwd: directory }}, {OPENCODE_PRE_TIMEOUT_MS});
     if (r.decision !== "allow" && r.decision !== "none") {{
       throw new Error(r.reason || "Costorah refused this tool call.");
     }}
@@ -257,10 +286,44 @@ export const Costorah = async ({{ directory }}) => ({{
     }}
   }},
 }});
-"#,
-        state = launch_args().iter().map(|a| serde_json::to_string(a).unwrap() + ", ").collect::<String>(),
-        pre_ms = OPENCODE_PRE_TIMEOUT_MS
-    )
+"#
+        )
+}
+
+/// The plugin for OpenCode 2, which dropped version 1's hooks (https://opencode.ai/docs/build/plugins/migrate-v1/).
+/// Checked with OpenCode 2.6.7: a throw in `execute.before` stops the call, also for tools that its `execute` tool
+/// calls from a program. OpenCode 1 loads this file too, finds no `ctx.tool` and gets nothing from it.
+pub fn opencode_plugin_v2(exe: &str) -> String {
+    opencode_shared(exe, "For OpenCode 2. OpenCode 1 gets nothing from this file and uses costorah.js next to it.")
+        + &format!(
+            r#"export default {{
+  id: "costorah",
+  setup: async (ctx) => {{
+    if (!ctx.tool?.hook) return;
+    const cwd = ctx.location?.directory ?? "";
+    await ctx.tool.hook("execute.before", async (e) => {{
+      const r = await costorah("pre", {{ session_id: e.sessionID, call_id: e.id, tool: e.tool, args: e.input, cwd }}, {OPENCODE_PRE_TIMEOUT_MS});
+      if (r.decision !== "allow" && r.decision !== "none") {{
+        throw new Error(r.reason || "Costorah refused this tool call.");
+      }}
+    }});
+    await ctx.tool.hook("execute.after", async (e) => {{
+      const parts = Array.isArray(e.result?.content) ? e.result.content : Array.isArray(e.content) ? e.content : [];
+      const text = parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join("\n") || (e.error?.message ?? "");
+      const r = await costorah("post", {{ session_id: e.sessionID, call_id: e.id, tool: e.tool, args: e.input, cwd, output: text }}, 30000);
+      if (r && r.context && Array.isArray(e.result?.content)) {{
+        e.result.content.push({{ type: "text", text: r.context }});
+      }}
+    }});
+  }},
+}};
+"#
+        )
+}
+
+/// Both plugin files with what this version writes in them.
+fn opencode_files(p: &Paths, exe: &str) -> [(PathBuf, String); 2] {
+    [(p.opencode_plugin.clone(), opencode_plugin(exe)), (p.opencode_plugin_v2.clone(), opencode_plugin_v2(exe))]
 }
 
 /// Is this file Costorah's OpenCode plugin (any version, any copy of aineb-agent)?
@@ -287,17 +350,21 @@ pub fn install(agent: &str, p: &Paths, exe: &str) -> Result<PathBuf, String> {
             Ok(p.gemini_settings.clone())
         }
         "opencode" => {
-            let f = &p.opencode_plugin;
-            if let Ok(t) = std::fs::read_to_string(f) {
-                if !is_our_plugin(&t) {
-                    return Err(format!("{} exists and is not Costorah's; not touching it", f.display()));
+            let files = opencode_files(p, exe);
+            for (f, _) in &files {
+                if let Ok(t) = std::fs::read_to_string(f) {
+                    if !is_our_plugin(&t) {
+                        return Err(format!("{} exists and is not Costorah's; not touching it", f.display()));
+                    }
                 }
             }
-            std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
-            let tmp = f.with_extension("js.costorah-tmp");
-            std::fs::write(&tmp, opencode_plugin(exe)).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, f).map_err(|e| e.to_string())?;
-            Ok(f.clone())
+            std::fs::create_dir_all(p.opencode_plugin.parent().unwrap()).map_err(|e| e.to_string())?;
+            for (f, text) in &files {
+                let tmp = f.with_extension("js.costorah-tmp");
+                std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+                std::fs::rename(&tmp, f).map_err(|e| e.to_string())?;
+            }
+            Ok(p.opencode_plugin.clone())
         }
         other => Err(format!("unknown agent {other}")),
     }
@@ -320,13 +387,14 @@ pub fn uninstall(agent: &str, p: &Paths) -> Result<PathBuf, String> {
             Ok(p.gemini_settings.clone())
         }
         "opencode" => {
-            let f = &p.opencode_plugin;
-            match std::fs::read_to_string(f) {
-                Ok(t) if is_our_plugin(&t) => std::fs::remove_file(f).map_err(|e| e.to_string())?,
-                Ok(_) => return Err(format!("{} is not Costorah's; not touching it", f.display())),
-                Err(_) => {}
+            for f in [&p.opencode_plugin, &p.opencode_plugin_v2] {
+                match std::fs::read_to_string(f) {
+                    Ok(t) if is_our_plugin(&t) => std::fs::remove_file(f).map_err(|e| e.to_string())?,
+                    Ok(_) => return Err(format!("{} is not Costorah's; not touching it", f.display())),
+                    Err(_) => {}
+                }
             }
-            Ok(f.clone())
+            Ok(p.opencode_plugin.clone())
         }
         other => Err(format!("unknown agent {other}")),
     }
@@ -341,7 +409,11 @@ pub fn state_of(agent: &str, p: &Paths, exe: &str) -> HookState {
     }
     match agent {
         "opencode" => match std::fs::read_to_string(f) {
-            Ok(t) if plugin_program(&t).filter(|p| crate::guard::own_program(p, exe)).map(|p| t == opencode_plugin(&p)).unwrap_or(false) => HookState::Current,
+            Ok(t) if plugin_program(&t).filter(|p| crate::guard::own_program(p, exe)).map(|x| t == opencode_plugin(&x)).unwrap_or(false) => match std::fs::read_to_string(&p.opencode_plugin_v2) {
+                Ok(t) if plugin_program(&t).filter(|p| crate::guard::own_program(p, exe)).map(|x| t == opencode_plugin_v2(&x)).unwrap_or(false) => HookState::Current,
+                Ok(t) if is_our_plugin(&t) && plugin_program(&t).as_deref() == Some(exe) => HookState::Old,
+                _ => HookState::Missing,
+            },
             Ok(t) if is_our_plugin(&t) && plugin_program(&t).as_deref() == Some(exe) => HookState::Old,
             Ok(_) => HookState::Missing,
             Err(_) => HookState::Unreadable,
@@ -572,7 +644,7 @@ fn web_addresses(t: &str) -> Vec<String> {
 /// OpenCode's built-in tools that are not MCP tools (names from OpenCode's tool list).
 const OPENCODE_BUILTIN: &[&str] = &[
     "bash", "read", "write", "edit", "multiedit", "patch", "apply_patch", "glob", "grep", "list", "ls", "webfetch", "websearch", "codesearch",
-    "todowrite", "todoread", "task", "skill", "lsp", "question", "batch", "invalid", "plan_enter", "plan_exit",
+    "todowrite", "todoread", "task", "skill", "lsp", "question", "batch", "invalid", "plan_enter", "plan_exit", "shell", "execute", "subagent",
 ];
 
 /// What our OpenCode plugin sends (`session_id`, `tool`, `args`, `cwd`, after the call `output`) as the service's
@@ -586,10 +658,10 @@ pub fn opencode_normalize(v: &Value) -> Vec<Value> {
     let path = |keys: &[&str]| abs(&cwd, &first(a, keys));
     let one = |name: &str, input: Value| vec![call(&sid, name, input, &resp)];
     match tool.as_str() {
-        "bash" => one("Bash", json!({ "command": s(a, "command") })),
+        "bash" | "shell" => one("Bash", json!({ "command": s(a, "command") })),
         "read" => one("Read", json!({ "file_path": path(&["filePath", "file_path", "path"]) })),
-        "write" => one("Write", json!({ "file_path": path(&["filePath", "file_path"]), "content": s(a, "content") })),
-        "edit" | "multiedit" => one("Edit", json!({ "file_path": path(&["filePath", "file_path"]), "old_string": s(a, "oldString"), "new_string": s(a, "newString") })),
+        "write" => one("Write", json!({ "file_path": path(&["filePath", "file_path", "path"]), "content": s(a, "content") })),
+        "edit" | "multiedit" => one("Edit", json!({ "file_path": path(&["filePath", "file_path", "path"]), "old_string": s(a, "oldString"), "new_string": s(a, "newString") })),
         "patch" | "apply_patch" => patch_calls(&sid, &cwd, &first(a, &["patchText", "patch", "input"]), &resp),
         "glob" => one("Glob", json!({ "pattern": s(a, "pattern"), "path": path(&["path"]) })),
         "grep" => one("Grep", json!({ "pattern": s(a, "pattern"), "path": path(&["path"]) })),
@@ -950,7 +1022,7 @@ mod tests {
         assert_eq!(once, with_gemini_hooks(once.clone(), "/Users/a b/aineb-agent"));
         let before = once["hooks"]["BeforeTool"].as_array().unwrap();
         assert_eq!(before[1]["matcher"], ".*");
-        assert_eq!(before[1]["hooks"][0]["command"], "'/Users/a b/aineb-agent' hook gemini pre");
+        assert_eq!(before[1]["hooks"][0]["command"], if cfg!(windows) { "& '/Users/a b/aineb-agent' hook gemini pre" } else { "'/Users/a b/aineb-agent' hook gemini pre" });
         assert_eq!(before[1]["hooks"][0]["timeout"], PRE_HOOK_TIMEOUT * 1000, "milliseconds");
         assert!(gemini_hooks_current(&once));
         assert_eq!(without_gemini_hooks(once), orig);
@@ -962,6 +1034,11 @@ mod tests {
         assert!(codex_hooks_switched_off("[features]\ncodex_hooks = false\n"));
         assert!(!codex_hooks_switched_off("[features]\nhooks = true\n"));
         assert!(!codex_hooks_switched_off("not toml ["));
+        // most people have no [features] table, or no settings at all; setup and doctor must not crash on that
+        assert!(!codex_hooks_switched_off(""));
+        assert!(!codex_hooks_switched_off("model = \"o4\"\n[plugins.\"pdf@x\"]\nenabled = true\n"));
+        assert!(!codex_hooks_switched_off("features = \"none\"\n"));
+        assert!(codex_hooks_switched_off("features = { hooks = false }\n"));
         assert!(gemini_hooks_switched_off(&json!({ "hooksConfig": { "disabled": ["costorah-check"] } })));
         assert!(gemini_hooks_switched_off(&json!({ "hooksConfig": { "enabled": false } })));
         assert!(!gemini_hooks_switched_off(&json!({ "hooksConfig": { "disabled": ["lint"] } })));

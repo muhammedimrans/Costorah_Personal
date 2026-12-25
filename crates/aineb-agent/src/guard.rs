@@ -153,7 +153,7 @@ impl Files {
     }
     fn watched(&self) -> Vec<&PathBuf> {
         let a = &self.agents;
-        let mut v = vec![&self.claude_settings, &self.cursor_hooks, &a.codex_hooks, &a.codex_config, &a.gemini_settings, &a.opencode_plugin, &a.opencode_config];
+        let mut v = vec![&self.claude_settings, &self.cursor_hooks, &a.codex_hooks, &a.codex_config, &a.gemini_settings, &a.opencode_plugin, &a.opencode_plugin_v2, &a.opencode_config];
         v.extend(self.mcp.iter());
         v
     }
@@ -208,7 +208,7 @@ fn hooks_on_in(project: &Path) -> Result<PathBuf, String> {
 }
 
 fn read_json(p: &Path) -> Option<Value> {
-    std::fs::read(p).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    std::fs::read(p).ok().and_then(|b| serde_json::from_slice(crate::state::without_bom(&b)).ok())
 }
 
 pub fn has_claude_hooks(v: &Value) -> bool {
@@ -238,9 +238,10 @@ pub fn has_cursor_hooks(v: &Value) -> bool {
     crate::install::CURSOR_EVENTS.iter().filter(|(_, _, before)| *before).all(|(ev, arg, _)| cursor_event_present(v, ev, arg))
 }
 
-/// Every hook this version installs is there (an older install lacks the newer after-hooks).
+/// Every hook this version installs is there (an older install lacks the newer after-hooks), with time for the longest wait.
 fn cursor_hooks_current(v: &Value) -> bool {
-    crate::install::CURSOR_EVENTS.iter().all(|(ev, arg, _)| cursor_event_present(v, ev, arg)) && commands(v).iter().filter(|c| c.contains(" hook cursor ")).all(|c| crate::install::launch_current(c))
+    let time = |ev: &str, arg: &str| v["hooks"][ev].as_array().into_iter().flatten().any(|h| h["command"].as_str().is_some_and(|c| c.ends_with(&format!(" hook cursor {arg}"))) && h["timeout"].as_u64().unwrap_or(0) >= crate::install::PRE_HOOK_TIMEOUT);
+    crate::install::CURSOR_EVENTS.iter().all(|(ev, arg, before)| cursor_event_present(v, ev, arg) && (!before || time(ev, arg))) && commands(v).iter().filter(|c| c.contains(" hook cursor ")).all(|c| crate::install::launch_current(c))
 }
 
 fn commands(v: &Value) -> Vec<String> {

@@ -320,6 +320,7 @@ mod tests {
     }
 
     /// The whole update against a local server: signed manifest, download, checksum, swap, old binary kept.
+    #[cfg_attr(not(debug_assertions), ignore = "plain http addresses are only for debug builds")]
     #[test]
     fn update_from_a_local_server() {
         let d = tempfile::tempdir().unwrap();

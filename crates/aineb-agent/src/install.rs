@@ -32,6 +32,42 @@ pub(crate) fn launch(exe: &str) -> String {
     c
 }
 
+/// What starts a hook command on Windows. Each agent uses another shell, and Unix quotes work in none of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HookShell {
+    /// Codex: `cmd.exe /C "<command>"`
+    Cmd,
+    /// Gemini CLI: `powershell.exe -Command <command>`
+    PowerShell,
+}
+
+/// `launch` for an agent that starts its hooks with `shell` on Windows. (Cursor puts PowerShell's `&` in front of a
+/// quoted program by itself, so `launch` is right there.)
+pub(crate) fn launch_in(exe: &str, shell: HookShell) -> String {
+    if !cfg!(windows) {
+        return launch(exe);
+    }
+    launch_windows(exe, state::moved().as_deref(), shell)
+}
+
+pub(crate) fn launch_windows(exe: &str, moved: Option<&str>, shell: HookShell) -> String {
+    // the same characters are plain in cmd.exe and PowerShell; anything else is quoted
+    let plain = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || r"\/:._-".contains(c));
+    let quote = |s: &str| match shell {
+        _ if plain(s) => s.to_string(),
+        HookShell::Cmd => format!("\"{s}\""),
+        HookShell::PowerShell => format!("'{}'", s.replace('\'', "''")),
+    };
+    let mut c = quote(exe);
+    if shell == HookShell::PowerShell && c.starts_with('\'') {
+        c.insert_str(0, "& ");
+    }
+    if let Some(d) = moved {
+        c.push_str(&format!(" --state {}", quote(d)));
+    }
+    c
+}
+
 /// The same as separate arguments, to go before the subcommand.
 pub(crate) fn launch_args() -> Vec<String> {
     state::moved().map(|d| vec!["--state".to_string(), d]).unwrap_or_default()
@@ -40,7 +76,7 @@ pub(crate) fn launch_args() -> Vec<String> {
 /// Does this hook command name the state folder this version would write?
 pub(crate) fn launch_current(line: &str) -> bool {
     match state::moved() {
-        Some(d) => line.contains(&format!(" --state {} hook ", shell_quote(&d))) || line.contains(&format!(" --state {d} hook ")),
+        Some(d) => [shell_quote(&d), d.clone(), format!("\"{d}\""), format!("'{}'", d.replace('\'', "''"))].iter().any(|q| line.contains(&format!(" --state {q} hook "))),
         None => !line.contains(" --state "),
     }
 }
@@ -129,7 +165,7 @@ pub fn without_hooks(mut settings: Value) -> Value {
 pub(crate) fn read_settings(p: &Path) -> Result<Value, String> {
     match fs::read(p) {
         Ok(b) if b.iter().all(|c| c.is_ascii_whitespace()) => Ok(json!({})),
-        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{} is not valid JSON ({e}); not touching it", p.display())),
+        Ok(b) => serde_json::from_slice(state::without_bom(&b)).map_err(|e| format!("{} is not valid JSON ({e}); not touching it", p.display())),
         Err(_) => Ok(json!({})),
     }
 }
@@ -192,6 +228,8 @@ pub fn with_cursor_hooks(mut v: Value, exe: &str) -> Value {
         let mut h = json!({ "command": format!("{} hook cursor {arg}", launch(exe)) });
         if *before {
             h["failClosed"] = json!(true);
+            // seconds; Cursor's own limit is 60, which cuts the hook off just when a question has waited that long
+            h["timeout"] = json!(PRE_HOOK_TIMEOUT);
         }
         hooks.as_object_mut().unwrap().entry(*ev).or_insert_with(|| json!([])).as_array_mut().unwrap().push(h);
     }
@@ -239,14 +277,15 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
-/// A per-user logon task (no admin): starts `aineb-agent serve --background` when this user logs in, restarts it if
+/// A per-user logon task (no admin). The second trigger looks every minute whether the service still runs (a repetition
+/// on the logon trigger would begin only at the next login; `IgnoreNew` keeps it to one service). It starts `aineb-agent serve --background` when this user logs in, restarts it if
 /// it stops, never stops it on battery or after a time limit. `user` is DOMAIN\name.
 pub fn windows_task_xml(exe: &str, user: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Costorah agent (local AI agent guard)</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{u}</UserId></LogonTrigger></Triggers>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{u}</UserId></LogonTrigger><TimeTrigger><Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>2024-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{u}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -388,8 +427,29 @@ mod tests {
         assert_eq!(once, with_cursor_hooks(once.clone(), "/opt/aineb-agent"));
         assert_eq!(once["hooks"]["beforeShellExecution"][0]["command"], "/opt/aineb-agent hook cursor shell");
         assert_eq!(once["hooks"]["beforeShellExecution"][0]["failClosed"], true);
+        assert_eq!(once["hooks"]["beforeShellExecution"][0]["timeout"], PRE_HOOK_TIMEOUT);
         assert_eq!(once["hooks"]["afterFileEdit"][0]["command"], "./format.sh");
         assert_eq!(without_cursor_hooks(once), orig);
+    }
+
+    /// December 2026, Windows 11: `'C:\...' hook codex pre` cannot start in cmd.exe or PowerShell, so Codex and Gemini
+    /// CLI ran every command unchecked
+    #[test]
+    fn hook_commands_start_in_the_shell_each_agent_uses_on_windows() {
+        let l = |e: &str, d: Option<&str>, s| launch_windows(e, d, s);
+        let plain = r"C:\Users\k\AppData\Local\Programs\Costorah\aineb-agent.exe";
+        assert_eq!(l(plain, None, HookShell::Cmd), plain);
+        assert_eq!(l(plain, None, HookShell::PowerShell), plain);
+        let spaced = r"C:\Users\Asha K\Costorah\aineb-agent.exe";
+        assert_eq!(l(spaced, None, HookShell::Cmd), format!("\"{spaced}\""));
+        assert_eq!(l(spaced, None, HookShell::PowerShell), format!("& '{spaced}'"));
+        assert_eq!(l(plain, Some(r"D:\my state"), HookShell::Cmd), format!(r#"{plain} --state "D:\my state""#));
+        assert_eq!(l(r"C:\O'Neil\aineb-agent.exe", None, HookShell::PowerShell), r"& 'C:\O''Neil\aineb-agent.exe'");
+        for s in [HookShell::Cmd, HookShell::PowerShell] {
+            for e in [plain, spaced, r"C:\O'Neil\aineb-agent.exe"] {
+                assert_eq!(crate::doctor::unquote(&l(e, None, s)), e);
+            }
+        }
     }
 
     #[test]

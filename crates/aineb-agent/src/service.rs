@@ -65,6 +65,7 @@ enum Reply {
 }
 
 /// Agents with a hook route (`/v1/<agent>/pre-tool-use`). `mcp-proxy` is the MCP wrapper.
+const SEEN_AGENTS: &str = "agents-seen.json";
 pub const KNOWN_AGENTS: &[&str] = &["claude-code", "cursor", "codex", "gemini", "opencode", "mcp-proxy", "sdk"];
 
 pub fn now() -> u64 {
@@ -138,6 +139,8 @@ pub struct Service {
     problems: Mutex<Vec<String>>,
     /// fingerprints of passkeys waiting for confirmation that were already written to the log
     approvers_noted: Mutex<Vec<String>>,
+    /// when each agent last asked about a tool call: the only proof that its hook really runs
+    seen_agents: Mutex<std::collections::BTreeMap<String, u64>>,
 }
 
 /// Saved sessions older than this are dropped when the file is written.
@@ -196,6 +199,7 @@ fn a_file_tool(tool: &str) -> bool {
 
 impl Service {
     pub fn open(dir: PathBuf, cfg: Config) -> Result<Service, String> {
+        let seen_agents = std::fs::read(dir.join(SEEN_AGENTS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let keys = Keys::load_or_create(&dir)?;
         let (store, mut log, notes) = Store::open(&dir, keys.device.clone(), keys.mac_key)?;
         log.set_redactor(redact_audit_detail); // L6: no tokens in the log on disk
@@ -230,6 +234,7 @@ impl Service {
             waiting: Mutex::new(HashMap::new()),
             dashboard_seen: AtomicU64::new(0),
             approvers_noted: Mutex::new(Vec::new()),
+            seen_agents: Mutex::new(seen_agents),
             secret_files: Mutex::new(vec![]),
             keys: Mutex::new(vec![]),
             read_up_to: Mutex::new(HashMap::new()),
@@ -437,8 +442,20 @@ impl Service {
         }
     }
 
+    /// An agent's hook asked. Kept on disk once a minute, for `aineb-agent doctor`.
+    fn note_agent(&self, agent: &str) {
+        let mut seen = self.seen_agents.lock().unwrap();
+        let t = now();
+        if seen.insert(agent.to_string(), t).map(|before| t.saturating_sub(before) >= 60).unwrap_or(true) {
+            if let Err(e) = crate::state::write_private(&self.dir.join(SEEN_AGENTS), serde_json::to_string(&*seen).unwrap().as_bytes()) {
+                eprintln!("costorah: could not save which agents asked: {e}");
+            }
+        }
+    }
+
     /// PreToolUse: decide one tool call.
     pub fn pre_tool_use(&self, agent: &str, input: &Value) -> Answer {
+        self.note_agent(agent);
         let mut set_aside = None;
         let answer = self.decide(agent, input, &mut set_aside);
         // money set aside for a payment that is refused after all is free again
@@ -905,6 +922,7 @@ impl Service {
             "auto_allow": self.cfg.auto_allow,
             "user_rules": self.rules.current().0.len(),
             "egress_mode": crate::egress::load(&self.dir).mode,
+            "agents_seen": &*self.seen_agents.lock().unwrap(),
             "history": self.linked_mode(),
             "marked_files": self.history.files(None).len(),
             "canaries": crate::canaries::load(&self.dir).planted.len(),

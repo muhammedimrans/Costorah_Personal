@@ -17,6 +17,46 @@ use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescripto
 use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
 use windows_sys::Win32::Security::{GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION};
 
+/// Does this program run in an AppContainer (the Windows hard lock)? From its token, which no variable changes.
+pub fn in_container() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenIsAppContainer, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut t = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t) == 0 {
+            return false;
+        }
+        let (mut yes, mut len) = (0u32, 0u32);
+        let ok = GetTokenInformation(t, TokenIsAppContainer, (&mut yes as *mut u32).cast(), 4, &mut len);
+        CloseHandle(t);
+        ok != 0 && yes != 0
+    }
+}
+
+/// AppData\Local of the account this program runs as, from Windows' list of profiles. Not from SHGetKnownFolderPath:
+/// that one puts the folder together from the variable USERPROFILE, which a project's settings can set.
+pub fn local_app_data() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
+    unsafe {
+        let mut t = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t) == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; 32 * 1024];
+        let mut len = buf.len() as u32;
+        let ok = GetUserProfileDirectoryW(t, buf.as_mut_ptr(), &mut len);
+        CloseHandle(t);
+        let n = buf.iter().position(|&c| c == 0)?;
+        let home = std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+        (ok != 0 && home.is_absolute()).then(|| home.join("AppData").join("Local"))
+    }
+}
+
 fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
