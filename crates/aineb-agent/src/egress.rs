@@ -232,7 +232,9 @@ pub fn hosts(tool: &str, input: &Value) -> Vec<String> {
             let cmd = input["command"].as_str().unwrap_or("");
             let mut v = hosts_in_text(cmd);
             v.extend(hosts_in_other_commands(cmd));
-            v.dedup();
+            v.extend(crate::names_out::read(cmd, "").hosts);
+            let mut seen = std::collections::HashSet::new();
+            v.retain(|h| seen.insert(h.clone()));
             v
         }
         t if t.starts_with("mcp__") => {

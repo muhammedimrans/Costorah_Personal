@@ -281,7 +281,7 @@ pub fn past(transcript: &str, mcp_untrusted: bool, p: &policy::Protected, cwd: &
                     let o = crate::judge::observe(mcp_untrusted, p, &json!({ "tool_name": tool, "tool_input": input, "tool_response": b["content"], "cwd": cwd }));
                     m.join(&Mark {
                         outside: o.outside.then(|| format!("{} earlier on", source(&tool, &input, !o.injection.is_empty()))),
-                        secrets: o.secrets.then(|| "saw secrets earlier on".into()),
+                        secrets: (o.secrets && !b["content"].to_string().contains(crate::keys::MARK)).then(|| "saw secrets earlier on".into()),
                     });
                 }
                 _ => {}

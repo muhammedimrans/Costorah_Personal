@@ -80,7 +80,7 @@ When Costorah has no objection, your agent's own permission prompts stay in char
 | The worry | What Costorah does |
 |---|---|
 | 💥 The agent runs something destructive (`rm -rf ~`, a force push, dropping a database) | Blocks the worst outright and asks you about the rest |
-| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Blocks known key formats and credential files in web requests, uploads, name lookups, raw connections and mail |
+| 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Shows Claude Code the names of your keys, not their values. Blocks known key formats and credential files in web requests, uploads, name lookups, raw connections and mail |
 | 🕵️ A web page or tool output hijacks it (prompt injection) | Marks the session; from then on risky actions need your OK |
 | 💳 It spends money | Payment APIs and money-moving MCP tools need your OK. You can set limits, and unclear amounts ask you |
 | 🔌 An MCP server changes a tool after you trusted it | The changed tool is held back until you approve it |
@@ -225,7 +225,7 @@ has reviewed it yet.
 |---|---|
 | **Hard-coded secrets** (Gitleaks, all branches and history) | No real one. 3 alerts, all made-up examples |
 | **Vulnerable dependencies** (Trivy, cargo-audit, cargo-deny) | Trivy found none; 2 cargo-audit notices reviewed and accepted |
-| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and mail count as sending |
+| **Data leaks** | Uploads to hosts not on your list are refused after secrets were read. Name lookups, raw connections and mail count as sending. A key from your `.env` is refused in anything sent, also when it is encoded |
 | **Misled agents and hostile projects** | Changing the rules, reaching protected files, stealing saved keys and redirecting the checks are stopped. Managed hooks stop a project from switching the checks off |
 | **Hard lock** (Linux) | Every escape tried was refused. About 100 places where logins are kept are hidden inside |
 | **Approvals and signatures** | Forged, changed and replayed ones were refused |

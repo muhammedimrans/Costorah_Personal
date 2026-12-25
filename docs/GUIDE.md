@@ -121,11 +121,37 @@ aineb-agent dashboard           # open the local dashboard
 
 | Agent | How Costorah sees a call | Before the call | After the call | Can it ask you itself? |
 |---|---|---|---|---|
-| Claude Code | `PreToolUse` / `PostToolUse` hooks | every tool, MCP included | output checked, warning added | yes |
+| Claude Code | `PreToolUse` / `PostToolUse` hooks | every tool, MCP included | output checked, warning added, keys hidden | yes |
 | Cursor | `hooks.json` | shell, MCP, file reads | shell, MCP, file edits | yes (not for reads) |
 | Codex CLI | `PreToolUse` / `PostToolUse` hooks ([docs](https://developers.openai.com/codex/hooks)) | shell, `apply_patch` (each file), MCP, other local tools | output checked, warning added | no |
 | Gemini CLI | `BeforeTool` / `AfterTool` hooks ([docs](https://geminicli.com/docs/hooks/reference/)) | every tool, MCP included | output checked, warning added | no |
 | OpenCode | a plugin's `tool.execute.before` / `after` ([docs](https://opencode.ai/docs/plugins/)) | every tool the plugin API passes on | output checked, warning added | no |
+
+### Hidden keys (Claude Code)
+
+Claude Code works with the names of your keys, not their values. When it reads a `.env` file, or a command prints a key,
+it sees this:
+
+```
+PORT=3000
+MAIL_TOKEN=[hidden by Costorah: MAIL_TOKEN]
+```
+
+The file does not change, and your programs run as before. Because the agent has not seen a secret, the questions that follow
+from secrets do not come up. In a secrets file, plain settings (a number, a word, an address) stay visible and everything
+else is hidden. An edit that would write the stand-in over a real value is refused.
+
+When Costorah cannot be sure that the value stayed hidden, the conversation counts as having seen secrets and asks as before:
+
+- a command that failed after it printed a key (Claude Code lets nobody change what a failed command shows);
+- a file you put in the prompt yourself (`@.env`), or a key you pasted;
+- a command that may have put the content elsewhere (`git add .env`, `cat .env > notes.txt`) or changed its look;
+- login files and private keys (`~/.ssh`, `~/.aws/credentials`);
+- Claude Code before 2.1.121, and all other agents.
+
+A password under a name that does not say so, with a value that looks like a plain word or an address, is not hidden. A
+program the agent starts can still read the files itself; `aineb-run` is the control for that. To show values again, set
+`"hide_keys": false` in `config.json` and restart the service.
 
 ### When a project switches hooks off
 
@@ -145,7 +171,8 @@ aineb-agent managed-hooks disable    # before you uninstall Costorah
 ```
 
 They hold for everyone who uses Claude Code on this computer. Without them, a project can still switch Costorah off for
-`claude -p` in a folder Claude Code has not seen before; `aineb-agent doctor` says whether they are in place.
+`claude -p` in a folder Claude Code has not seen before; `aineb-agent doctor` says whether they are in place. When an
+update changes the hooks, `doctor` says so: run `managed-hooks enable` again.
 
 Your agent may run the `aineb-agent` commands that only look (`status`, `log`, `doctor`, `check`, `rules list`, ...).
 Commands that change Costorah are refused to it; run those in your own terminal.
@@ -186,6 +213,23 @@ arguments such as `url`. A host that is not on the list is refused once the conv
 your OK once it has read outside content (in `tainted` mode). `ask` always asks, `deny` always refuses. Name lookups
 (`dig`, `ping`), raw connections (`/dev/tcp`, `openssl s_client`) and mail count as sending too. Once a conversation has
 seen secrets, anything that can send data off this computer asks, also to a host on the list.
+
+Work that stays on this computer does not ask, whatever the conversation has read: editing files, `ls`, `git status`,
+builds, tests, a server on `localhost`. Programs the agent starts this way run without a question, and Costorah does not see
+what they do. There is one exception: after outside content, a script that the command names (`python3 send.py`)
+is read first, and one that uses the network and could send secrets asks.
+
+Some things are refused without a question, because the agent can do them another way:
+
+- **A key in something that is sent.** Costorah knows the keys and passwords in the project's `.env` files, and those an
+  agent was shown. A command, address or message that carries one, or eight characters in a row of a made-up one, is
+  refused, also backwards or in hex, base32, base64 or percent signs. `$MAIL_TOKEN` in place of the value is fine. The
+  values stay in the memory of the local service: they are never logged, saved or sent.
+- **A name nobody can read beforehand.** Downloading a package, image or repository sends its name to another server.
+  `npm install zod` goes on without a question. `npm install $(cat .env)` is refused, and after secrets so is any name made
+  with a variable or `$(...)`.
+- **An unlisted server in a download** (`docker pull registry.example/app`, `go get host/x`) after secrets, like any other
+  unlisted host.
 
 This reads the text of what an agent asks to do, so it covers the ways out it knows. A program with its own way out, or text
 in a disguise nobody thought of, can get past any such check. `aineb-run` (Linux and macOS) enforces the list on every

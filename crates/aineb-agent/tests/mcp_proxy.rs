@@ -18,8 +18,18 @@ impl Drop for Kill {
     }
 }
 
+/// A port nothing uses, and that no other test in this file was given: the system may hand out one again once it is closed,
+/// and two tests would then talk to one service.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    static GIVEN: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(vec![]);
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut given = GIVEN.lock().unwrap();
+        if !given.contains(&port) {
+            given.push(port);
+            return port;
+        }
+    }
 }
 
 fn session(home: &std::path::Path, rugpull: bool, msgs: &[Value]) -> Vec<Value> {
