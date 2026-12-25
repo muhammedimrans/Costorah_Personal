@@ -172,6 +172,7 @@ pub fn cursor_output(decision: &str, reason: &str) -> Value {
 /// JavaScript agents can send half of an emoji (`\ud83d` without its other half), which JSON readers refuse. The
 /// command itself would run with U+FFFD in that place, so that is what gets checked; bytes that are not UTF-8 too.
 pub fn read_message(input: &[u8]) -> Result<Value, String> {
+    let input = state::without_bom(input);
     let v: Value = serde_json::from_slice(input)
         .or_else(|_| serde_json::from_str(&replace_half_characters(&String::from_utf8_lossy(input))))
         .map_err(|e| format!("it is not valid JSON: {e}"))?;

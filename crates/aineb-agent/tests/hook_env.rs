@@ -345,3 +345,18 @@ fn the_mcp_proxy_ends_with_its_server() {
     drop(open);
     assert_eq!(code, Some(3));
 }
+
+/// Cursor on Windows has sent its message with a byte-order mark in front: it is read like any other.
+#[test]
+fn a_byte_order_mark_before_the_message_is_skipped() {
+    let d = tempfile::tempdir().unwrap();
+    let (port, hits, _) = stand_in();
+    let st = d.path().join("s");
+    state(&st, &format!("127.0.0.1:{port}"));
+    let marked = |m: &[u8]| [b"\xef\xbb\xbf", m].concat();
+    let at = st.to_str().unwrap();
+    let out = run(d.path(), &["--state", at, "hook", "cursor", "shell"], &[], &marked(br#"{"conversation_id":"c","command":"git status"}"#));
+    assert!(out.contains("allow") || out.contains("{}"), "{out}");
+    assert_eq!(run(d.path(), &["--state", at, "hook", "claude-code", "pre"], &[], &marked(CALL)), "");
+    assert_eq!(hits.load(Ordering::SeqCst), 2, "both reached the service");
+}

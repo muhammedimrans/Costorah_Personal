@@ -57,7 +57,7 @@ Then use Claude Code (or Cursor, Codex CLI, Gemini CLI, OpenCode) as usual.
 ```sh
 aineb-agent log 20          # what did my agents do?
 aineb-agent kill            # stop every agent tool call now
-aineb-agent kill --off
+aineb-agent kill --off      # only in your own terminal: it shows a number to type (or use the dashboard)
 aineb-agent audit verify    # check the record has not been altered
 aineb-agent log --export activity.csv   # save the whole log (a .jsonl name saves the signed record)
 aineb-agent audit verify activity.jsonl # check a saved signed record, on the laptop that wrote it
@@ -122,10 +122,10 @@ aineb-agent dashboard           # open the local dashboard
 | Agent | How Costorah sees a call | Before the call | After the call | Can it ask you itself? |
 |---|---|---|---|---|
 | Claude Code | `PreToolUse` / `PostToolUse` hooks | every tool, MCP included | output checked, warning added | yes |
-| Cursor | `hooks.json` | shell, MCP, file reads | shell, MCP, file edits | yes (not for reads) |
+| Cursor | `hooks.json` | shell, MCP, file reads | shell, MCP, file edits | no (see below) |
 | Codex CLI | `PreToolUse` / `PostToolUse` hooks ([docs](https://developers.openai.com/codex/hooks)) | shell, `apply_patch` (each file), MCP, other local tools | output checked, warning added | no |
 | Gemini CLI | `BeforeTool` / `AfterTool` hooks ([docs](https://geminicli.com/docs/hooks/reference/)) | every tool, MCP included | output checked, warning added | no |
-| OpenCode | a plugin's `tool.execute.before` / `after` ([docs](https://opencode.ai/docs/plugins/)) | every tool the plugin API passes on | output checked, warning added | no |
+| OpenCode | a plugin's `tool.execute.before` / `after` ([docs](https://opencode.ai/docs/plugins/)); a second file, `costorah-v2.js`, for OpenCode 2 | every tool the plugin API passes on | output checked, warning added | no |
 
 ### When a project switches hooks off
 
@@ -150,15 +150,17 @@ They hold for everyone who uses Claude Code on this computer. Without them, a pr
 Your agent may run the `aineb-agent` commands that only look (`status`, `log`, `doctor`, `check`, `rules list`, ...).
 Commands that change Costorah are refused to it; run those in your own terminal.
 
-Codex, Gemini CLI and OpenCode cannot show "this needs your OK" in their own window. For them a call Costorah would
+Codex, Gemini CLI and OpenCode cannot show "this needs your OK" in their own window, and Cursor passes over a hook's
+question when it runs commands by itself (`--force`). For these four a call Costorah would
 ask about waits for your phone or the local dashboard, like any question, and is refused when nobody answers in time;
 the refusal tells the agent (and you) how to let it through. If the service is not running, their calls are refused.
-Claude Code and Cursor ask you instead, but what Costorah always blocks stays blocked, and so does everything while the kill switch is on.
+Claude Code asks you instead, but what Costorah always blocks stays blocked, and so does everything while the kill switch is on.
 
 Limits worth knowing:
 
 - **Codex** runs a new or changed hook only after you trust it (`/hooks` in Codex), and lets a call through when a
-  hook fails or times out. Costorah's hook always answers, and Costorah puts its hooks back (same definition) if they
+  hook fails or times out. Each hook also has its own on/off switch in `/hooks`; `doctor` reports hooks that are off.
+  Costorah's hook always answers, and Costorah puts its hooks back (same definition) if they
   are taken out. Hosted tools such as Codex's web search do not go through hooks. `[features] hooks = false` in
   `~/.codex/config.toml` turns every hook off; `aineb-agent doctor` reports it, and agents may not write that file.
 - **Gemini CLI** lets a call through when a hook exits with an unexpected code or prints something that is not JSON;
@@ -383,8 +385,9 @@ says so and does not start the command. MXC is built without Microsoft's telemet
 nothing about your containers leaves the PC. While the box runs, MXC's setting for a plain-program proxy also lets the
 container accept connections from your local network.
 
-Not on Windows yet: Cursor, Codex CLI, Gemini CLI and OpenCode hooks are written but not tested on Windows; the hard
-lock has not run on a PC that supports it; the cloud end-to-end tests run only on Linux and macOS.
+Two limits of the box on Windows: programs in it can still look up host names, which can carry small amounts of data
+out, and it does not protect the project folder itself (the hooks do that, and so does a git remote). The cloud
+end-to-end tests run only on Linux and macOS.
 
 ## Install a release
 
@@ -500,9 +503,9 @@ When Costorah has no objection, the agent's own permission prompts stay in charg
 ## What it does not do (yet)
 
 Protection is **cooperative**: Costorah sees what goes through the agent's hooks. A program that deliberately goes
-around them (for example a script the agent wrote earlier and then runs under an innocent name) is not stopped by the
-text rules unless the agent runs in the hard lock (`aineb-run`, Linux and macOS), which only holds for agents started
-with it. System-wide confinement on macOS (Costorah Guard) needs Apple entitlements and is not part of v1. HTTPS
+around them is not stopped by the text rules. Costorah reads the scripts a command starts, but not compiled programs,
+nor what a script loads from other files or puts together while it runs. The hard lock (`aineb-run`) does hold those,
+and only for agents started with it. System-wide confinement on macOS (Costorah Guard) needs Apple entitlements and is not part of v1. HTTPS
 traffic is not inspected.
 
 See [docs/ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and [docs/PLAN.md](PLAN.md) for the build plan.

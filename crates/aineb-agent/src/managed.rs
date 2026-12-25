@@ -43,7 +43,8 @@ pub enum State {
     Good,
     /// in place, but for another copy, another version or another person's Costorah
     Different,
-    /// in place, but a program running as you can change it
+    /// in place, but a program running as you can change it (Windows: the folder's access list is Windows' own)
+    #[cfg_attr(windows, allow(dead_code))]
     Writable,
 }
 

@@ -162,7 +162,7 @@ pub fn without_hooks(mut settings: Value) -> Value {
 pub(crate) fn read_settings(p: &Path) -> Result<Value, String> {
     match fs::read(p) {
         Ok(b) if b.iter().all(|c| c.is_ascii_whitespace()) => Ok(json!({})),
-        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{} is not valid JSON ({e}); not touching it", p.display())),
+        Ok(b) => serde_json::from_slice(state::without_bom(&b)).map_err(|e| format!("{} is not valid JSON ({e}); not touching it", p.display())),
         Err(_) => Ok(json!({})),
     }
 }
@@ -225,6 +225,8 @@ pub fn with_cursor_hooks(mut v: Value, exe: &str) -> Value {
         let mut h = json!({ "command": format!("{} hook cursor {arg}", launch(exe)) });
         if *before {
             h["failClosed"] = json!(true);
+            // seconds; Cursor's own limit is 60, which cuts the hook off just when a question has waited that long
+            h["timeout"] = json!(PRE_HOOK_TIMEOUT);
         }
         hooks.as_object_mut().unwrap().entry(*ev).or_insert_with(|| json!([])).as_array_mut().unwrap().push(h);
     }
@@ -272,14 +274,15 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
-/// A per-user logon task (no admin): starts `aineb-agent serve --background` when this user logs in, restarts it if
+/// A per-user logon task (no admin). The second trigger looks every minute whether the service still runs (a repetition
+/// on the logon trigger would begin only at the next login; `IgnoreNew` keeps it to one service). It starts `aineb-agent serve --background` when this user logs in, restarts it if
 /// it stops, never stops it on battery or after a time limit. `user` is DOMAIN\name.
 pub fn windows_task_xml(exe: &str, user: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Costorah agent (local AI agent guard)</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><Enabled>true</Enabled><UserId>{u}</UserId></LogonTrigger></Triggers>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{u}</UserId></LogonTrigger><TimeTrigger><Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition><StartBoundary>2024-01-01T00:00:00</StartBoundary><Enabled>true</Enabled></TimeTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{u}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -421,6 +424,7 @@ mod tests {
         assert_eq!(once, with_cursor_hooks(once.clone(), "/opt/aineb-agent"));
         assert_eq!(once["hooks"]["beforeShellExecution"][0]["command"], "/opt/aineb-agent hook cursor shell");
         assert_eq!(once["hooks"]["beforeShellExecution"][0]["failClosed"], true);
+        assert_eq!(once["hooks"]["beforeShellExecution"][0]["timeout"], PRE_HOOK_TIMEOUT);
         assert_eq!(once["hooks"]["afterFileEdit"][0]["command"], "./format.sh");
         assert_eq!(without_cursor_hooks(once), orig);
     }

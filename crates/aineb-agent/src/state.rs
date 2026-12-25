@@ -42,6 +42,11 @@ pub fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The bytes without a leading byte-order mark, which PowerShell and some Windows programs put before JSON.
+pub fn without_bom(b: &[u8]) -> &[u8] {
+    b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b)
+}
+
 /// Windows: `canonicalize` gives `\\?\C:\...` (a verbatim path), which hook settings, the logon task and people
 /// should see as `C:\...`. Elsewhere the path is returned as it is.
 pub fn plain_path(p: PathBuf) -> PathBuf {
