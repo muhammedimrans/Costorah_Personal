@@ -79,7 +79,9 @@ fn rules_and_check_from_the_terminal() {
     assert!(!run(h, &["rules", "add", "deny", "Bash", "("]).status.success(), "a bad pattern is refused");
     assert!(!run(h, &["rules", "remove", "2"]).status.success());
     assert!(run(h, &["rules", "remove", "1"]).status.success());
-    assert!(text(&run(h, &["check", "psql", "-h", "prod-db.example.com"])).contains("ALLOW"));
+    assert!(text(&run(h, &["check", "psql -h prod-db.example.com -c 'select 1'"])).contains("ALLOW"));
+    // left open, it would wait for commands nobody checks (typed.rs)
+    assert!(text(&run(h, &["check", "psql", "-h", "prod-db.example.com"])).contains("BLOCK"));
     assert!(!run(h, &["check"]).status.success());
 }
 

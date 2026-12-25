@@ -6,6 +6,7 @@ use crate::egress::{self, EgressFile, Seen};
 use crate::keys::{self, Key};
 use crate::policy::{self, Assessment, Protected, Verdict};
 use crate::rules::{self, Action, Rule};
+use crate::typed;
 use aineb_core::dlp;
 use aineb_core::taint::Effect;
 use serde_json::Value;
@@ -37,6 +38,15 @@ fn builtin(tool: &str, input: &Value, c: &Context) -> Assessment {
     let (tool, input) = shell.as_ref().map(|i| ("Bash", i)).unwrap_or((tool, input));
     if let Some((v, why)) = egress::check(c.egress, tool, input, a.outbound, c.seen) {
         a.raise(v, why);
+    }
+    if let Some(cmd) = input["command"].as_str().filter(|_| matches!(tool, "Bash" | "PowerShell")) {
+        // refused without a question: the agent has another way
+        if let Some(what) = typed::waits_for_commands(cmd, c.cwd) {
+            a.raise(Verdict::Deny, format!("starts {what} and leaves it waiting for commands, and Costorah cannot see what is typed into it. Give each command by itself instead (`bash -c`, `powershell -Command`, `python -c`, `psql -c`, `ssh HOST COMMAND`, or a script file)"));
+        }
+        if let Some(what) = c.seen.outside.then(|| typed::reaches_into(cmd, c.egress)).flatten() {
+            a.raise(Verdict::Ask, format!("reaches into another system with {what}, after this conversation read outside content"));
+        }
     }
     let only_here = || match input["command"].as_str() {
         Some(cmd) if matches!(tool, "Bash" | "PowerShell") => policy::sends_only_here(cmd),
