@@ -299,8 +299,9 @@ fn cp45_a_busy_service_drops_no_call() {
         .spawn()
         .unwrap();
     let open = || std::net::TcpStream::connect(("127.0.0.1", port));
+    // the very first start listens a moment before it has made its keys
     for _ in 0..200 {
-        if open().is_ok() {
+        if h.join("s/token").exists() && open().is_ok() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
