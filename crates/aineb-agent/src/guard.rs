@@ -153,7 +153,7 @@ impl Files {
     }
     fn watched(&self) -> Vec<&PathBuf> {
         let a = &self.agents;
-        let mut v = vec![&self.claude_settings, &self.cursor_hooks, &a.codex_hooks, &a.codex_config, &a.gemini_settings, &a.opencode_plugin, &a.opencode_config];
+        let mut v = vec![&self.claude_settings, &self.cursor_hooks, &a.codex_hooks, &a.codex_config, &a.gemini_settings, &a.opencode_plugin, &a.opencode_plugin_v2, &a.opencode_config];
         v.extend(self.mcp.iter());
         v
     }

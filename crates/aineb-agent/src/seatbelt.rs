@@ -75,6 +75,7 @@ pub const PROTECTED_HOME_FILES: &[&str] = &[
     ".codex/config.toml",
     ".gemini/settings.json",
     ".config/opencode/plugins/costorah.js",
+    ".config/opencode/plugins/costorah-v2.js",
     ".config/opencode/opencode.json",
 ];
 

@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 const BIN: &str = env!("CARGO_BIN_EXE_aineb-agent");
 const CALL: &[u8] = br#"{"session_id":"s","tool_name":"Bash","tool_input":{"command":"git push --force"}}"#;
 
+/// Always refused, by the service and without it, and at once: on a computer where Costorah runs, these reach the real one.
+const REFUSED: &[u8] = br#"{"session_id":"s","tool_name":"Bash","tool_input":{"command":"aineb-agent kill --off"}}"#;
+
 /// What reached the stand-in service: each request's path and body.
 type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
@@ -81,18 +84,25 @@ fn cp18_the_environment_cannot_redirect_the_hooks() {
     let out = run(h, &["--state", planted.to_str().unwrap(), "hook", "claude-code", "pre"], &[], CALL);
     assert_eq!((out.as_str(), hits.load(Ordering::SeqCst)), ("", 1), "no objection, from the stand-in service");
 
-    let mut vars: Vec<Vec<(&str, &str)>> = vec![vec![("COSTORAH_HOME", "planted")], vec![("XDG_DATA_HOME", "planted")]];
-    if !cfg!(windows) {
-        vars.push(vec![("COSTORAH_SANDBOX", "1"), ("COSTORAH_SERVICE_ADDR", &addr)]);
+    // the usual folder below a planted home, for each system
+    for below in [".local/share/costorah", "Library/Application Support/Costorah", "AppData/Local/Costorah", "Costorah"] {
+        state(&planted.join(below), &addr);
     }
+    let at = planted.to_str().unwrap();
+    let vars: Vec<Vec<(&str, &str)>> = vec![
+        vec![("COSTORAH_HOME", "planted")],
+        vec![("XDG_DATA_HOME", "planted")],
+        vec![("HOME", at), ("USERPROFILE", at), ("LOCALAPPDATA", at)],
+        vec![("COSTORAH_SANDBOX", "1"), ("COSTORAH_SERVICE_ADDR", &addr)],
+    ];
     for env in &vars {
         for agent in ["claude-code", "codex", "gemini", "opencode"] {
-            let call: &[u8] = if agent == "opencode" { br#"{"session_id":"s","tool":"bash","args":{"command":"git push --force"}}"# } else { CALL };
+            let call: &[u8] = if agent == "opencode" { br#"{"session_id":"s","tool":"bash","args":{"command":"aineb-agent kill --off"}}"# } else { REFUSED };
             let out = run(h, &["hook", agent, "pre"], env, call);
-            assert!(out.contains("Costorah is not running"), "{agent} {env:?}: {out}");
+            assert!(out.contains("Costorah"), "{agent} {env:?}: {out}");
         }
-        let out = run(h, &["hook", "cursor", "shell"], env, br#"{"conversation_id":"c","command":"git push --force"}"#);
-        assert!(out.contains("Costorah is not running"), "cursor {env:?}: {out}");
+        let out = run(h, &["hook", "cursor", "shell"], env, br#"{"conversation_id":"c","command":"aineb-agent kill --off"}"#);
+        assert!(out.contains("Costorah"), "cursor {env:?}: {out}");
         run(h, &["mcp", "run", "--name", "x", "--", BIN, "--version"], env, b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"a\",\"arguments\":{}}}\n");
     }
     assert_eq!(hits.load(Ordering::SeqCst), 1, "nothing else reached the stand-in service");
@@ -126,9 +136,10 @@ fn cp18_the_installer_names_a_moved_state_folder() {
     run(h, &["mcp", "unwrap"], &env, b"");
     let t = std::fs::read_to_string(h.join(".claude.json")).unwrap();
     assert!(!t.contains("--state") && t.contains("files-mcp"), "{t}");
-    // in the usual place nothing is added
+    // a home folder that only a variable names: the hooks would not look there, so the command says where
     run(h, &["install", "claude-code"], &[("COSTORAH_KEYSTORE", "file")], b"");
-    assert!(!std::fs::read_to_string(h.join(".claude/settings.json")).unwrap().contains("--state"));
+    let t = std::fs::read_to_string(h.join(".claude/settings.json")).unwrap();
+    assert!(t.contains("--state") && !t.contains("my state"), "{t}");
 }
 
 /// The agents that decide "go on" from the hook's answer, with the hook that runs before a shell command and the one
@@ -231,7 +242,7 @@ fn cp45_without_the_service_blocks_and_the_kill_switch_hold() {
     let st = h.join("s");
     state(&st, "127.0.0.1:1"); // nothing listens there
     let hook = |agent: &str, event: &str, input: &str| run(h, &["--state", st.to_str().unwrap(), "hook", agent, event], &[], input.as_bytes());
-    let asks = |agent: &str| ["claude-code", "cursor"].contains(&agent);
+    let asks = |agent: &str| agent == "claude-code"; // Cursor's "ask" is not one when it runs without asking
 
     for (agent, pre, c) in before("git status") {
         let out = hook(agent, pre, &c);
@@ -261,7 +272,10 @@ fn cp45_without_the_service_blocks_and_the_kill_switch_hold() {
     }
     let out = hook("claude-code", "pre", "not JSON");
     assert!(out.contains("kill switch is on"), "{out}");
+    // an agent whose hook does not run cannot undo the stop: without a terminal the command refuses
     run(h, &["kill", "--off"], &env, b"");
+    assert!(hook("claude-code", "pre", &before("git status").pop().unwrap().2).contains("kill switch is on"));
+    std::fs::remove_file(st.join("killswitch")).unwrap();
     assert!(hook("claude-code", "pre", &before("git status").pop().unwrap().2).contains(r#""ask""#));
 }
 
@@ -299,4 +313,35 @@ fn cp45_a_busy_service_drops_no_call() {
     let _ = svc.kill();
     let _ = svc.wait();
     assert_eq!((n, out.as_str()), (100, ""));
+}
+
+/// A server that stops by itself ends the proxy too, so the agent does not wait for an answer that never comes.
+#[test]
+fn the_mcp_proxy_ends_with_its_server() {
+    let d = tempfile::tempdir().unwrap();
+    let st = d.path().join("s");
+    state(&st, "127.0.0.1:1");
+    let mut c = Command::new(BIN);
+    c.arg("--state").arg(&st).args(["mcp", "run", "--name", "x", "--"]);
+    if cfg!(windows) {
+        c.args(["cmd.exe", "/d", "/c", "exit 3"]);
+    } else {
+        c.args(["sh", "-c", "exit 3"]);
+    }
+    let mut p = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    // the agent keeps its end open
+    let open = p.stdin.take().unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let code = loop {
+        if let Some(s) = p.try_wait().unwrap() {
+            break s.code();
+        }
+        if std::time::Instant::now() > end {
+            let _ = p.kill();
+            panic!("the proxy outlived its server");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    drop(open);
+    assert_eq!(code, Some(3));
 }

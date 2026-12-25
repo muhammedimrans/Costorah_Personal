@@ -125,6 +125,18 @@ pub fn enable(exe: &str, out: &mut dyn Write) -> Result<(), String> {
     }
 }
 
+/// Windows, from a terminal without administrator rights: Windows shows its own question and, after a yes there, this
+/// program saves the hooks as administrator.
+pub fn enable_elevated(exe: &str) -> Result<(), String> {
+    let script = format!("$p = Start-Process -FilePath '{}' -ArgumentList 'managed-hooks','enable' -Verb RunAs -Wait -PassThru; exit $p.ExitCode", exe.replace('\'', "''"));
+    let done = std::process::Command::new("powershell.exe").args(["-NoLogo", "-NoProfile", "-Command", &script]).stderr(std::process::Stdio::null()).status().map_err(|e| e.to_string())?;
+    match state(exe) {
+        State::Good => Ok(()),
+        _ if !done.success() => Err("Windows' question was answered with no, or it could not be shown".into()),
+        s => Err(format!("{} is not as it should be ({s:?})", path().display())),
+    }
+}
+
 /// Ok(false) when there was nothing to remove.
 pub fn disable(out: &mut dyn Write) -> Result<bool, String> {
     let p = path();

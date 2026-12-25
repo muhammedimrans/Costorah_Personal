@@ -60,10 +60,52 @@ pub fn plain_path(p: PathBuf) -> PathBuf {
 static FIXED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Called first by the programs an AI agent starts (the hooks, the MCP proxy). A project's own settings can set
-/// environment variables for them, so where Costorah keeps its state must not come from `COSTORAH_HOME` or
-/// `XDG_DATA_HOME`: it is the folder the installer wrote into the command (`--state DIR`), or the usual one.
+/// environment variables for them, so where Costorah keeps its state must come from no variable at all, neither
+/// `COSTORAH_HOME` and `XDG_DATA_HOME` nor `HOME` and `LOCALAPPDATA`: with any of them a repository could name a folder
+/// of its own, with the address of a false Costorah that allows everything. It is the folder the installer wrote into
+/// the command (`--state DIR`), or the usual one of the account this program runs as.
 pub fn for_agents(dir: Option<&str>) {
-    let _ = FIXED.set(dir.map(PathBuf::from).unwrap_or_else(usual_dir));
+    let _ = FIXED.set(dir.map(PathBuf::from).unwrap_or_else(account_dir));
+}
+
+/// The usual folder as the operating system's account database has it, whatever the environment says.
+fn account_dir() -> PathBuf {
+    match account_base() {
+        Some(b) if cfg!(windows) => b.join("Costorah"),
+        Some(b) if cfg!(target_os = "macos") => b.join("Library/Application Support/Costorah"),
+        Some(b) => b.join(".local/share/costorah"),
+        // no entry for this account (some containers): the environment is all there is
+        None => outside_container(usual_dir().parent().unwrap_or(Path::new("."))).join(if cfg!(windows) || cfg!(target_os = "macos") { "Costorah" } else { "costorah" }),
+    }
+}
+
+/// Unix: the account's home folder. Windows: its AppData\Local.
+fn account_base() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return crate::winsec::local_app_data();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut buf = vec![0u8; 16 * 1024];
+        let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        let r = unsafe { libc::getpwuid_r(libc::geteuid(), &mut pw, buf.as_mut_ptr().cast(), buf.len(), &mut found) };
+        if r != 0 || found.is_null() || pw.pw_dir.is_null() {
+            return None;
+        }
+        let dir = unsafe { std::ffi::CStr::from_ptr(pw.pw_dir) }.to_bytes();
+        (dir.len() > 1 && dir[0] == b'/').then(|| PathBuf::from(std::ffi::OsStr::from_bytes(dir)))
+    }
+}
+
+/// In the Windows hard lock the system names the container's own folder, `...\AppData\Local\Packages\NAME\AC`;
+/// Costorah's is the one next to `Packages`.
+fn outside_container(p: &Path) -> PathBuf {
+    let is = |x: &Path, n: &str| x.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n));
+    match (p.parent(), p.parent().and_then(Path::parent)) {
+        (Some(_), Some(packages)) if is(p, "AC") && is(packages, "Packages") => packages.parent().unwrap_or(p).to_path_buf(),
+        _ => p.to_path_buf(),
+    }
 }
 
 pub fn state_dir() -> PathBuf {
@@ -79,10 +121,10 @@ pub fn state_dir() -> PathBuf {
     }
 }
 
-/// The state folder when it is not the usual one, for the commands the installer writes.
+/// The state folder when it is not the one the hooks find by themselves, for the commands the installer writes.
 pub fn moved() -> Option<String> {
     let d = state_dir();
-    (d != usual_dir()).then(|| plain_path(std::path::absolute(&d).unwrap_or(d)).to_string_lossy().into_owned())
+    (d != account_dir()).then(|| plain_path(std::path::absolute(&d).unwrap_or(d)).to_string_lossy().into_owned())
 }
 
 fn usual_dir() -> PathBuf {
@@ -348,6 +390,7 @@ impl Config {
     /// the defaults apply and tool calls are refused while the service is down.
     pub fn load_noted(dir: &Path) -> (Config, Option<String>) {
         let parse = |t: &str| serde_json::from_str::<Config>(t).map_err(|e| e.to_string());
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let (mut c, problem) = match read_kept(&dir.join("config.json"), |t| parse(t).map(|_| ())) {
             Kept::Missing => (Config::default(), None),
             Kept::Good(t) => (parse(&t).unwrap_or_default(), None),
@@ -355,8 +398,9 @@ impl Config {
             Kept::Lost(e) => (Config { fail_mode: FailMode::Deny, ..Config::default() }, Some(format!("your settings file is damaged and there is no good copy, so the standard settings are used ({e})"))),
         };
         // inside the Windows hard lock the box reaches the service only through its proxy (aineb-run sets this).
-        // Only there: a project's settings can set these variables too
-        if cfg!(windows) && std::env::var_os("COSTORAH_SANDBOX").is_some() {
+        // A project's settings can set these variables too, so Windows itself has to say that this is a container
+        #[cfg(windows)]
+        if crate::winsec::in_container() {
             if let Some(a) = std::env::var("COSTORAH_SERVICE_ADDR").ok().filter(|a| a.parse::<std::net::SocketAddr>().map(|s| s.ip().is_loopback()).unwrap_or(false)) {
                 c.listen = a;
             }
@@ -398,4 +442,18 @@ fn write_private_empty(p: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     o.open(p).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_containers_folder_leads_to_the_real_one() {
+        let j = |v: &[&str]| v.iter().collect::<PathBuf>();
+        assert_eq!(outside_container(&j(&["u", "Local", "Packages", "sandbox.{1}", "AC"])), j(&["u", "Local"]));
+        for same in [j(&["u", "Local"]), j(&["u", "Local", "Packages", "x"]), j(&["u", "Other", "x", "AC"])] {
+            assert_eq!(outside_container(&same), same);
+        }
+    }
 }

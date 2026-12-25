@@ -15,7 +15,7 @@ pub const CHILD_GUARD_APPS: &[&str] = &["/Cursor.app/", "/Claude.app/"];
 /// A node process is guarded when an argument contains one of these.
 pub const GUARDED_NODE_ARGS: &[&str] = &["@anthropic-ai/claude-code", "claude-code/cli"];
 /// Protected in any folder.
-pub const PROTECTED_SUFFIXES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json", ".codex/hooks.json", ".config/opencode/plugins/costorah.js"];
+pub const PROTECTED_SUFFIXES: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".cursor/hooks.json", ".cursor/mcp.json", ".mcp.json", ".codex/hooks.json", ".config/opencode/plugins/costorah.js", ".config/opencode/plugins/costorah-v2.js"];
 /// Protected in each home ("~/") or absolute.
 pub const PROTECTED_PREFIXES: &[&str] = &[
     "~/Library/Application Support/Costorah",

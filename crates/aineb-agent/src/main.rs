@@ -13,6 +13,7 @@ mod hardlock;
 mod guard;
 mod history;
 mod hook;
+mod inside;
 mod install;
 mod judge;
 mod keystore;
@@ -119,6 +120,23 @@ State lives in ~/Library/Application Support/Costorah (macOS) or ~/.local/share/
 fn die(msg: &str) -> ! {
     eprintln!("aineb-agent: {msg}");
     std::process::exit(1)
+}
+
+/// Some steps are only for the person: an agent whose hook does not run could otherwise undo the emergency stop with one
+/// command. Asks for a number that is shown on this terminal; without a terminal the dashboard is the place.
+fn person_at_terminal(what: &str) -> Result<(), String> {
+    use std::io::IsTerminal;
+    let no = format!("only you can {what}: do it on the dashboard (`aineb-agent dashboard`), or run this in your own terminal window");
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Err(no);
+    }
+    let mut b = [0u8; 2];
+    rand::RngCore::fill_bytes(&mut rand::TryRngCore::unwrap_err(rand::rngs::OsRng), &mut b);
+    let code = 1000 + u16::from_le_bytes(b) % 9000;
+    eprint!("To {what}, type {code} and press Enter: ");
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+    if line.trim() == code.to_string() { Ok(()) } else { Err(format!("that is not {code}; nothing was changed")) }
 }
 
 fn exe() -> String {
@@ -553,6 +571,9 @@ fn main() {
         },
         ["kill"] | ["kill", "--on"] | ["kill", "--off"] => {
             let on = a.get(1) != Some(&"--off");
+            if !on {
+                person_at_terminal("turn the kill switch off").unwrap_or_else(|e| die(&e));
+            }
             let body = format!("{{\"on\":{on}}}");
             match call("POST", "/v1/kill", body.as_bytes()) {
                 Ok(v) => {
@@ -1355,9 +1376,9 @@ mod tests {
         assert_eq!(v["session_id"], "c1");
         let (_, m) = hook::cursor_normalize("mcp", &json!({ "conversation_id": "c1", "tool_name": "send_email", "mcp_server_name": "gmail", "tool_input": {} })).unwrap();
         assert_eq!(m["tool_name"], "mcp__gmail__send_email");
-        assert_eq!(hook::cursor_output("read", "ask", "why")["permission"], "deny");
-        assert_eq!(hook::cursor_output("shell", "none", "")["permission"], "allow");
-        assert_eq!(hook::cursor_output("shell", "deny", "no")["agent_message"], "no");
+        assert_eq!(hook::cursor_output("ask", "why")["permission"], "deny");
+        assert_eq!(hook::cursor_output("none", "")["permission"], "allow");
+        assert_eq!(hook::cursor_output("deny", "no")["agent_message"], "no");
         let d = tempfile::tempdir().unwrap();
         let s = svc(d.path());
         assert!(matches!(s.pre_tool_use("cursor", &v), service::Answer::Deny(_)));

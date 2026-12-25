@@ -414,7 +414,7 @@ fn new_ctx(server: &str) -> (Arc<Ctx>, Arc<PinStore>) {
 }
 
 /// Relay messages between the agent (stdin/stdout) and the server until the agent closes stdin.
-fn relay(ctx: Arc<Ctx>, pins: Arc<PinStore>, mut up: Box<dyn Upstream>, from_server: Receiver<String>) -> std::thread::JoinHandle<()> {
+fn relay(ctx: Arc<Ctx>, pins: Arc<PinStore>, mut up: Box<dyn Upstream>, from_server: Receiver<String>, ended: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let pending: Arc<Pending> = Arc::new(Mutex::new(HashMap::new()));
 
@@ -429,6 +429,7 @@ fn relay(ctx: Arc<Ctx>, pins: Arc<PinStore>, mut up: Box<dyn Upstream>, from_ser
             }
             let _ = o.flush();
         }
+        ended();
     });
     // client -> server
     for line in std::io::stdin().lock().lines() {
@@ -489,10 +490,12 @@ pub fn run(server: &str, cmd: &str, args: &[String]) -> i32 {
             }
         }
     });
-    let t = relay(ctx, pins, Box::new(StdioUp(child_in)), rx);
-    // stdin closed: the StdioUp (and the child's stdin) was dropped inside relay; wait for the server to finish
+    // The server's output ends when it does: when the agent closed stdin (the StdioUp, and with it the server's stdin, is
+    // dropped inside relay), or when it stopped by itself. Then the proxy ends as well, so that the agent sees it, as
+    // it would without Costorah, and does not wait for an answer that never comes.
+    let t = relay(ctx, pins, Box::new(StdioUp(child_in)), rx, move || std::process::exit(child.wait().ok().and_then(|s| s.code()).unwrap_or(0)));
     let _ = t.join();
-    child.wait().ok().and_then(|s| s.code()).unwrap_or(0)
+    0
 }
 
 // ---------------------------------------------------------------- remote servers (Streamable HTTP, HTTP+SSE)
@@ -721,7 +724,7 @@ pub fn run_remote(server: &str, url: &str, transport: Transport) -> i32 {
             return 1;
         }
     }
-    let t = relay(ctx, pins, Box::new(up), rx);
+    let t = relay(ctx, pins, Box::new(up), rx, || ());
     drop(t); // the agent closed stdin: stop, even if an event stream is still open
     0
 }
