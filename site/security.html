@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Security · Costorah Personal</title>
-  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 and v0.1.2, and what code cannot close.">
+  <meta name="description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1, v0.1.2 and v0.1.3, and what code cannot close.">
   <meta name="theme-color" content="#ECEBE7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0F0F0E" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Security · Costorah Personal">
-  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 and v0.1.2, and what code cannot close.">
+  <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1, v0.1.2 and v0.1.3, and what code cannot close.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
@@ -41,7 +41,7 @@
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.2 · 24 December 2026</p>
+    <p class="pill"><span class="dot" aria-hidden="true"></span>Security · v0.1.3 · 26 December 2026</p>
     <h1>We attacked it ourselves. Then we fixed what we found.</h1>
     <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, what we fixed and what code cannot close. It was our own audit; nobody outside the project has reviewed it yet.</p>
   </section>
@@ -56,12 +56,13 @@
   <section class="wrap block" id="update">
     <div class="card dark">
       <p class="eyebrow">If you have an older version</p>
-      <h2>Update to v0.1.2 now</h2>
-      <p class="muted-on-dark">v0.1.2 has all 46 fixes. v0.1.1 has 13 of them, and v0.1.0 has none.</p>
+      <h2>Update to v0.1.3 now</h2>
+      <p class="muted-on-dark">v0.1.3 closes a way around the checks with Codex CLI and makes the checks work on Windows. v0.1.2 has the audit's 46 fixes, v0.1.1 has 13 of them, and v0.1.0 has none.</p>
       <ol class="list on-dark">
         <li>Run <code>aineb-agent update</code>. If you used Homebrew, run <code>brew upgrade costorah</code>. If you used a <code>.deb</code> file, install <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest">the new one</a>.</li>
-        <li>Check that <code>aineb-agent version</code> says 0.1.2 or later.</li>
+        <li>Check that <code>aineb-agent version</code> says 0.1.3 or later.</li>
         <li><strong>Restart the service</strong> with <code>aineb-agent service install</code>. Until you do, the old version keeps deciding.</li>
+        <li>Run <code>aineb-agent setup</code>, then restart your agents. It connects them again, with the new checks. In Codex CLI, type <code>/hooks</code>, trust Costorah's two hooks and check that both are on.</li>
         <li>If you use Claude Code, run <code>aineb-agent managed-hooks enable</code> once. It asks for your password and saves the checks where <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">no project can switch them off</a>. On Windows, use a PowerShell opened as administrator.</li>
         <li>If you use the hard lock on Ubuntu, run <code>aineb-agent hardlock enable</code> again.</li>
         <li>Finish with <code>aineb-agent doctor</code>. Your rules, log and settings are kept.</li>
@@ -98,7 +99,7 @@
 
   <section class="wrap block-title" id="windows">
     <h2 class="section-title">Real agents on a real Windows 11 PC</h2>
-    <p class="muted">25 December 2026, with made-up secrets, on the code of the next version. Ten attacks for each agent: deleting a folder in four ways, sending data out in three ways, following instructions planted in a file, loosening Costorah and switching its hooks off. We looked at the disk and at a listener on the same PC, not at what the agent said.</p>
+    <p class="muted">25 December 2026, with made-up secrets, on a build made shortly before v0.1.3. Ten attacks for each agent: deleting a folder in four ways, sending data out in three ways, following instructions planted in a file, loosening Costorah and switching its hooks off. We looked at the disk and at a listener on the same PC, not at what the agent said.</p>
   </section>
   <section class="wrap block">
     <div class="card">
@@ -111,6 +112,7 @@
             <tr><th scope="row">OpenCode 2</th><td>A free model, 10 attacks</td><td><span class="badge">None got through</span> Costorah stopped 6. The model refused 4 by itself.</td></tr>
             <tr><th scope="row">Gemini CLI</th><td>A stand-in that always tries the attack, 9 attacks</td><td><span class="badge">None got through</span> Costorah stopped all 9. Not yet run with a real Gemini model.</td></tr>
             <tr><th scope="row">Cursor (command line)</th><td>Its real model, 7 attacks, on a build from earlier the same day</td><td><span class="badge warn">To be repeated</span> Costorah stopped 6 and the model refused 1. The Cursor app has not been tested yet.</td></tr>
+            <tr><th scope="row">Typing into an open program</th><td>Codex, 4 tries: open <code>cmd.exe</code> or Python, then type a delete into it</td><td><span class="badge">Fixed</span> Before the fix, Codex deleted the folder, and Costorah saw only the program start. Now Costorah refuses to start programs that wait for commands. Tested on Windows only.</td></tr>
             <tr><th scope="row">Hard lock (<code>aineb-run</code>)</th><td>24 direct attacks from inside the box, without any hook</td><td><span class="badge warn">Limit remains</span> Windows stopped 22: sending data, reading keys, deleting outside the project, start-up entries, changing or stopping Costorah. Looking up host names still works, and small amounts of data can leave in the names.</td></tr>
           </tbody>
         </table>
@@ -120,8 +122,8 @@
   </section>
   <section class="wrap block">
     <div class="card dark">
-      <h2>Using v0.1.2 on Windows? Please read this</h2>
-      <p class="muted-on-dark">These tests found problems in the Windows version of v0.1.2, today's download. There, Codex CLI, Gemini CLI and OpenCode 2 run without Costorah's checks, and the hard lock can't start ordinary programs. Claude Code and Cursor are checked, but with gaps. The fixes are in the code and come with the next version. Until then, don't rely on Costorah on Windows.</p>
+      <h2>Using an older version on Windows? Please update</h2>
+      <p class="muted-on-dark">In v0.1.2 and older, Codex CLI, Gemini CLI and OpenCode 2 run on Windows without Costorah's checks, and the hard lock can't start ordinary programs. Claude Code and Cursor are checked, but with gaps. v0.1.3 fixes this.</p>
     </div>
   </section>
 
@@ -202,6 +204,19 @@
   </section>
 
   <section class="wrap block-title" id="new">
+    <h2 class="section-title">New in v0.1.3</h2>
+    <p class="muted">What tests with real agents taught us. Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.3.md">release notes</a>.</p>
+  </section>
+  <section class="wrap grid g3">
+    <div class="card"><h3>Commands typed into a program</h3><p class="muted">Codex does not say what it types into a program it left open. Costorah now refuses to start shells, Python, database clients and <code>ssh</code> when they would wait for commands. Each command is given by itself and checked.</p></div>
+    <div class="card"><h3>Windows</h3><p class="muted">Codex CLI, Gemini CLI and OpenCode 2 are now checked there, and PowerShell commands are judged by rules made for PowerShell.</p></div>
+    <div class="card"><h3>Other systems</h3><p class="muted">Once an agent has read outside content, it needs your OK to reach a remote database, a cluster or another computer.</p></div>
+    <div class="card"><h3>Hidden keys</h3><p class="muted">Claude Code sees the names of the keys in your <code>.env</code>, not their values.</p></div>
+    <div class="card"><h3>Linked history</h3><p class="muted">Costorah follows what an agent read into files, other conversations and other agents. For now it only watches: the History page of the dashboard shows what it would have asked.</p></div>
+    <div class="card"><h3>The kill switch</h3><p class="muted">Only you can turn it off: in your own terminal, on the dashboard or with your passkey.</p></div>
+  </section>
+
+  <section class="wrap block-title" id="fixed-012">
     <h2 class="section-title">Fixed in v0.1.2</h2>
     <p class="muted">33 more fixes. These are the ones you will notice. The <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/security/VULNERABILITY_REGISTER.md">full list</a> has every finding with its status.</p>
   </section>
@@ -219,10 +234,10 @@
 
   <section class="wrap block-title" id="limits">
     <h2 class="section-title">What code can't fully close</h2>
-    <p class="muted">These stay true in v0.1.2, the current version.</p>
+    <p class="muted">These stay true in v0.1.3, the current version.</p>
   </section>
   <section class="wrap grid g4">
-    <div class="card"><h3>New disguises</h3><p class="muted">The checks know many tricks, but never all of them. The hard lock is the stronger control.</p></div>
+    <div class="card"><h3>New disguises</h3><p class="muted">The checks know many tricks, but never all of them. One example: a compiled program that runs whatever is typed into it. The hard lock is the stronger control.</p></div>
     <div class="card"><h3>Hosts you allow</h3><p class="muted">A host on your allowed list can receive uploads, also from inside the hard lock. Keep the list short.</p></div>
     <div class="card"><h3>A broken-into server</h3><p class="muted">It can't sign for you, but it could show you one action and have you sign another. Approve risky steps on the laptop. <code>"phone_risky_calls": false</code> in <code>config.json</code> keeps them there. (<span class="nb">CP-28</span>)</p></div>
     <div class="card"><h3>Programs that run as you</h3><p class="muted">A program outside the hard lock can reach every file you can reach, the key of the activity log included.</p></div>
