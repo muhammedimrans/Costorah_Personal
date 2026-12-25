@@ -15,6 +15,8 @@ pub enum Mode {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Effect {
     Read,
+    /// PERSONAL: changes something on this computer and sends nothing by itself (an edit, `ls`, a local build)
+    WriteLocal,
     WriteReversible,
     WriteIrreversible,
     Money,
@@ -60,9 +62,9 @@ impl Session {
         match (self.mode, effect) {
             (Closed, _) => Deny,
             (Quarantine, _) => Sink,
-            (Narrow, Read | WriteReversible) => Allow,
+            (Narrow, Read | WriteLocal | WriteReversible) => Allow,
             (Narrow, _) => Deny,
-            (Open, Read) => Allow,
+            (Open, Read | WriteLocal) => Allow,
             // lethal trifecta: untrusted input + sensitive data + outbound effect
             (Open, WriteReversible) if self.untrusted_seen && self.sensitive_seen => StepUp,
             (Open, WriteIrreversible | Money) if self.untrusted_seen => StepUp,

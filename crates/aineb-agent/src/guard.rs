@@ -217,8 +217,10 @@ pub fn has_claude_hooks(v: &Value) -> bool {
 }
 
 /// Our PreToolUse hook is given enough time for the longest wait (older installs had 60 s, less than a 60 s wait
-/// plus the round trips).
+/// plus the round trips), and the one for failed calls is there (since v0.1.3).
 pub fn claude_hooks_current(v: &Value) -> bool {
+    let failed = v["hooks"]["PostToolUseFailure"].as_array().is_some_and(|a| a.iter().any(|h| h["hooks"].as_array().is_some_and(|x| x.iter().any(|x| crate::install::hook_line(x).ends_with(" hook claude-code post")))));
+    failed &&
     v["hooks"]["PreToolUse"].as_array().map(|a| {
         a.iter().flat_map(|h| h["hooks"].as_array().cloned().unwrap_or_default()).any(|x| {
             let line = crate::install::hook_line(&x);

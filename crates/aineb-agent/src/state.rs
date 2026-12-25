@@ -353,6 +353,8 @@ pub struct Config {
     pub auto_allow: bool,
     /// treat output of every MCP tool as untrusted (may carry prompt injection). Default true.
     pub mcp_untrusted: bool,
+    /// show agents the names of keys and passwords, not their values, where the agent allows it (Claude Code). Default true.
+    pub hide_keys: bool,
     /// what an agent read follows it into other conversations, agents and files (history.rs): "watch" (default: only
     /// write to the log what would have been asked because of it), "on" (ask) or "off"
     pub history: crate::history::Mode,
@@ -382,7 +384,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, hide_keys: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into() }
     }
 }
 

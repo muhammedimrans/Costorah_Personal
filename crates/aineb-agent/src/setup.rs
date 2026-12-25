@@ -319,7 +319,7 @@ pub fn check(dir: &Path, tool: &str, text: &str) -> Checked {
     let protected = Protected { state_dir: dir.to_string_lossy().into_owned() };
     let (user_rules, _) = rules::RuleFile::new(dir).current();
     let (web_rules, _) = rules::RuleFile::at(dir.join("cloud-rules.json"), "web rule").current();
-    let c = judge::Context { protected: &protected, egress: &egress::load(dir), seen: egress::Seen::default(), user: &user_rules, web: &web_rules, cwd: "" };
+    let c = judge::Context { protected: &protected, egress: &egress::load(dir), seen: egress::Seen::default(), user: &user_rules, web: &web_rules, cwd: "", keys: &[] };
     let judge::Judged { mut a, allowed_by, .. } = judge::judge(tool, &input, &c);
     if let (Some(r), Verdict::Allow) = (allowed_by, a.verdict) {
         a.reasons = vec![format!("allowed by {r}")];

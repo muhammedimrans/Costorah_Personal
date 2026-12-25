@@ -119,7 +119,7 @@ fn claude_hook(exe: &str, ev: &str, windows: bool) -> Value {
 
 fn strip(settings: &mut Value) {
     if let Some(hooks) = settings.get_mut("hooks").and_then(|v| v.as_object_mut()) {
-        for ev in ["PreToolUse", "PostToolUse"] {
+        for ev in ["PreToolUse", "PostToolUse", "PostToolUseFailure"] {
             if let Some(arr) = hooks.get_mut(ev).and_then(|v| v.as_array_mut()) {
                 arr.retain(|h| !ours(h));
             }
@@ -150,7 +150,10 @@ pub fn with_hooks_for(mut settings: Value, exe: &str, windows: bool) -> Value {
     let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
     // no "matcher": the hook runs for every tool (Bash, PowerShell, MCP tools, ...)
     hooks.as_object_mut().unwrap().entry("PreToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [pre] }));
-    hooks.as_object_mut().unwrap().entry("PostToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [post] }));
+    // a command that fails has shown its output all the same
+    for ev in ["PostToolUse", "PostToolUseFailure"] {
+        hooks.as_object_mut().unwrap().entry(ev).or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [post] }));
+    }
     settings
 }
 
