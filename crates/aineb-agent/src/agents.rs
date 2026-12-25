@@ -194,7 +194,8 @@ pub fn gemini_hooks_current(v: &Value) -> bool {
 /// Codex's `[features]` switch that turns every hook off (`hooks = false`, or the older `codex_hooks = false`).
 pub fn codex_hooks_switched_off(config_toml: &str) -> bool {
     let Ok(doc) = config_toml.parse::<toml_edit::DocumentMut>() else { return false };
-    let f = &doc["features"];
+    // `doc["features"]` would panic when the table is missing, and most people have none
+    let Some(f) = doc.get("features") else { return false };
     ["hooks", "codex_hooks"].iter().any(|k| f.get(k).and_then(|x| x.as_bool()) == Some(false))
 }
 
@@ -962,6 +963,11 @@ mod tests {
         assert!(codex_hooks_switched_off("[features]\ncodex_hooks = false\n"));
         assert!(!codex_hooks_switched_off("[features]\nhooks = true\n"));
         assert!(!codex_hooks_switched_off("not toml ["));
+        // most people have no [features] table, or no settings at all; setup and doctor must not crash on that
+        assert!(!codex_hooks_switched_off(""));
+        assert!(!codex_hooks_switched_off("model = \"o4\"\n[plugins.\"pdf@x\"]\nenabled = true\n"));
+        assert!(!codex_hooks_switched_off("features = \"none\"\n"));
+        assert!(codex_hooks_switched_off("features = { hooks = false }\n"));
         assert!(gemini_hooks_switched_off(&json!({ "hooksConfig": { "disabled": ["costorah-check"] } })));
         assert!(gemini_hooks_switched_off(&json!({ "hooksConfig": { "enabled": false } })));
         assert!(!gemini_hooks_switched_off(&json!({ "hooksConfig": { "disabled": ["lint"] } })));
