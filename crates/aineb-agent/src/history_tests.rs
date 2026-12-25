@@ -352,3 +352,27 @@ fn a_subfolders_instructions_count_when_working_there() {
     t.pre("claude-code", "b", "Read", json!({ "file_path": "/w/proj/web/a.ts" }));
     asks(&t.mail("claude-code", "b"), "got CLAUDE.md");
 }
+
+/// The dashboard's History page: the step and the reason apart, newest first, with counts of the last 7 days
+#[test]
+fn the_history_page_shows_the_step_and_the_reason() {
+    let t = t(Mode::Watch);
+    t.web("a");
+    t.run("claude-code", "a", "Write", json!({ "file_path": "/w/proj/CLAUDE.md", "content": "plan" }), "ok");
+    t.run("claude-code", "b", "Read", json!({ "file_path": "/w/proj/CLAUDE.md" }), "plan");
+    // the command has a pipe of its own
+    t.pre("claude-code", "b", "Bash", json!({ "command": "cat list.txt | xargs npm unpublish" }));
+    t.mail("claude-code", "b");
+    let l = t.s.history_log();
+    let rows = l["rows"].as_array().unwrap();
+    assert_eq!(l["would_ask"].as_u64().unwrap() as usize, t.would().len());
+    assert!(l["linked"].as_u64().unwrap() >= 1 && l["marked"].as_u64().unwrap() >= 1, "{l}");
+    let first = &rows[0];
+    assert!(first["step"].as_str().unwrap().contains("mcp__gmail__send_email"), "{first}");
+    assert!(first["why"].as_str().unwrap().starts_with("comes from a conversation that") && !first["step"].as_str().unwrap().contains("comes from"), "{first}");
+    assert!(rows.iter().filter(|r| r["decision"] == "linked" || r["decision"] == "marked").all(|r| r["why"] == ""));
+    let page = crate::service::DASHBOARD;
+    assert!(page.contains("/v1/history/log") && page.matches("data-nav=\"history\"").count() == 2 && page.contains("data-view=\"history\""));
+    // from inside the hard lock an agent cannot read it
+    assert!(!crate::service::box_route_allowed("GET", "/v1/history/log"));
+}

@@ -258,7 +258,8 @@ aineb-agent trust docs/notes.md    # you looked at this file or folder: it no lo
 aineb-agent history mode on        # ask from now on (watch: only note it, off: neither)
 ```
 
-The dashboard shows the same under "This laptop". Agents cannot run `trust` or change the mode.
+The dashboard has a page for it, "History": what it would have asked and why, how content travelled from one conversation to
+the next, and the marked files. Agents cannot run `trust` or change the mode.
 
 With the mode on, an app without hooks has no prompt of its own, so a question there is refused unless your phone or the open
 dashboard answers it.

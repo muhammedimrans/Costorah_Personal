@@ -1298,6 +1298,22 @@ impl Service {
         Value::Array(lines[start..].iter().map(activity_row).collect())
     }
 
+    /// What linked history wrote to the log in the last 7 days, newest first, for the dashboard's History page: what it
+    /// would have asked, which conversations it linked and which instruction files changed. At most 200 records; the
+    /// counts are of all of them. A record says "step | why"; the page shows the two apart.
+    pub fn history_log(&self) -> Value {
+        let since = now().saturating_sub(7 * 86400);
+        let lines = auditstore::read_lines(&self.dir.join("audit.jsonl")).unwrap_or_default();
+        let of = |l: &&auditstore::Line| l.action == "history" && l.ts >= since && l.decision != "error";
+        let count = |d: &str| lines.iter().filter(of).filter(|l| l.decision == d).count();
+        let rows: Vec<Value> = lines.iter().rev().filter(of).take(200).map(|l| {
+            let detail = readable_detail(&l.action, &l.detail);
+            let (step, why) = detail.rsplit_once(" | ").filter(|_| l.decision.starts_with("would-")).unwrap_or((&detail, ""));
+            json!({ "seq": l.seq, "ts": l.ts, "session": l.actor, "decision": l.decision, "step": step, "why": why })
+        }).collect();
+        json!({ "would_ask": count("would-ask"), "would_deny": count("would-deny"), "linked": count("linked"), "marked": count("marked"), "rows": rows })
+    }
+
     pub(crate) fn route(&self, req: &Request) -> (u16, Value) {
         let tok = req.headers.iter().find(|(k, _)| k == "x-costorah-token").map(|(_, v)| v.as_str()).unwrap_or("");
         let path = req.target.split('?').next().unwrap_or("");
@@ -1380,6 +1396,7 @@ impl Service {
             },
             ("GET", "/v1/status") => (200, self.status()),
             ("GET", "/v1/history") => (200, self.history_json(None)),
+            ("GET", "/v1/history/log") => (200, self.history_log()),
             ("POST", "/v1/history/mode") | ("POST", "/v1/history/trust") => match body() {
                 Ok(v) => match if path.ends_with("/mode") { self.set_linked_mode(&v) } else { self.trust_files(&v) } {
                     Ok(r) => (200, r),
