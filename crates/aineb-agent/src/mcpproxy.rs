@@ -401,11 +401,25 @@ impl Upstream for StdioUp {
     }
 }
 
+/// The access token. On its very first start the service opens its port a moment before it has written the token: as long
+/// as something listens there, wait for it (at most 10 s). Without it, every call of this server would be refused until
+/// the agent starts the server again.
+fn once_ready(listen: &str, read: impl Fn() -> Option<String>) -> Option<String> {
+    for _ in 0..100 {
+        if let Some(t) = read() {
+            return Some(t);
+        }
+        std::net::TcpStream::connect_timeout(&listen.parse().ok()?, Duration::from_millis(500)).ok()?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    None
+}
+
 fn new_ctx(server: &str) -> (Arc<Ctx>, Arc<PinStore>) {
     let cfg = Config::load(&state::state_dir());
     let (pins, unreadable) = PinStore::open_or_refuse(pins_path());
     let pins = Arc::new(pins);
-    let ctx = Arc::new(Ctx { hidden: Mutex::new(Default::default()), server: server.to_string(), session: format!("{server}:{}", std::process::id()), since: crate::service::now(), cfg, token: read_token().ok(), client: Mutex::new(String::new()), away: false.into() });
+    let ctx = Arc::new(Ctx { hidden: Mutex::new(Default::default()), server: server.to_string(), session: format!("{server}:{}", std::process::id()), since: crate::service::now(), token: once_ready(&cfg.listen, || read_token().ok()), cfg, client: Mutex::new(String::new()), away: false.into() });
     if let Some(e) = unreadable {
         eprintln!("costorah: {e}; this server's tools are refused until it can be read");
         ctx.event("pins", "error", &format!("the list of trusted tool definitions cannot be read ({e}); this server's tools are hidden and refused until it is repaired or removed"));
@@ -926,6 +940,23 @@ pub fn rewrite_file_opts(p: &std::path::Path, exe: &str, wrap: bool, include_htt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waits_for_the_token_of_a_service_that_is_starting() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap().to_string();
+        let n = std::cell::Cell::new(0);
+        let third = || {
+            n.set(n.get() + 1);
+            (n.get() == 3).then(|| "t".to_string())
+        };
+        assert_eq!(once_ready(&at, third).as_deref(), Some("t"));
+        // nothing listens: no waiting
+        drop(l);
+        n.set(10);
+        assert_eq!(once_ready(&at, third), None);
+        assert_eq!(n.get(), 11);
+    }
 
     #[test]
     fn wrap_and_unwrap_round_trip() {
