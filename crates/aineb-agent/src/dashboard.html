@@ -188,6 +188,7 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol>
 </svg>
 <p id="toast" class="toast" role="status" aria-live="polite"></p>
@@ -202,6 +203,7 @@
       <p class="nav-section">Monitor</p>
       <a href="#/overview" data-nav="overview"><svg class="ic"><use href="#i-grid"/></svg><span>Overview</span><span class="badge" data-waiting-count hidden></span></a>
       <a href="#/activity" data-nav="activity"><svg class="ic"><use href="#i-list"/></svg><span>Activity</span><span class="badge" data-asked hidden></span></a>
+      <a href="#/history" data-nav="history"><svg class="ic"><use href="#i-link"/></svg><span>History</span></a>
       <p class="nav-section">Control</p>
       <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules</span></a>
       <a href="#/laptop" data-nav="laptop"><svg class="ic"><use href="#i-laptop"/></svg><span>This laptop</span></a>
@@ -228,6 +230,7 @@
     <nav class="tabs" aria-label="Sections">
       <a href="#/overview" data-nav="overview">Overview <span class="badge" data-waiting-count hidden></span></a>
       <a href="#/activity" data-nav="activity">Activity</a>
+      <a href="#/history" data-nav="history">History</a>
       <a href="#/rules" data-nav="rules">Rules</a>
       <a href="#/laptop" data-nav="laptop">This laptop</a>
     </nav>
@@ -380,6 +383,40 @@
       </section>
     </section>
 
+    <!-- ======================================================== history (history.rs) -->
+    <section class="view" data-view="history" hidden>
+      <div class="title">
+        <h1>History</h1>
+        <p>What an agent reads can steer it later. Costorah follows it: from a web page into a file, and into the next conversation or agent that opens that file.</p>
+      </div>
+      <div class="grid grid-2">
+        <section class="panel card">
+          <div class="card-head"><div><h2 data-history-title>…</h2></div></div>
+          <p data-history-mode></p>
+          <div class="dl-row"><button type="button" class="btn btn-go" id="history-switch" hidden></button></div>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Last 7 days</h2></div></div>
+          <dl class="facts" data-history-facts></dl>
+        </section>
+      </div>
+      <section class="panel card">
+        <div class="card-head"><div><h2>What it would have asked you</h2><p class="quiet">While it only watches, none of these steps is held back for this reason</p></div></div>
+        <ul class="acts-list" data-history-asked></ul>
+      </section>
+      <div class="grid grid-2">
+        <section class="panel card">
+          <div class="card-head"><div><h2>How it travelled</h2><p class="quiet">Conversations that met something another one had read</p></div></div>
+          <ul class="acts-list" data-history-links></ul>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Files from outside content</h2><p class="quiet">An agent wrote them after it read the web or an MCP tool</p></div></div>
+          <ul class="acts-list rule-list" data-history></ul>
+        </section>
+      </div>
+      <p class="hint">Not seen: files that a program writes or reads while an agent runs it. The same from the terminal: <code>aineb-agent history</code> and <code>aineb-agent stats</code>.</p>
+    </section>
+
     <!-- ======================================================== this laptop -->
     <section class="view" data-view="laptop" hidden>
       <div class="title">
@@ -396,12 +433,6 @@
           <p class="callout" data-approver-alert hidden></p>
           <ul class="acts-list rule-list" data-approvers></ul>
           <p class="hint">Compare each fingerprint with the Account page of the web app. <code>aineb-agent approvers</code> shows the same list.</p>
-        </section>
-        <section class="panel card">
-          <div class="card-head"><div><h2>Files from outside content</h2><p class="quiet">An agent wrote them after it read the web or an MCP tool</p></div></div>
-          <p class="hint" data-history-mode></p>
-          <ul class="acts-list rule-list" data-history></ul>
-          <div class="dl-row"><button type="button" class="btn btn-go" id="history-switch" hidden></button></div>
         </section>
         <section class="panel card" data-recovery-card>
           <div class="card-head"><div><h2>Account recovery</h2><p class="quiet">Recovery codes get you back into your account if you lose every passkey</p></div></div>
@@ -473,7 +504,7 @@
     each('[data-view]', function (s) { s.hidden = s.getAttribute('data-view') !== v; });
     each('[data-nav]', function (a) { if (a.getAttribute('data-nav') === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   }
-  window.addEventListener('hashchange', show);
+  window.addEventListener('hashchange', function () { show(); refresh(); });
   show();
 
   // ---- account recovery: how many codes are left (from the account server), and a link to make new ones on the web
@@ -674,10 +705,10 @@
       c.appendChild(el('span', st.blocked + ' blocked', 'chip chip-red'));
       if (st.answered_on_phone) c.appendChild(el('span', st.answered_on_phone + ' on your phone', 'chip chip-lime'));
       if (st.false_alarms) c.appendChild(el('span', st.false_alarms + ' not needed', 'chip'));
-      wouldAsk = st.would_ask;
       setText('[data-per200]', st.calls ? st.asks_per_200.toFixed(2) + ' questions per 200 steps.' : 'No agent steps yet this week.');
     }).catch(function () {});
     api('GET', '/v1/history').then(historyCard).catch(function () {});
+    if (!one('[data-view="history"]').hidden) api('GET', '/v1/history/log').then(historyLog).catch(function () {});
     api('GET', '/v1/audit?n=100').then(function (rows) {
       rows.reverse();
       var steps = rows.filter(isStep);
@@ -719,13 +750,34 @@
     }).catch(function () {});
   }
   // ---- passkeys this laptop trusts to approve, and new ones waiting for the person to confirm them here
-  // linked history: the files marked as coming from outside content, instruction files first
-  var wouldAsk = 0;
+  function historyRow(r) {
+    var li = el('li'), txt = el('span', null, 'txt'), w = otherWords['history:' + r.decision] || [r.decision, 'chip'];
+    txt.appendChild(el('span', r.step, r.why ? 'what' : null));
+    if (r.why) txt.appendChild(el('span', 'Because it ' + r.why + '.'));
+    txt.appendChild(el('span', ago(r.ts) + ' · conversation ' + r.session, 'when'));
+    li.appendChild(txt);
+    var pc = el('span', null, 'pillcell'); pc.appendChild(el('span', w[0], w[1])); li.appendChild(pc);
+    return li;
+  }
+  function historyLog(l) {
+    var asked = l.rows.filter(function (r) { return r.why; }), links = l.rows.filter(function (r) { return !r.why; });
+    var dl = one('[data-history-facts]'); dl.textContent = '';
+    [['Would have asked', l.would_ask], ['Would have blocked', l.would_deny], ['Conversations linked', l.linked], ['Instruction files changed', l.marked]]
+      .forEach(function (f) { dl.appendChild(el('dt', f[0])); dl.appendChild(el('dd', String(f[1]))); });
+    [['[data-history-asked]', asked, 'Nothing in the last 7 days.', 50], ['[data-history-links]', links, 'Nothing in the last 7 days.', 20]].forEach(function (x) {
+      var ul = one(x[0]); ul.textContent = '';
+      x[1].slice(0, x[3]).forEach(function (r) { ul.appendChild(historyRow(r)); });
+      if (!x[1].length) ul.appendChild(el('li', x[2], 'empty'));
+      if (x[1].length > x[3]) ul.appendChild(el('li', 'Older ones are in the whole log, on the Activity page.', 'empty'));
+    });
+  }
+  // linked history: how it is set, what it would have asked, how content travelled, and the marked files
   function historyCard(h) {
-    var n = h.files.length, count = wouldAsk === 1 ? '1 question' : wouldAsk + ' questions';
-    setText('[data-history-mode]', h.mode === 'on' ? 'A conversation that reads one of these counts as having read outside content, so risky steps need your OK.'
-      : h.mode === 'off' ? 'Not followed. Turn it on again with: aineb-agent history mode watch'
-      : 'Only watching: nothing is asked because of these files yet. Asking would have added ' + count + ' in the last 7 days.');
+    var n = h.files.length;
+    setText('[data-history-title]', h.mode === 'on' ? 'Asking' : h.mode === 'off' ? 'Off' : 'Only watching');
+    setText('[data-history-mode]', h.mode === 'on' ? 'A conversation that meets content another one brought in counts as having read it, so risky steps need your OK.'
+      : h.mode === 'off' ? 'Nothing is followed. Turn it on again with: aineb-agent history mode watch'
+      : 'Nothing more is asked or blocked. Costorah only notes what it would have asked, so you can see first whether the questions are worth it.');
     var b = $('history-switch'); b.hidden = h.mode === 'off';
     b.textContent = h.mode === 'on' ? 'Only watch' : 'Start asking';
     b.onclick = function () {
