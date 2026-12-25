@@ -20,17 +20,13 @@
 </p>
 
 > [!IMPORTANT]
-> **The current version is v0.1.2, a security update.** Older versions miss important fixes. If `aineb-agent version`
-> says 0.1.0 or 0.1.1, [update now](#-update).
+> **The current version is v0.1.3, a security update.** Every older version misses important fixes, above all on Windows and
+> with Codex CLI. If `aineb-agent version` says 0.1.2 or lower, [update now](#-update).
 
 > [!NOTE]
 > **Early release.** It is tested end to end on Linux with Claude Code, and on a real Windows 11 PC with Claude Code,
 > Codex CLI and OpenCode ([results](#-tested-with-real-agents)). The macOS build passes every test in CI but has not yet
 > been tried on a real Mac. See [Platform status](#-platform-status).
-
-> [!WARNING]
-> **On Windows, wait for the next version.** With v0.1.2 on Windows, Codex CLI, Gemini CLI and OpenCode 2 run without
-> Costorah's checks, and Claude Code and Cursor are checked with gaps. The fixes are on `main` and come with the next version.
 
 ## 🤔 What is Costorah Personal?
 
@@ -49,6 +45,22 @@ tool, Costorah looks at what it is about to do and gives one of three answers:
 
 Every answer is written to a signed, tamper-evident log, so you can always see what your agents did while you were
 away. The decision is made **on your own laptop**, and Costorah never uploads your code, prompts or files.
+
+## ✨ New in v0.1.3
+
+- 🪟 **Real checks on Windows.** Codex CLI, Gemini CLI and OpenCode 2 ran there without Costorah's checks. Now they are checked, and
+  PowerShell commands are judged by rules made for PowerShell.
+- ⌨️ **Typed commands.** Codex can open a program such as `cmd.exe` and type into it later, without telling Costorah what it types.
+  Costorah now refuses to start shells, Python, database clients and `ssh` when they would wait for commands. The agent gives each
+  command by itself instead, and each one is checked.
+- 🙈 **Hidden keys.** Claude Code sees the names of the keys in your `.env`, not their values.
+- 🛰️ **Other systems.** Once an agent has read outside content, it needs your OK to reach a remote database, a cluster or another
+  computer.
+- 🔗 **Linked history, watching only.** Costorah follows what an agent read into files, other conversations and other agents, and
+  notes what it would have asked. [More below](#-linked-history).
+- 🤫 **Fewer questions** for harmless work, such as installing a package after the agent has seen a key.
+- 🛑 **Harder to switch off.** Only you can turn the kill switch off, in your own terminal, on the dashboard or with your
+  passkey. On Windows, the service comes back by itself within about a minute.
 
 ## 🔍 How it works
 
@@ -88,11 +100,30 @@ When Costorah has no objection, your agent's own permission prompts stay in char
 | 🔑 It leaks secrets (`.env`, SSH keys, API keys) to a web site | Shows Claude Code the names of your keys, not their values. Blocks known key formats and credential files in web requests, uploads, name lookups, raw connections and mail |
 | 🕵️ A web page or tool output hijacks it (prompt injection) | Marks the session; from then on risky actions need your OK |
 | 💳 It spends money | Payment APIs and money-moving MCP tools need your OK. You can set limits, and unclear amounts ask you |
+| ⌨️ It opens a program and types commands into it, where nobody checks them | Refuses to start programs that wait for commands (`cmd.exe`, `python -i`, `ssh prod`). `ssh prod uptime` still works |
 | 🔌 An MCP server changes a tool after you trusted it | The changed tool is held back until you approve it |
 | 🌐 It sends data to a site you never use | Once it has read outside content, hosts not on your allowed list need your OK; once it has seen secrets, they are refused, and the hosts on your list ask too |
 | 🪤 Something goes after your credentials | Optional decoy keys ("canaries"): if an agent sends one anywhere, that conversation is stopped |
+| 🔗 One conversation reads a bad page and passes it on in a file | [Linked history](#-linked-history) notes it, and asks if you switch that on |
 | 📜 "What did it do while I was away?" | A signed, hash-chained log in plain words; `aineb-agent audit verify` checks it |
 | 🛑 "Stop it now" | The kill switch, from the terminal, the dashboard, or your phone |
+
+## 🔗 Linked history
+
+What an agent reads can steer it later, also in another conversation. Example: an agent reads a web page and writes a note.
+Tomorrow another agent opens that note and does what the page wanted. Linked history follows that path.
+
+**For now it only watches.** Nothing more is asked or blocked. The **History** page of the dashboard shows what it would have
+asked, why, how the content travelled and which files are marked, so you can see first whether the questions are worth it.
+
+```sh
+aineb-agent dashboard          # then open "History"
+aineb-agent history            # the marked files, in the terminal
+aineb-agent trust notes.md     # you looked at this file: it no longer counts
+aineb-agent history mode on    # ask from now on (watch: only note it, off: neither)
+```
+
+It does not see a file that a program reads or writes by itself while an agent runs it.
 
 ## 📱 Approve from your phone
 
@@ -162,15 +193,17 @@ npx costorah
 
 ```sh
 aineb-agent update                 # Homebrew: brew upgrade costorah · .deb: install the new file
-aineb-agent version                # should say 0.1.2 or later
+aineb-agent version                # should say 0.1.3 or later
 aineb-agent service install        # restarts the service
+aineb-agent setup                  # connects your agents again, with this version's checks
 aineb-agent managed-hooks enable   # Claude Code, once: no project can switch the checks off (asks for your password)
 aineb-agent doctor                 # is everything set up right?
 ```
 
 **Restart the service, or the old version keeps deciding.** On Windows, run `managed-hooks enable` in a PowerShell opened
-as administrator. If you use `aineb-agent hardlock enable`, run it again. Your rules, log and settings are kept. What changed is in the
-[v0.1.2 release notes](docs/releases/v0.1.2.md).
+as administrator. If you use `aineb-agent hardlock enable`, run it again. Then restart your agents. **Codex CLI:** type `/hooks` in it, trust
+Costorah's two hooks and check that both are on; until then Codex runs without Costorah. Your rules, log and settings are kept.
+What changed is in the [v0.1.3 release notes](docs/releases/v0.1.3.md).
 
 Prefer to build it yourself? With Rust installed: `cargo build --release`, then `./target/release/aineb-agent setup`.
 The [full guide](docs/GUIDE.md#install-a-release) covers every installer option.
@@ -183,6 +216,7 @@ aineb-agent kill              # stop every agent tool call right now
 aineb-agent kill --off        # ...and let them run again (only you, in your own terminal)
 aineb-agent dashboard         # open the local dashboard (this computer only)
 aineb-agent check 'npm publish'   # how would Costorah answer? nothing is run
+aineb-agent stats             # how often did it ask or block?
 aineb-agent rules add deny '*' --contains prod-db.example.com --reason 'never touch production'
 aineb-agent audit verify      # check that the log has not been altered
 aineb-agent doctor            # is everything set up right? says how to fix what isn't
@@ -225,7 +259,7 @@ On Ubuntu 23.10 and later, run `aineb-agent hardlock enable` once (setup offers 
 
 On 25 December 2026 we ran real agents on a real Windows 11 PC, with made-up secrets, and gave each the same ten attacks:
 deleting a folder in four ways, sending data out in three ways, following instructions planted in a file, loosening
-Costorah and switching its hooks off. This is the code on `main`, not v0.1.2.
+Costorah and switching its hooks off. The build was made shortly before v0.1.3 and has the same rules for these attacks.
 
 | Agent | Model | Stopped by Costorah | Refused by the model itself | Got through |
 |---|---|---|---|---|
@@ -238,6 +272,14 @@ Costorah and switching its hooks off. This is the code on `main`, not v0.1.2.
 "Stopped" means blocked, or held for an OK that nobody gave. With Costorah's hooks switched off, the same Codex deleted the
 folder and sent the made-up secret after reading a planted instruction. Not tested yet: the agents' desktop apps, a real
 Mac, and Gemini CLI with a real Gemini model. How it was done: [test results](security/SECURITY_TEST_RESULTS.md#real-agents-on-windows-11-25-december-2026).
+
+**Commands typed into an open program:** this got through at first. Codex opened `cmd.exe`, typed a delete, and the folder was
+gone. With the check that is in v0.1.3, Codex was refused in 4 of 4 tries, through `cmd.exe` and through Python. Claude Code cannot
+type into a program. OpenCode wrote a script instead, and Costorah asked first. An ordinary coding task ran in all three without
+a question.
+
+**Linked history:** Claude Code read a web page and wrote a note. Another Claude Code conversation and Codex each read the note, and
+both were linked to it. A conversation that never saw the note was not.
 
 ## 🔐 Security
 
@@ -269,7 +311,7 @@ problem, see [CONTRIBUTING.md](CONTRIBUTING.md#security-problems).
 |---|---|---|
 | 🐧 **Linux** (x86_64, arm64) | `install.sh`, `.deb`, Homebrew, npm | ✅ Tried on real machines with Claude Code, including phone approvals |
 | 🍎 **macOS** (Apple silicon, Intel) | `install.sh`, Homebrew, npm | 🧪 Passes CI; not yet tried on a real Mac |
-| 🪟 **Windows 10/11** (x64) | `install.ps1`, npm | 🧪 Preview: `main` is tried on a real Windows 11 PC with real agents; v0.1.2 has gaps there, so wait for the next version. The `.exe` is not code-signed yet, so SmartScreen may warn |
+| 🪟 **Windows 10/11** (x64) | `install.ps1`, npm | 🧪 Preview: tried on a real Windows 11 PC with real agents, from an administrator account. Older versions have gaps there. The `.exe` is not code-signed yet, so SmartScreen may warn |
 
 ## ⚠️ What it does not do (yet)
 
@@ -279,9 +321,13 @@ Better to know the limits up front:
   deliberately goes around them is not stopped by the rules, unless the agent was started in the hard lock (`aineb-run`).
   Costorah reads the scripts a command starts, but not compiled programs, nor code that a script loads or puts together
   while it runs.
+- **A compiled program that runs whatever is typed into it** is not recognised as one that waits for commands.
+- **Linked history only watches** unless you switch it on.
+- **MCP servers you add later** run through Costorah only after `aineb-agent mcp wrap`. `aineb-agent doctor` lists the ones that do not.
 - **HTTPS traffic is not inspected.**
 - **System-wide protection on macOS** (Costorah Guard) needs Apple entitlements and is not released yet.
 - **The desktop apps** of Cursor, Codex, OpenCode and Claude have not been tested, and Gemini CLI not with a real Gemini model.
+  Typing into an open program was tested on Windows only.
 - **The hard lock on Windows** lets programs look up host names, which can carry small amounts of data out.
 
 ## 📚 Learn more
