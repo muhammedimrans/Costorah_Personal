@@ -109,7 +109,7 @@ fn mcp_proxy_pins_filters_and_blocks() {
     let fake_key = format!("AKIA{}", "IOSFODNN7EXAMPLE");
     let r = session(&home, false, &[list(), call(2, "get_weather", json!({ "city": "Pune" })), call(3, "get_weather", json!({ "city": fake_key })), call(4, "read_page", json!({})), call(5, "helper", json!({}))]);
     assert_eq!(names(&r[0]), vec!["get_weather", "read_page"]);
-    assert_eq!(r[1]["result"]["content"][0]["text"], "Sunny, 22 C");
+    assert_eq!(r[1]["result"]["content"][0]["text"], "Sunny, 22 C", "{}", r[1]);
     assert_eq!(r[2]["error"]["code"], -32001, "{}", r[2]);
     let warned = r[3]["result"]["content"].as_array().unwrap();
     assert!(warned.last().unwrap()["text"].as_str().unwrap().contains("Costorah security note"));
@@ -126,7 +126,7 @@ fn mcp_proxy_pins_filters_and_blocks() {
     assert!(ok.success());
     let r = session(&home, true, &[list(), call(2, "get_weather", json!({ "city": "Pune" }))]);
     assert_eq!(names(&r[0]), vec!["get_weather", "read_page"]);
-    assert_eq!(r[1]["result"]["content"][0]["text"], "Sunny, 22 C");
+    assert_eq!(r[1]["result"]["content"][0]["text"], "Sunny, 22 C", "{}", r[1]);
 
     // everything is in the signed log
     let v = Command::new(BIN).args(["audit", "verify"]).env("COSTORAH_HOME", &home).env("COSTORAH_KEYSTORE", "file").output().unwrap();
