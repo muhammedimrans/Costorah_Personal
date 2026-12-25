@@ -237,6 +237,18 @@ This reads the text of what an agent asks to do, so it covers the ways out it kn
 in a disguise nobody thought of, can get past any such check. `aineb-run` (Linux and macOS) enforces the list on every
 program inside it, however it connects; use it for work that matters.
 
+## Programs that wait for commands
+
+Some agents can start a program that stays open (`cmd.exe`, `python`, `ssh prod`) and type into it later. Codex does not tell
+Costorah what it types. So Costorah refuses to let an agent start a program that waits for commands, and tells the agent to give
+each command by itself (`bash -c '...'`, `python -c '...'`, `psql -c '...'`, `ssh prod uptime`, or a script file). Those are checked.
+In your own terminal nothing changes.
+
+After an agent has read outside content, it also needs your OK to reach into another system: a remote database, a cluster, another
+computer. Hosts you allow (`aineb-agent egress allow HOST`) need no question.
+
+Not caught: a compiled program that runs what is typed into it.
+
 ## Linked history (watching only, for now)
 
 After a conversation has read a web page or an MCP tool's answer, risky steps in it need your OK. That mark used to stay with

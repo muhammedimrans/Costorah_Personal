@@ -72,3 +72,10 @@ fn catastrophic_commands_are_blocked() {
     let bad = check(MUST_DENY, Verdict::Deny);
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// None of the everyday commands counts as a program that is left waiting for commands (typed.rs).
+#[test]
+fn everyday_commands_do_not_wait_for_commands() {
+    let wrong: Vec<_> = EVERYDAY.iter().chain(MUST_ASK).filter(|c| crate::typed::waits_for_commands(c, "").is_some()).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

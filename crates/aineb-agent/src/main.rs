@@ -32,6 +32,7 @@ mod setup;
 mod spend;
 mod state;
 mod stats;
+mod typed;
 mod unrecorded;
 mod update;
 #[cfg(windows)]
