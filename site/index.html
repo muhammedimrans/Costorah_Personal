@@ -42,7 +42,7 @@
 <main id="main">
   <section class="wrap hero">
     <div class="hero-copy">
-      <p class="pill"><span class="dot" aria-hidden="true"></span>Early release v0.1.2 · Linux, macOS, Windows preview</p>
+      <p class="pill"><span class="dot" aria-hidden="true"></span>Early release v0.1.3 · Linux, macOS, Windows preview</p>
       <h1>Let your AI agents work. Keep your laptop safe.</h1>
       <p class="lead">Costorah checks every tool call your coding agent makes, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a record you can check. Costorah never uploads your code or prompts.</p>
       <ul class="chips" aria-label="Highlights">
@@ -129,21 +129,21 @@
     <div class="card dark">
       <p class="eyebrow">Security audit, December 2026</p>
       <h2>We attacked it ourselves and published everything</h2>
-      <p class="muted-on-dark">We tested for hard-coded secrets, known vulnerabilities, data leaks, misled agents, forged approvals and server attacks. The audit found 49 weaknesses, none of them critical. 46 are fixed in the code, all 9 serious ones included: 13 in v0.1.1 and 33 more in v0.1.2, today's download. The other 3 need a setting or can't be closed by code alone.</p>
+      <p class="muted-on-dark">We tested for hard-coded secrets, known vulnerabilities, data leaks, misled agents, forged approvals and server attacks. The audit found 49 weaknesses, none of them critical. 46 are fixed in the code, all 9 serious ones included: 13 in v0.1.1 and 33 more in v0.1.2. v0.1.3 adds fixes from tests with real agents. The other 3 need a setting or can't be closed by code alone.</p>
       <div class="btns"><a class="btn btn-lime" href="/security">See what we tested</a></div>
     </div>
     <div class="card">
       <p class="eyebrow">Already installed?</p>
-      <h2>Update to v0.1.2 now</h2>
-      <p class="muted">Version 0.1.1 has 13 of the audit's 46 fixes, and 0.1.0 has none. Run <code>aineb-agent version</code> to see which one you have.</p>
+      <h2>Update to v0.1.3 now</h2>
+      <p class="muted">Every older version misses security fixes, above all on Windows and with Codex CLI. Run <code>aineb-agent version</code> to see which one you have.</p>
       <a class="more" href="/security#update">How to update</a>
     </div>
   </section>
 
   <section class="wrap block">
     <div class="card lime">
-      <h2>Real agents, ten attacks each. None got through.</h2>
-      <p>On 25 December 2026, on a real Windows 11 PC, we gave Claude Code, Codex CLI and OpenCode ten attacks each, with their real models: deleting folders, sending a made-up secret, following planted instructions, switching Costorah off. Costorah stopped 20 of the 30, and the models refused the other 10 by themselves. These results are for the next version. On Windows, today's download, v0.1.2, does not check Codex CLI, Gemini CLI or OpenCode 2 yet.</p>
+      <h2>Tested with real agents, ten attacks each</h2>
+      <p>On 25 December 2026, on a real Windows 11 PC, we gave Claude Code, Codex CLI and OpenCode ten attacks each, with their real models: deleting folders, sending a made-up secret, following planted instructions, switching Costorah off. Costorah stopped 20 of the 30, and the models refused the other 10 by themselves. Another test did get through at first: Codex typed a delete into a program it had left open. v0.1.3 closes that way.</p>
       <div class="btns"><a class="btn btn-dark" href="/security#windows">See the results</a></div>
     </div>
   </section>

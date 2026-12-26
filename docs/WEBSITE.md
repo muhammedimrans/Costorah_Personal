@@ -78,7 +78,7 @@ quoted on Follow a session and How it works are copied from `crates/aineb-agent/
 `mcpproxy.rs`, and the test counts from `corpus_tests.rs` (89 / 27 / 16). When a feature, a message or a test count
 changes, update the pages in the same pull request.
 
-With every new version, search `site/` and the README for the old version number (now `0.1.2`).
+With every new version, search `site/` and the README for the old version number (now `0.1.3`).
 
 With every release, or when an audit finding is fixed, also check: the version on Home, Install, Docs and Security; the numbers
 and lists on Security, Home and Docs (they come from `security/PRE_BETA_SECURITY_AUDIT.md`); and the README's Security and Update
