@@ -253,8 +253,40 @@ pub fn start_service(macos: bool, file: &Path) -> Result<(), String> {
                 return Err(e);
             }
         }
+        // Task Scheduler ignores a start while the old one is still ending, and the old one still answers for a moment
+        if i == 0 && cfg!(windows) {
+            until(Duration::from_secs(10), Duration::from_millis(250), || !answers());
+        }
+    }
+    if cfg!(windows) {
+        // the scheduler may notice the end later than the port does: ask again (when it runs, this changes nothing)
+        let run = start_commands(macos, file, &uid).pop().unwrap_or_default();
+        until(Duration::from_secs(20), Duration::from_secs(2), || {
+            answers() || {
+                let _ = run_quiet(&run);
+                false
+            }
+        });
     }
     Ok(())
+}
+
+fn answers() -> bool {
+    crate::call("GET", "/v1/status", b"").is_ok()
+}
+
+/// Ask every `pause` until it is so, at most for `wait`. Returns whether it is.
+fn until(wait: Duration, pause: Duration, mut so: impl FnMut() -> bool) -> bool {
+    let end = std::time::Instant::now() + wait;
+    loop {
+        if so() {
+            return true;
+        }
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(pause);
+    }
 }
 
 fn run_quiet(cmd: &[String]) -> Result<(), String> {
@@ -284,16 +316,7 @@ fn lingering() -> bool {
 
 /// Wait up to `wait` for the local service to answer.
 pub fn wait_for_service(wait: Duration) -> bool {
-    let end = std::time::Instant::now() + wait;
-    loop {
-        if crate::call("GET", "/v1/status", b"").is_ok() {
-            return true;
-        }
-        if std::time::Instant::now() >= end {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
+    until(wait, Duration::from_millis(250), answers)
 }
 
 /// How SSH users reach the local dashboard: a tunnel from their own computer. Never prints the key.
@@ -835,6 +858,16 @@ mod tests {
         let v = json!({ "mcpServers": { "a": {}, "b": {} }, "projects": { "/p": { "mcpServers": { "c": {} } }, "/q": {} } });
         assert_eq!(count_mcp(&v), 3);
         assert_eq!(count_mcp(&json!({})), 0);
+    }
+
+    #[test]
+    fn until_stops_when_it_is_so_or_time_is_up() {
+        let mut n = 0;
+        assert!(until(Duration::from_secs(5), Duration::from_millis(1), || {
+            n += 1;
+            n == 3
+        }));
+        assert!(n == 3 && !until(Duration::from_millis(20), Duration::from_millis(5), || false));
     }
 
     #[test]
