@@ -7,8 +7,8 @@
 - every page has the same header navigation and footer, and marks its own nav item as the current page
 - every image has alt text and width/height (no layout shift); no inline style attributes (the CSP forbids them)
 - no scripts, no inline event handlers, no plain-http links (the CSP in site/_headers allows none)
-- every page asks for the stylesheet by its present version (/styles.css?v=...), so that browsers which saved an older one
-  fetch the new one
+- the stylesheet's file name carries a fingerprint of its content (styles-....css) and every page links to that name, so a
+  browser never mixes a new page with an older stylesheet; after changing the styles, run this with --rename-styles
 - external links go only to the hosts listed below
 """
 import hashlib
@@ -24,7 +24,22 @@ ALLOWED_HOSTS = {"app.costorah.com", "costorah.com", "github.com",
 # pages every visitor should be able to reach from the header
 NAV_PAGES = ["/how-it-works", "/technology", "/follow-a-session", "/security", "/install", "/docs"]
 
+RENAME_HINT = "run python3 scripts/check-site.py --rename-styles"
+
 problems = []
+
+styles = sorted(SITE.glob("styles*.css"))
+if len(styles) != 1:
+    sys.exit(f"site check: expected one stylesheet, found {[f.name for f in styles]}")
+fingerprint = hashlib.sha256(styles[0].read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:10]
+styles_name = f"styles-{fingerprint}.css"
+if "--rename-styles" in sys.argv[1:]:
+    styles = [styles[0].rename(SITE / styles_name)]
+    for page in SITE.glob("*.html"):
+        old = page.read_bytes()
+        new = re.sub(rb'href="/styles[^"]*\.css[^"]*"', f'href="/{styles_name}"'.encode(), old)
+        if new != old:
+            page.write_bytes(new)
 
 
 class Page(HTMLParser):
@@ -127,13 +142,14 @@ for p in pages.values():
     for _tag, ref in p.refs:
         check_ref(p, ref)
 
-# browsers keep the stylesheet for hours, but always fetch the pages again: the version in the link is what makes them
-# fetch a changed stylesheet together with the changed page
-version = hashlib.sha256((SITE / "styles.css").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:10]
+# Browsers keep the stylesheet for hours. Its fingerprint is in the file name, not after a "?": while a new version is
+# going live, an older copy of the site answers "?v=new" with the old styles, and the browser would keep those.
 for p in pages.values():
-    sheets = [ref for tag, ref in p.refs if tag == "link" and urlparse(ref).path == "/styles.css"]
-    if sheets != [f"/styles.css?v={version}"]:
-        problems.append(f"{p.name}: links to {sheets}; styles.css has changed, so link to /styles.css?v={version}")
+    sheets = [ref for tag, ref in p.refs if tag == "link" and urlparse(ref).path.endswith(".css")]
+    if sheets != [f"/{styles_name}"]:
+        problems.append(f"{p.name}: links to {sheets}, expected /{styles_name}; {RENAME_HINT}")
+if [f.name for f in styles] != [styles_name]:
+    problems.append(f"stylesheets are {[f.name for f in styles]}, expected only {styles_name}; {RENAME_HINT}")
 
 # the same header navigation and footer everywhere
 if "index.html" in pages:
