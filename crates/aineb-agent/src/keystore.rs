@@ -91,6 +91,11 @@ fn read_store(b: Backend, dir: &Path) -> Result<Option<String>, String> {
     Ok((out.status.success() && v.len() == 64).then_some(v))
 }
 
+/// The line `security -i` reads to save the key. Everything in it is our own text or hex, so nothing needs escaping.
+fn keychain_command(seed_hex: &str) -> String {
+    format!("add-generic-password -U -a \"{ACCOUNT}\" -s \"{SERVICE}\" -l \"Costorah device key\" -w \"{seed_hex}\"\n")
+}
+
 fn write_store(b: Backend, dir: &Path, seed_hex: &str, seed: &[u8; 32]) -> Result<(), String> {
     match b {
         Backend::File => crate::state::write_private(&dir.join("device.key"), seed).map_err(|e| e.to_string()),
@@ -99,11 +104,17 @@ fn write_store(b: Backend, dir: &Path, seed_hex: &str, seed: &[u8; 32]) -> Resul
             crate::state::write_private(&dir.join("device.key.dpapi"), &sealed).map_err(|e| e.to_string())
         }
         Backend::Keychain => {
-            let st = Command::new("security")
-                .args(["add-generic-password", "-U", "-a", ACCOUNT, "-s", SERVICE, "-l", "Costorah device key", "-w", seed_hex])
-                .status()
-                .map_err(|e| e.to_string())?;
-            st.success().then_some(()).ok_or_else(|| "could not save the device key to the Keychain".into())
+            // as text on the program's input, not as an argument: every program of this user can read the arguments of
+            // a running one. `security -i` reports success even when a command in it failed, so the key is read back.
+            let failed = |e: std::io::Error| e.to_string();
+            let mut c = Command::new("security").arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(failed)?;
+            let sent = c.stdin.take().unwrap().write_all(keychain_command(seed_hex).as_bytes());
+            c.wait().map_err(failed)?;
+            sent.map_err(failed)?;
+            match read_store(b, dir) {
+                Ok(Some(v)) if v == seed_hex => Ok(()),
+                _ => Err("could not save the device key to the Keychain".into()),
+            }
         }
         Backend::SecretService => {
             let mut c = Command::new("secret-tool")
@@ -170,6 +181,30 @@ pub fn load_or_create(dir: &Path) -> Result<([u8; 32], Backend), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// M-3 of the 2026-12 report: the key is not an argument of a program. On a Mac this runs the real `security -i`
+    /// with a keychain of the test's own.
+    #[test]
+    fn the_keychain_command_is_one_line_security_understands() {
+        let hex = "ab".repeat(32);
+        let line = keychain_command(&hex);
+        assert!(line.ends_with('\n') && line.matches('\n').count() == 1 && line.contains(&hex));
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let kc = d.path().join("test.keychain-db").to_string_lossy().into_owned();
+        let sec = |a: &[&str]| Command::new("security").args(a).output().unwrap();
+        assert!(sec(&["create-keychain", "-p", "x", &kc]).status.success());
+        assert!(sec(&["unlock-keychain", "-p", "x", &kc]).status.success());
+        let mut c = Command::new("security").arg("-i").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let line = line.replace('\n', &format!(" \"{kc}\"\n"));
+        c.stdin.take().unwrap().write_all(line.as_bytes()).unwrap();
+        c.wait().unwrap();
+        let got = sec(&["find-generic-password", "-a", ACCOUNT, "-s", SERVICE, "-w", &kc]);
+        sec(&["delete-keychain", &kc]);
+        assert_eq!(String::from_utf8_lossy(&got.stdout).trim(), hex, "{}", String::from_utf8_lossy(&got.stderr));
+    }
 
     #[test]
     fn file_store_round_trip_and_missing_key_is_reported() {

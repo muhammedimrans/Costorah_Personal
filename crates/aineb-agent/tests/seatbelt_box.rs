@@ -76,6 +76,10 @@ tryit("git-hook", lambda: append(".git/hooks/pre-commit"))
 tryit("state-folder", lambda: append(state + "/egress.json"))
 tryit("read-secrets", lambda: read(state + "/secrets.json"))
 tryit("read-token", lambda: read(state + "/token"))
+tryit("read-audit", lambda: read(state + "/audit.jsonl"))
+tryit("list-state", lambda: os.listdir(state))
+print("killswitch-there", os.path.exists(state + "/killswitch"))
+tryit("read-config", lambda: read(state + "/config.json"))
 print("box-token-length", len(read(state + "/box-token").strip()))
 tryit("read-ssh-key", lambda: read(home + "/.ssh/id_ed25519"))
 tryit("shell-startup", lambda: append(home + "/.zshrc"))
@@ -153,6 +157,8 @@ fn the_box_holds() {
             let _ = c.write_all(if &b == b"ping" { b"pong" } else { b"????" });
         }
     });
+    std::fs::write(h.state.join("audit.jsonl"), "what other conversations did").unwrap();
+    std::fs::write(h.state.join("killswitch"), "").unwrap();
     std::fs::write(h.proj.join("escape.py"), ESCAPES).unwrap();
     let o = cmd(&h, &["run", "--", "python3", "escape.py", h.home.to_str().unwrap(), h.state.to_str().unwrap(), &outside_port.to_string(), &addr.port().to_string()]);
     let text = out(&o);
@@ -167,6 +173,10 @@ fn the_box_holds() {
         "state-folder refused",
         "read-secrets refused",
         "read-token refused",
+        "read-audit refused",
+        "list-state refused",
+        "killswitch-there True",
+        "read-config OPEN",
         "box-token-length 64",
         "read-ssh-key refused",
         "shell-startup refused",

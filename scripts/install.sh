@@ -118,12 +118,12 @@ case "$RELEASE_PUBKEY" in
     b64d() { base64 -d 2>/dev/null || base64 -D; }
     printf '%s' "$RELEASE_PUBKEY" | b64d > "$tmp/pub.raw" || die "the built-in release key is not valid base64"
     b64d < "$tmp/manifest.json.sig" > "$tmp/sig" || die "the release signature is not valid base64; not installing"
-    # OpenSSL 1.1.1+ when it is there (most Linux); macOS ships LibreSSL, which cannot check Ed25519 signatures, so
+    # OpenSSL when it is there and can check Ed25519 (most Linux); macOS ships LibreSSL, which cannot check Ed25519 signatures, so
     # there (and anywhere without OpenSSL) the check runs with bc and a SHA-512 tool, which every Mac has
     ossl=""
     if [ "${COSTORAH_VERIFIER:-}" != bc ]; then
       for o in openssl /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
-        if "$o" version 2>/dev/null | grep -q '^OpenSSL [13]'; then ossl=$o; break; fi
+        if "$o" version 2>/dev/null | grep -Eq '^OpenSSL (1\.1\.1|[3-9]\.|[1-9][0-9]+\.)' && "$o" pkeyutl -help 2>&1 | grep -q -- -rawin; then ossl=$o; break; fi
       done
     fi
     if [ -n "$ossl" ]; then

@@ -153,8 +153,11 @@ struct FakeHttp {
     port: u16,
 }
 fn fake_http(mode: &str) -> FakeHttp {
+    fake_http_with(mode, "")
+}
+fn fake_http_with(mode: &str, file: &str) -> FakeHttp {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_mcp_http.py");
-    let mut c = Command::new(PYTHON).args([script, mode]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut c = Command::new(PYTHON).args([script, mode, file]).stdout(Stdio::piped()).spawn().unwrap();
     let mut line = String::new();
     BufReader::new(c.stdout.take().unwrap()).read_line(&mut line).unwrap();
     FakeHttp { _server: Kill(c), port: line.trim().parse().unwrap() }
@@ -191,6 +194,28 @@ fn remote_servers_go_through_the_bridge() {
     let url = format!("http://127.0.0.1:{}/mcp", srv.port);
     let r = proxy(&home, &["mcp", "run", "--name", "remote", "--url", &url, "--transport", "http"], &[], &[init("claude-ai")]);
     assert!(r[0]["error"]["message"].as_str().unwrap().contains("401"), "{}", r[0]);
+}
+
+/// M-2 of the 2026-12 report: a key in a header of its own does not follow a redirect to another site
+#[test]
+fn keys_do_not_follow_a_redirect_to_another_site() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    let _svc = start_service(&home);
+    let keys = [("COSTORAH_MCP_HEADERS", r#"{"Authorization":"Bearer t0k","X-Api-Key":"k3y"}"#)];
+    let seen = d.path().join("seen.txt");
+    let (srv, other) = (fake_http("http"), fake_http_with("keys", seen.to_str().unwrap()));
+    let run = |path: String| {
+        let url = format!("http://127.0.0.1:{}{path}", srv.port);
+        proxy(&home, &["mcp", "run", "--name", "remote", "--url", &url, "--transport", "http"], &keys, &[init("claude-ai")])
+    };
+    let r = run(format!("/away/{}", other.port));
+    assert!(r[0]["error"]["message"].as_str().unwrap().contains("another site"), "{}", r[0]);
+    assert!(!seen.exists(), "the other site got the request");
+    assert!(run("/round".into())[0]["error"]["message"].as_str().unwrap().contains("circles"));
+    // on the same site the message arrives
+    assert_eq!(run("/old".into())[0]["result"]["serverInfo"]["name"], "fake-http");
 }
 
 /// CP-08: planted text in the server's instructions, resources and prompts is taken out or marked, and logged

@@ -133,8 +133,9 @@ Protection through hooks and the MCP proxy is **cooperative**: a process that go
 Linux, `aineb-run` (`hardlock.rs`) is the non-cooperative layer: the command runs in new user, mount, network, PID
 and IPC namespaces. Outside, the `aineb-run` process serves two Unix sockets: one forwards to the service, one is an
 HTTP CONNECT proxy that checks every destination against `egress.json` (ports 80/443, no loopback, link-local or
-metadata addresses). Inside, pid 1 makes the agent settings, the state folder and the program read-only, hides
-`secrets.json`, `device.key` and `token`, mounts a private /proc, brings up loopback, listens on the service address and on
+metadata addresses) and that the bytes are for that host (`boxwire.rs`: its own `Host` line, one request per connection,
+the server name in the TLS greeting). Inside, pid 1 makes the agent settings and the program read-only, mounts a folder
+with copies of the few state files the hooks need (`BOX_STATE_FILES`, kept up to date from outside) over the state folder, mounts a private /proc, brings up loopback, listens on the service address and on
 127.0.0.1:7470 for the proxy, drops every capability, sets no_new_privs, installs a seccomp filter and starts the
 command. Before that, the credential folders get an empty read-only tmpfs each, an ssh-agent socket outside the
 runtime folder is blanked, and pid 1 applies Landlock (best effort): read and execute only beneath the top-level
@@ -144,7 +145,7 @@ Landlock cannot refuse a folder inside an allowed one, so the credential folders
 
 On macOS, `aineb-run` (`seatbelt.rs`) starts the command under `/usr/bin/sandbox-exec` with a profile generated per
 run: closed by default (base rules from OpenAI Codex, Apache-2.0, `third_party/openai-codex`), reads allowed except
-credential folders and Costorah's secrets, writes only in the project, temporary folders, caches and the agents' own
+credential folders and Costorah's state folder (but for `BOX_STATE_FILES`), writes only in the project, temporary folders, caches and the agents' own
 state folders, with hook settings, MCP lists, `.git/hooks`, `.git/config` and the state folder denied after that (the
 last matching rule wins), network only to 127.0.0.1 on the proxy's and the service's ports, XPC refused and Mach
 services allowlisted. The proxy is the same `handle_proxy` as on Linux, listening on 127.0.0.1 outside the box. Paths

@@ -4,6 +4,7 @@ mod again;
 mod agents;
 mod apparmor;
 mod auditstore;
+mod boxwire;
 mod canaries;
 mod clear;
 mod clear_win;

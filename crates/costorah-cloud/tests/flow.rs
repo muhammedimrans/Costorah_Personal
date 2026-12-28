@@ -636,6 +636,10 @@ async fn plans_checkout_and_webhooks() {
     live["id"] = json!("evt_live");
     live["livemode"] = json!(true);
     assert_eq!(hook(&mut t, live).await.0, StatusCode::BAD_REQUEST, "live event on a test server");
+    let mut unsaid = done.clone();
+    unsaid["id"] = json!("evt_unsaid");
+    unsaid.as_object_mut().unwrap().remove("livemode");
+    assert_eq!(hook(&mut t, unsaid).await.0, StatusCode::BAD_REQUEST, "an event that does not say which mode it is from");
     let mut unpaid = done.clone();
     unpaid["id"] = json!("evt_unpaid");
     unpaid["data"]["object"]["payment_status"] = json!("unpaid");
@@ -1169,7 +1173,7 @@ async fn billing_account(sub: &str) -> (T, String, Arc<std::sync::Mutex<Vec<(Str
     let mut t = T::with_billing(stripe);
     t.signup("khan@example.com", &mut soft()).await;
     let account = t.st.account_for_test("khan@example.com").unwrap();
-    let done = json!({ "id": "evt_paid", "type": "checkout.session.completed", "created": 1000,
+    let done = json!({ "id": "evt_paid", "type": "checkout.session.completed", "livemode": false, "created": 1000,
         "data": { "object": { "client_reference_id": account, "customer": "cus_1", "subscription": sub, "payment_status": "paid", "metadata": { "plan": "pro" } } } });
     assert_eq!(hook(&mut t, done).await.1["handled"], true);
     (t, account, seen)
@@ -1179,7 +1183,7 @@ async fn billing_account(sub: &str) -> (T, String, Arc<std::sync::Mutex<Vec<(Str
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cp40_payment_events_are_applied_once_and_in_order() {
     let (mut t, account, _) = billing_account("sub_1").await;
-    let ev = |id: &str, kind: &str, sub: &str, status: &str, created: i64| json!({ "id": id, "type": format!("customer.subscription.{kind}"), "created": created,
+    let ev = |id: &str, kind: &str, sub: &str, status: &str, created: i64| json!({ "id": id, "type": format!("customer.subscription.{kind}"), "livemode": false, "created": created,
         "data": { "object": { "id": sub, "customer": "cus_1", "status": status, "metadata": { "account": account }, "items": { "data": [{ "price": { "id": "price_pro" } }] } } } });
     async fn plan(t: &mut T) -> String { t.get("/v1/billing").await.1["plan"].as_str().unwrap().to_string() }
 
@@ -1204,7 +1208,7 @@ async fn cp40_payment_events_are_applied_once_and_in_order() {
     // an "active" event from before, or from the same second, does not bring the plan back; nor does the old checkout
     assert_eq!(hook(&mut t, ev("e6", "updated", "sub_1", "active", 1500)).await.1["handled"], false);
     assert_eq!(hook(&mut t, ev("e7", "updated", "sub_1", "active", 2000)).await.1["handled"], false);
-    let again = json!({ "id": "e8", "type": "checkout.session.completed", "created": 2001, "data": { "object": { "client_reference_id": account, "customer": "cus_1", "subscription": "sub_1", "payment_status": "paid", "metadata": { "plan": "pro" } } } });
+    let again = json!({ "id": "e8", "type": "checkout.session.completed", "livemode": false, "created": 2001, "data": { "object": { "client_reference_id": account, "customer": "cus_1", "subscription": "sub_1", "payment_status": "paid", "metadata": { "plan": "pro" } } } });
     assert_eq!(hook(&mut t, again).await.1["handled"], false);
     assert_eq!(plan(&mut t).await, "free");
     // a new, paid subscription works, whichever event comes first

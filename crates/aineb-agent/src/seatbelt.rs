@@ -6,7 +6,7 @@
 //!   * Closed by default. The base rules (processes, sysctls, terminals, preferences) are OpenAI Codex's
 //!     (`seatbelt_base.sbpl`, Apache-2.0, see `third_party/openai-codex`).
 //!   * Files: reading is allowed everywhere except the credential stores
-//!     (`hardlock::SECRET_HOME_PATHS`; the Keychain files too) and Costorah's `secrets.json`, `device.key` and `token`. Writing is
+//!     (`hardlock::SECRET_HOME_PATHS`; the Keychain files too) and Costorah's state folder except what the hooks need. Writing is
 //!     allowed only in the project, the temporary folders, the caches and the agents' own state folders
 //!     (`~/.claude`, `~/.codex`, ...). Inside those, the agents' hook settings and MCP lists, the Costorah state
 //!     folder, the service file, the aineb-agent program and the project's `.git/hooks` and `.git/config` stay
@@ -220,8 +220,16 @@ pub fn profile(i: &Inputs) -> (String, Vec<(String, PathBuf)>) {
     for s in &i.secret {
         p.push_str(&format!("\n  (subpath {})", ps.add("SECRET", &resolve(s))));
     }
-    for f in ["secrets.json", "device.key", "token"] {
-        p.push_str(&format!("\n  (literal {})", ps.add("SECRET", &state.join(f))));
+    p.push_str(&format!("\n  (subpath {})", ps.add("SECRET", &state)));
+    p.push_str(")\n");
+    // of Costorah's state folder only what the hooks and the MCP proxy need; later rules win
+    p.push_str(&format!("(allow file-read-metadata (literal {}))\n", ps.add("STATE", &state)));
+    p.push_str("(allow file-read*");
+    for f in crate::hardlock::BOX_STATE_FILES {
+        p.push_str(&format!("\n  (literal {})", ps.add("STATE", &state.join(f))));
+    }
+    for e in i.extra_protected.iter().map(|e| resolve(e)).filter(|e| e.starts_with(&state)) {
+        p.push_str(&format!("\n  (literal {})", ps.add("STATE", &e)));
     }
     p.push_str(")\n");
 
@@ -470,13 +478,16 @@ mod tests {
     #[test]
     fn secrets_are_unreadable_and_settings_read_only() {
         let (prof, ps) = profile(&inputs());
-        for secret in ["/Users/k/.ssh", "/Users/k/.aws", "/Users/k/.gnupg", "/Users/k/Library/Keychains", "/Users/k/Library/Application Support/Costorah/token", "/Users/k/Library/Application Support/Costorah/device.key"] {
+        for secret in ["/Users/k/.ssh", "/Users/k/.aws", "/Users/k/.gnupg", "/Users/k/Library/Keychains", "/Users/k/Library/Application Support/Costorah"] {
             let names = param(&ps, secret);
             assert!(names.iter().any(|n| n.starts_with("SECRET")), "{secret}");
         }
         for ro in ["/Users/k/.claude/settings.json", "/Users/k/src/app/.cursor/hooks.json", "/Users/k/src/app/.git/hooks", "/Users/k/Library/Application Support/Costorah", "/usr/local/bin/aineb-agent"] {
             assert!(param(&ps, ro).iter().any(|n| n.starts_with("PROTECTED")), "{ro}");
         }
+        // of the state folder only what the hooks need, by name
+        let shown: Vec<_> = ps.iter().filter(|(n, _)| n.starts_with("STATE")).map(|(_, p)| p.strip_prefix("/Users/k/Library/Application Support/Costorah").unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(shown[1..], *crate::hardlock::BOX_STATE_FILES);
         // the folders holding them cannot be renamed away
         for keep in ["/Users/k/.claude", "/Users/k/src/app/.git", "/Users/k/src/app"] {
             assert!(param(&ps, keep).iter().any(|n| n.starts_with("KEEP")), "{keep}");
