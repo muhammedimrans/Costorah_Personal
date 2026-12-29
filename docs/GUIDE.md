@@ -399,11 +399,14 @@ what follows holds whatever runs inside. On Linux the box is made from namespace
 - **Network**: the box has its own empty network. The only way out is Costorah's proxy (`HTTP_PROXY`/`HTTPS_PROXY`),
   which runs outside the box and connects only to hosts on the allowed list, on ports 80 and 443, and never to this
   computer's own addresses, the cloud metadata address or a private network (10.x, 192.168.x, ...), unless you allowed
-  that host with `allow-private`. Blocked connections show in the log. The Costorah service
+  that host with `allow-private`. The connection has to be for the host it was allowed for: the proxy writes the `Host`
+  line of plain HTTP itself and lets one request through per connection, and on port 443 it checks the server name in the TLS
+  greeting (SSH is let through too, other protocols are not). Blocked connections show in the log. The Costorah service
   stays reachable, so the hooks keep working, but only for checking tool calls: code in the box cannot answer its
   own questions, add an allow rule or turn the kill switch off.
-- **Files**: the agents' hook settings and MCP lists (yours and the project's), the Costorah state folder and the
-  `aineb-agent` program are read-only inside; `secrets.json`, `device.key` and the service token are hidden.
+- **Files**: the agents' hook settings and MCP lists (yours and the project's) and the `aineb-agent` program
+  are read-only inside. Of Costorah's own folder the box sees only what the hooks need there (settings, rules, the
+  allowed hosts, the kill switch), read-only; the log, what earlier conversations did, and keys are out of reach.
   A settings file that did not exist when the box started and is made inside it is moved aside at once (its name then ends
   in `.costorah-setaside-` and a number), and so are new `.git/hooks`. `.git/config` cannot be changed inside.
 - **What runs outside later**: your shell's start-up files (`~/.bashrc`, `~/.zshrc`, ...), autostart and systemd folders, editor and
@@ -427,7 +430,8 @@ what follows holds whatever runs inside. On Linux the box is made from namespace
 
 Not covered yet: `~/.claude.json` stays writable (Claude Code writes its own state there; the config guard repairs
 MCP changes), and data sent to a host on the list: a host such as `api.github.com` takes uploads from any account, so
-keep the list short. A folder that becomes a git repository inside the box is not watched for hooks. With the credential
+keep the list short. What goes through an encrypted connection cannot be read, so a server that takes one site's name in
+the TLS greeting and another's in the request inside it still gets that request. A folder that becomes a git repository inside the box is not watched for hooks. With the credential
 folders hidden, `ssh`, `kubectl`, `docker login` and git commit signing do not work inside the box. Claude Code cannot save
 settings changes (such as "don't ask again") while it runs in the box.
 

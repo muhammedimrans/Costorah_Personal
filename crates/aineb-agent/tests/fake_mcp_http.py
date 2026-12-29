@@ -50,6 +50,15 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path.startswith("/away"):  # /away/<port>: to another site; /round: in circles; /old: to /mcp
+            return self.send(307, b"", extra={"Location": "http://127.0.0.1:" + self.path.split("/")[2] + "/mcp"})
+        if self.path == "/round":
+            return self.send(307, b"", extra={"Location": "/round"})
+        if self.path == "/old":
+            return self.send(301, b"", extra={"Location": "/mcp"})
+        if MODE == "keys":  # says what reached it
+            print("REACHED", self.headers.get("X-Api-Key"), body, file=sys.stderr, flush=True)
+            open(sys.argv[2], "w").write(str(self.headers))
         if not self.authed():
             return
         if MODE == "sse":

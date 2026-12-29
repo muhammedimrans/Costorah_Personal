@@ -20,7 +20,7 @@
 //! old one is kept as `aineb-agent.old`). A binary installed by Homebrew or a .deb package is left to that package
 //! manager.
 
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -110,7 +110,7 @@ pub fn parse_key(k: &str) -> Result<VerifyingKey, String> {
 pub fn verify(keys: &[VerifyingKey], manifest: &[u8], sig_b64: &str) -> Result<Manifest, String> {
     let sig: [u8; 64] = decode_b64(sig_b64).and_then(|b| b.try_into().ok()).ok_or("signature: expected 64 bytes of base64")?;
     let sig = Signature::from_bytes(&sig);
-    if !keys.iter().any(|k| k.verify(manifest, &sig).is_ok()) {
+    if !keys.iter().any(|k| k.verify_strict(manifest, &sig).is_ok()) {
         return Err("the release signature does not match the built-in release key".into());
     }
     let m: Manifest = serde_json::from_slice(manifest).map_err(|e| format!("manifest: {e}"))?;
@@ -141,7 +141,7 @@ pub fn newer(candidate: &str, current: &str) -> bool {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(300)).user_agent(concat!("aineb-agent/", env!("CARGO_PKG_VERSION"))).build()
+    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(300)).redirects(0).user_agent(concat!("aineb-agent/", env!("CARGO_PKG_VERSION"))).build()
 }
 
 /// https only. Plain http to this machine is for tests and development builds; a release build refuses it (L9).
@@ -153,11 +153,23 @@ fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
     if !allowed_url(url) {
         return Err(format!("{url}: only https addresses are used for updates"));
     }
-    let r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
-    // redirects (GitHub sends release files elsewhere) must stay on https too
-    if !allowed_url(r.get_url()) {
-        return Err(format!("{url}: was sent to a non-https address"));
-    }
+    // redirects (GitHub sends release files elsewhere) are followed one by one: every step has to be https
+    let (agent, mut at) = (agent(), url.to_string());
+    let mut steps = 0;
+    let r = loop {
+        let r = agent.get(&at).call().map_err(|e| format!("{url}: {e}"))?;
+        if !(300..400).contains(&r.status()) {
+            break r;
+        }
+        at = crate::mcpproxy::resolve_url(&at, r.header("location").unwrap_or("").trim());
+        steps += 1;
+        if !allowed_url(&at) {
+            return Err(format!("{url}: was sent to a non-https address"));
+        }
+        if steps > 5 {
+            return Err(format!("{url}: too many redirects"));
+        }
+    };
     let mut b = vec![];
     r.into_reader().take(max + 1).read_to_end(&mut b).map_err(|e| format!("{url}: {e}"))?;
     if b.len() as u64 > max {
@@ -203,13 +215,26 @@ pub fn install(m: &Manifest, exe: &Path) -> Result<PathBuf, String> {
     }
     let dir = exe.parent().ok_or("no folder for the binary")?;
     let name = exe.file_name().ok_or("no binary name")?.to_string_lossy().into_owned();
-    let tmp = dir.join(format!(".{name}.new"));
-    std::fs::write(&tmp, &bin).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    // a new file with a name nobody can guess: a file or link that is already there is never written to
+    let mut r = [0u8; 8];
+    rand::RngCore::fill_bytes(&mut rand::rng(), &mut r);
+    let tmp = dir.join(format!(".{name}.{}.new", aineb_core::canary::hex(&r)));
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o755);
+    let written = open.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, &bin).and_then(|_| f.sync_all()));
+    #[cfg(unix)]
+    let written = written.and_then(|_| std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755)));
+    let done = written.map_err(|e| format!("{}: {e}", tmp.display())).and_then(|_| replace(exe, &tmp, dir, &name));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
+    done
+}
+
+/// Put `tmp` in place of `exe` and keep the old one. Returns where the old one is.
+fn replace(exe: &Path, tmp: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
     let mut old = dir.join(format!("{name}.old"));
     if std::fs::remove_file(&old).is_err() && old.exists() {
         // Windows: an older copy that is still running (the service was not restarted since the last update)
@@ -219,14 +244,14 @@ pub fn install(m: &Manifest, exe: &Path) -> Result<PathBuf, String> {
         // Windows lets a running program's file be renamed but not replaced or written: move the running copy (the
         // service) aside, then put the new one in its place
         std::fs::rename(exe, &old).map_err(|e| format!("moving the old binary aside: {e}"))?;
-        if let Err(e) = std::fs::rename(&tmp, exe) {
+        if let Err(e) = std::fs::rename(tmp, exe) {
             let _ = std::fs::rename(&old, exe);
             return Err(format!("{}: {e}", exe.display()));
         }
         return Ok(old);
     }
     std::fs::copy(exe, &old).map_err(|e| format!("keeping the old binary: {e}"))?;
-    std::fs::rename(&tmp, exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    std::fs::rename(tmp, exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     Ok(old)
 }
 
@@ -346,6 +371,7 @@ mod tests {
         let files: std::collections::HashMap<String, Vec<u8>> = [
             ("/manifest.json".to_string(), mb), ("/manifest.json.sig".to_string(), ms.into_bytes()),
             ("/bad.json".to_string(), bb), ("/bad.json.sig".to_string(), bs.into_bytes()), ("/bin".to_string(), new_bin.clone()),
+            ("/hop".to_string(), b"/bin".to_vec()), ("/plain".to_string(), b"http://example.com/bin".to_vec()), ("/round".to_string(), b"/round".to_vec()),
             ("/stale.json".to_string(), sb), ("/stale.json.sig".to_string(), ss.into_bytes()),
             ("/noexp.json".to_string(), nb), ("/noexp.json.sig".to_string(), ns.into_bytes()),
         ].into_iter().collect();
@@ -356,7 +382,8 @@ mod tests {
                 let n = std::io::Read::read(&mut s, &mut buf).unwrap_or(0);
                 let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("/").to_string();
                 let body = files.get(&path).cloned().unwrap_or_default();
-                let head = format!("HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", if files.contains_key(&path) { "200 OK" } else { "404 Not Found" }, body.len());
+                let to = if ["/hop", "/plain", "/round"].contains(&path.as_str()) { String::from_utf8_lossy(&body).into_owned() } else { String::new() };
+                let head = format!("HTTP/1.1 {}\r\nLocation: {to}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", if !to.is_empty() { "302 Found" } else if files.contains_key(&path) { "200 OK" } else { "404 Not Found" }, body.len());
                 let _ = std::io::Write::write_all(&mut s, head.as_bytes());
                 let _ = std::io::Write::write_all(&mut s, &body);
             }
@@ -364,7 +391,20 @@ mod tests {
         let key = [k.verifying_key()];
         assert!(check(&format!("{base}/manifest.json"), &key, "9.0.0").unwrap().is_none(), "already newest");
         let m = check(&format!("{base}/manifest.json"), &key, "0.1.0").unwrap().expect("offered");
+        // L-2 of the 2026-12 report: a link waiting under the old temporary name is not written through
+        #[cfg(unix)]
+        {
+            std::fs::write(d.path().join("victim"), b"mine").unwrap();
+            std::os::unix::fs::symlink(d.path().join("victim"), d.path().join(".aineb-agent.new")).unwrap();
+        }
         let old = install(&m, &exe).unwrap();
+        #[cfg(unix)]
+        assert_eq!(std::fs::read(d.path().join("victim")).unwrap(), b"mine");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".new")).count(), usize::from(cfg!(unix)), "no temporary file stays");
+        // every step of a redirect has to be https (here: or this computer)
+        assert_eq!(fetch(&format!("{base}/hop"), 100).unwrap(), new_bin);
+        assert!(fetch(&format!("{base}/plain"), 100).unwrap_err().contains("non-https"));
+        assert!(fetch(&format!("{base}/round"), 100).unwrap_err().contains("too many"));
         assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
         assert_eq!(std::fs::read(&old).unwrap(), b"old binary");
         let m = check(&format!("{base}/bad.json"), &key, "0.1.0").unwrap().unwrap();

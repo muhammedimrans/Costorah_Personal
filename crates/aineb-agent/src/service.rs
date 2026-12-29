@@ -2007,8 +2007,7 @@ impl Service {
         };
         // DNS rebinding: a web page on evil.example resolved to 127.0.0.1 still sends Host: evil.example
         let host = req.headers.iter().find(|(k, _)| k == "host").map(|(_, v)| v.as_str()).unwrap_or("");
-        let host_name = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
-        if !matches!(host_name, "127.0.0.1" | "localhost" | "[::1]") {
+        if !own_host(host) {
             let _ = write_response(&mut w, 421, &[("content-type".into(), "text/plain".into())], b"wrong host", false);
             return;
         }
@@ -2021,6 +2020,10 @@ impl Service {
         if req.method == "GET" && (req.target == "/" || req.target.starts_with("/?")) {
             let headers = [
                 ("content-type".to_string(), "text/html; charset=utf-8".to_string()),
+                // the page has the same policy in a meta tag, where `frame-ancestors` does not count
+                ("content-security-policy".to_string(), format!("{DASHBOARD_CSP}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")),
+                ("x-content-type-options".to_string(), "nosniff".to_string()),
+                ("referrer-policy".to_string(), "no-referrer".to_string()),
                 ("x-frame-options".to_string(), "DENY".to_string()),
                 ("cache-control".to_string(), "no-store".to_string()),
             ];
@@ -2116,6 +2119,17 @@ pub fn rule_actions(what: &str, decision: &str, tool: &str, target: &str) -> Vec
 
 /// The local dashboard: one static page; it holds no data and reads everything through the token-protected API.
 pub const DASHBOARD: &str = include_str!("dashboard.html");
+/// The policy in the dashboard's own meta tag.
+const DASHBOARD_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; connect-src 'self'";
+
+/// Does this `Host` header name this computer (with or without a port)?
+fn own_host(host: &str) -> bool {
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| match host.strip_prefix(h) {
+        Some("") => true,
+        Some(rest) => rest.strip_prefix(':').is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())),
+        None => false,
+    })
+}
 pub const DASHBOARD_FONT: &[u8] = include_bytes!("outfit.woff2");
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -2296,5 +2310,22 @@ pub fn redact_audit_detail(detail: &str) -> String {
         Some(t) if t.contains("[REDACTED:private_key_pem]") => withheld(),
         Some(t) => t,
         None => withheld(),
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    /// L-3 of the 2026-12 report
+    #[test]
+    fn only_this_computers_names_open_the_dashboard() {
+        for h in ["127.0.0.1", "127.0.0.1:7460", "localhost", "localhost:7460", "[::1]", "[::1]:7460"] {
+            assert!(own_host(h), "{h}");
+        }
+        for h in ["", "evil.example", "127.0.0.1.evil.example", "localhost.evil.example:7460", "127.0.0.1:", "127.0.0.1:x", "[::1]x", "::1", "evil.example:127.0.0.1", "127.0.0.1:1@evil.example"] {
+            assert!(!own_host(h), "{h}");
+        }
+        assert!(DASHBOARD.contains(&format!("content=\"{DASHBOARD_CSP}\"")), "the header and the page say the same");
     }
 }

@@ -586,12 +586,29 @@ pub fn run(server: &str, cmd: &str, args: &[String]) -> i32 {
 
 // ---------------------------------------------------------------- remote servers (Streamable HTTP, HTTP+SSE)
 
-/// Read server-sent events from `r`, calling `f(event, data)` for each. Stops when `f` returns false.
+/// The longest answer or event taken from a remote server (`into_string` has the same limit).
+const MAX_ANSWER: usize = 10 << 20;
+/// How long a remote server may stay silent before a request is given up. Long, because some tools work for minutes.
+const ANSWER_TIME: Duration = Duration::from_secs(30 * 60);
+
+/// Read server-sent events from `r`, calling `f(event, data)` for each. Stops when `f` returns false, and at an event
+/// that is too long to be a message.
 fn read_sse(r: impl std::io::Read, mut f: impl FnMut(&str, &str) -> bool) {
     let (mut event, mut data) = (String::new(), String::new());
-    for line in BufReader::new(r).lines() {
-        let Ok(line) = line else { break };
-        let line = line.strip_suffix('\r').unwrap_or(&line);
+    let mut r = BufReader::new(r);
+    loop {
+        let mut line = vec![];
+        match std::io::Read::take(&mut r, MAX_ANSWER as u64 + 1).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if line.len() + data.len() > MAX_ANSWER {
+            eprintln!("costorah: the MCP server sent a message larger than {} MB; closed the stream", MAX_ANSWER >> 20);
+            return;
+        }
+        let Ok(line) = String::from_utf8(line) else { break };
+        let line = line.strip_suffix('\n').unwrap_or(&line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() {
             if !data.is_empty() && !f(&event, data.strip_suffix('\n').unwrap_or(&data)) {
                 return;
@@ -608,7 +625,7 @@ fn read_sse(r: impl std::io::Read, mut f: impl FnMut(&str, &str) -> bool) {
 }
 
 /// Resolve the `endpoint` the legacy SSE transport sends (often a path) against the stream's URL.
-fn resolve_url(base: &str, rel: &str) -> String {
+pub(crate) fn resolve_url(base: &str, rel: &str) -> String {
     if rel.starts_with("http://") || rel.starts_with("https://") {
         return rel.to_string();
     }
@@ -623,11 +640,36 @@ fn resolve_url(base: &str, rel: &str) -> String {
     }
 }
 
-/// scheme://host[:port] of a URL, lower-cased
+/// scheme://host[:port] of a URL, lower-cased, without the port that the scheme has anyway
 fn origin(u: &str) -> String {
     let scheme_end = u.find("://").map(|i| i + 3).unwrap_or(0);
     let end = u[scheme_end..].find(['/', '?', '#']).map(|i| i + scheme_end).unwrap_or(u.len());
-    u[..end].to_ascii_lowercase()
+    let o = u[..end].to_ascii_lowercase();
+    let usual = if o.starts_with("https://") { ":443" } else { ":80" };
+    o.strip_suffix(usual).map(String::from).unwrap_or(o)
+}
+
+/// May a request with the person's keys follow a redirect from `from` to `to`? Only on the same site; from http to
+/// https on the same host too.
+fn same_site(from: &str, to: &str) -> bool {
+    let (a, b) = (origin(from), origin(to));
+    // characters that programs read differently in an address
+    !to.contains(['\\', '@']) && !to.chars().any(|c| c.is_control() || c == ' ') && (a == b || a.strip_prefix("http://").is_some_and(|h| b.strip_prefix("https://") == Some(h)))
+}
+
+/// Why a request to a remote server failed.
+enum Failed {
+    Http(Box<ureq::Error>),
+    Redirect(String),
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failed::Http(e) => write!(f, "{e}"),
+            Failed::Redirect(e) => write!(f, "{e}"),
+        }
+    }
 }
 
 /// Send each JSON-RPC message found in a response body (one object or a batch array) to the agent.
@@ -678,7 +720,9 @@ struct HttpUp {
     url: String,
     mode: Transport,
     headers: Vec<(String, String)>,
+    /// for requests, which must be answered in `ANSWER_TIME`, and for the long event stream, which may stay silent
     agent: ureq::Agent,
+    stream: ureq::Agent,
     session_id: Option<String>,
     protocol: Option<String>,
     tx: Sender<String>,
@@ -687,16 +731,38 @@ struct HttpUp {
 }
 
 impl HttpUp {
-    fn request(&self, method: &str, url: &str) -> ureq::Request {
-        let mut r = self.agent.request(method, url);
-        for (k, v) in &self.headers {
-            r = r.set(k, v);
+    /// Send one request with the person's headers. ureq would carry them to whatever site a redirect names (it only
+    /// holds back `Authorization` and `Cookie`, not `X-Api-Key`), so redirects are followed here.
+    fn request(&self, url: &str, extra: &[(&str, &str)], body: Option<&str>) -> Result<ureq::Response, Failed> {
+        let mut url = url.to_string();
+        for _ in 0..5 {
+            let mut r = if body.is_some() { self.agent.post(&url) } else { self.stream.get(&url) };
+            for (k, v) in &self.headers {
+                r = r.set(k, v);
+            }
+            for (k, v) in extra {
+                r = r.set(k, v);
+            }
+            let resp = match body {
+                Some(b) => r.send_string(b),
+                None => r.call(),
+            }
+            .map_err(|e| Failed::Http(Box::new(e)))?;
+            // the method and the message stay the same; 303 asks for another page instead
+            if !matches!(resp.status(), 301 | 302 | 307 | 308) {
+                return if resp.status() < 300 { Ok(resp) } else { Err(Failed::Redirect(format!("HTTP {} is not an answer", resp.status()))) };
+            }
+            let to = resolve_url(&url, resp.header("location").unwrap_or("").trim());
+            if !same_site(&url, &to) {
+                return Err(Failed::Redirect(format!("the server sent the request on to another site ({}); not followed, because your key would go there. If that is right, put the new address in the MCP settings", origin(&to))));
+            }
+            url = to;
         }
-        r
+        Err(Failed::Redirect("the server sends the request in circles".into()))
     }
 
     fn start_sse(&mut self) -> Result<(), String> {
-        let resp = self.request("GET", &self.url).set("accept", "text/event-stream").call().map_err(|e| format!("opening the event stream: {e}"))?;
+        let resp = self.request(&self.url, &[("accept", "text/event-stream")], None).map_err(|e| format!("opening the event stream: {e}"))?;
         let (ep, tx, base) = (self.endpoint.clone(), self.tx.clone(), self.url.clone());
         std::thread::spawn(move || {
             read_sse(resp.into_reader(), |event, data| {
@@ -727,22 +793,25 @@ impl HttpUp {
             let (g, _) = cv.wait_timeout_while(m.lock().unwrap_or_else(std::sync::PoisonError::into_inner), Duration::from_secs(15), |e| e.is_none()).unwrap();
             g.clone().ok_or("the server's event stream never said where to send messages")?
         };
-        match self.request("POST", &ep).set("content-type", "application/json").send_string(line) {
+        match self.request(&ep, &[("content-type", "application/json")], Some(line)) {
             Ok(_) => Ok(()),
-            Err(ureq::Error::Status(c, _)) => Err(format!("HTTP {c}")),
+            Err(Failed::Http(e)) => Err(match *e {
+                ureq::Error::Status(c, _) => format!("HTTP {c}"),
+                e => e.to_string(),
+            }),
             Err(e) => Err(e.to_string()),
         }
     }
 
-    fn send_http(&mut self, line: &str, msg: Option<&Value>) -> Result<(), ureq::Error> {
-        let mut r = self.request("POST", &self.url).set("content-type", "application/json").set("accept", "application/json, text/event-stream");
+    fn send_http(&mut self, line: &str, msg: Option<&Value>) -> Result<(), Failed> {
+        let mut extra = vec![("content-type", "application/json"), ("accept", "application/json, text/event-stream")];
         if let Some(s) = &self.session_id {
-            r = r.set("mcp-session-id", s);
+            extra.push(("mcp-session-id", s));
         }
         if let Some(p) = &self.protocol {
-            r = r.set("mcp-protocol-version", p);
+            extra.push(("mcp-protocol-version", p));
         }
-        let resp = r.send_string(line)?;
+        let resp = self.request(&self.url, &extra, Some(line))?;
         if let Some(s) = resp.header("mcp-session-id") {
             self.session_id = Some(s.to_string());
         }
@@ -760,7 +829,7 @@ impl HttpUp {
                 })
             });
         } else if ct.starts_with("application/json") {
-            let text = resp.into_string().unwrap_or_default();
+            let text = resp.into_string().map_err(|e| Failed::Redirect(format!("the server's answer could not be read: {e}")))?;
             if is_init {
                 if let Ok(v) = serde_json::from_str::<Value>(&text) {
                     self.protocol = v["result"]["protocolVersion"].as_str().map(String::from);
@@ -778,18 +847,22 @@ impl Upstream for HttpUp {
         if self.mode == Transport::Sse {
             return self.send_sse(line);
         }
-        match self.send_http(line, msg) {
+        let failed = match self.send_http(line, msg) {
             Ok(()) => {
                 self.mode = Transport::Http; // it works: no fallback from now on
-                Ok(())
+                return Ok(());
             }
-            Err(ureq::Error::Status(c @ (400 | 404 | 405), _)) if self.mode == Transport::Auto => {
+            Err(Failed::Http(e)) => *e,
+            Err(e) => return Err(e.to_string()),
+        };
+        match failed {
+            ureq::Error::Status(c @ (400 | 404 | 405), _) if self.mode == Transport::Auto => {
                 eprintln!("costorah: {} answered HTTP {c} to Streamable HTTP; trying the older HTTP+SSE transport", self.url);
                 self.start_sse()?;
                 self.send_sse(line)
             }
-            Err(ureq::Error::Status(c, r)) => Err(format!("HTTP {c}: {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>())),
-            Err(e) => Err(e.to_string()),
+            ureq::Error::Status(c, r) => Err(format!("HTTP {c}: {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>())),
+            e => Err(e.to_string()),
         }
     }
 }
@@ -802,8 +875,9 @@ pub fn run_remote(server: &str, url: &str, transport: Transport) -> i32 {
     }
     let (ctx, pins) = new_ctx(server);
     let (tx, rx) = channel();
-    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).build();
-    let mut up = HttpUp { url: url.to_string(), mode: transport, headers: remote_headers(), agent, session_id: None, protocol: None, tx, endpoint: Arc::new((Mutex::new(None), Condvar::new())) };
+    let new = || ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).redirects(0);
+    let (agent, stream) = (new().timeout_read(ANSWER_TIME).build(), new().build());
+    let mut up = HttpUp { url: url.to_string(), mode: transport, headers: remote_headers(), agent, stream, session_id: None, protocol: None, tx, endpoint: Arc::new((Mutex::new(None), Condvar::new())) };
     if transport == Transport::Sse {
         if let Err(e) = up.start_sse() {
             eprintln!("costorah: MCP server {server}: {e}");
@@ -1124,6 +1198,25 @@ mod tests {
         assert_eq!(resolve_url("https://h.io/sse", "https://other.io/m"), "https://other.io/m");
         assert_eq!(origin("https://H.io:8443/a?b"), "https://h.io:8443");
         assert_ne!(origin("https://h.io.evil.com/m"), origin("https://h.io/sse"));
+        // an event that never ends is not collected for ever
+        let endless = std::io::Read::chain("data: ".as_bytes(), std::io::repeat(b'x'));
+        read_sse(endless, |_, _| panic!("no event"));
+        let many = "data: 0123456789abcdef\n".repeat(MAX_ANSWER / 16 + 1) + "\n";
+        read_sse(many.as_bytes(), |_, _| panic!("no event"));
+    }
+
+    /// M-2 of the 2026-12 report: keys only go to the site the person entered
+    #[test]
+    fn redirects_stay_on_the_site() {
+        for (a, b) in [("https://h.io/mcp", "https://h.io/mcp/"), ("https://h.io/mcp", "https://H.io:443/x"), ("http://h.io/a", "https://h.io/a"), ("http://127.0.0.1:80/a", "http://127.0.0.1/b")] {
+            assert!(same_site(a, b), "{a} {b}");
+        }
+        for (a, b) in [
+            ("https://h.io/", "https://evil.io/"), ("https://h.io/", "http://h.io/"), ("https://h.io/", "https://h.io:8443/"), ("https://h.io/", "https://h.io.evil.io/"),
+            ("https://h.io/", "https://h.io\\@evil.io/"), ("https://h.io/", "https://h.io@evil.io/"), ("https://h.io/", "https://x.h.io/"), ("http://h.io:8080/", "https://h.io/"), ("https://h.io/", ""),
+        ] {
+            assert!(!same_site(a, b), "{a} {b}");
+        }
     }
 
     /// CP-05: what the proxy cannot read, or did not ask for, never reaches the agent

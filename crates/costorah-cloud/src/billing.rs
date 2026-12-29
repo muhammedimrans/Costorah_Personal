@@ -313,8 +313,9 @@ async fn webhook(State(st): St, headers: HeaderMap, body: Bytes) -> R<Json<Value
     let sig = headers.get("stripe-signature").and_then(|v| v.to_str().ok()).ok_or_else(|| bad("missing Stripe-Signature"))?;
     verify_webhook(&stripe.webhook_secret, sig, &body, now()).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("bad signature: {e}")))?;
     let ev: Value = serde_json::from_slice(&body).map_err(|_| bad("body must be JSON"))?;
-    if ev["livemode"] == true && !stripe.live {
-        return Err(bad("live-mode event on a test-mode server"));
+    // both ways round: a test payment must not open a paid account either
+    if ev["livemode"].as_bool() != Some(stripe.live) {
+        return Err(bad(if stripe.live { "test-mode event on a live-mode server" } else { "live-mode event on a test-mode server" }));
     }
     let id = ev["id"].as_str().ok_or_else(|| bad("event without id"))?;
     let made = ev["created"].as_i64().unwrap_or(0);

@@ -9,11 +9,13 @@
 //!   * Network: the command gets its own empty network (only its own loopback). The way out is Costorah's proxy,
 //!     which runs outside the box and connects only to hosts on the allowed list (`aineb-agent egress`), on ports 80
 //!     and 443, and never to this computer's own addresses or the cloud metadata address. HTTP_PROXY / HTTPS_PROXY
-//!     point at it; programs that ignore those variables simply cannot connect. The Costorah service is reachable on
+//!     point at it; programs that ignore those variables simply cannot connect. The bytes have to go to the host that
+//!     was allowed: `boxwire.rs` checks the name in the request and in the TLS greeting. The Costorah service is reachable on
 //!     its usual address, so the hooks and the MCP proxy keep working inside.
-//!   * Files: the agents' hook settings and MCP lists, the Costorah state folder and the aineb-agent program are
-//!     mounted read-only; `secrets.json`, `device.key` and `token` are hidden (the hooks inside use `box-token`,
-//!     which cannot answer approvals, change rules or turn the kill switch off). Linux: what runs outside the box later
+//!   * Files: the agents' hook settings and MCP lists, and the aineb-agent program are mounted read-only. Of the
+//!     Costorah state folder the box sees only what the hooks need (`BOX_STATE_FILES`), read-only: no conversations,
+//!     audit log, canary list or keys. The hooks inside use `box-token`, which cannot answer approvals, change rules or
+//!     turn the kill switch off. Linux: what runs outside the box later
 //!     (shell start-up files, autostart, `~/.local/bin`, ...; `STARTUP_HOME_PATHS`) is read-only too. The rest of the home
 //!     folder stays writable.
 //!   * Escapes: a private /proc (other processes are invisible), the per-user runtime folder (D-Bus, keyring and
@@ -40,6 +42,7 @@
 // the Windows box uses only part of the shared code (the proxy, the command line)
 #![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 
+use crate::boxwire::Body;
 use serde_json::json;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
@@ -178,16 +181,27 @@ impl Rules {
     }
 }
 
+/// The IPv4 address inside an IPv6 one, which a gateway or the system itself may connect to in its place:
+/// `::ffff:a.b.c.d`, `::ffff:0:a.b.c.d`, `::a.b.c.d`, NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`).
+fn embedded_v4(v: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let s = v.segments();
+    let v4 = |h: u16, l: u16| std::net::Ipv4Addr::from(((h as u32) << 16) | l as u32);
+    match s {
+        // `::` and `::1` are IPv6 addresses of their own
+        [0, 0, 0, 0, 0, 0, 0, 0 | 1] => None,
+        [0, 0, 0, 0, 0, 0 | 0xffff, h, l] | [0, 0, 0, 0, 0xffff, 0, h, l] | [0x64, 0xff9b, 0, 0, 0, 0, h, l] => Some(v4(h, l)),
+        [0x2002, h, l, ..] => Some(v4(h, l)),
+        _ => None,
+    }
+}
+
 /// Addresses the proxy never connects to, whatever the host name: this computer, link-local (cloud metadata at
 /// 169.254.169.254), unspecified, multicast and broadcast.
 pub fn address_refused(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_multicast() || v.is_broadcast() || v.octets()[0] == 0,
         IpAddr::V6(v) => {
-            if let Some(m) = v.to_ipv4_mapped() {
-                return address_refused(IpAddr::V4(m));
-            }
-            v.is_loopback() || v.is_unspecified() || v.is_multicast() || (v.segments()[0] & 0xffc0) == 0xfe80
+            embedded_v4(v).is_some_and(|m| address_refused(IpAddr::V4(m))) || v.is_loopback() || v.is_unspecified() || v.is_multicast() || (v.segments()[0] & 0xffc0) == 0xfe80
         }
     }
 }
@@ -203,16 +217,7 @@ pub fn address_private(ip: IpAddr) -> bool {
         }
         IpAddr::V6(v) => {
             let s = v.segments();
-            // an IPv4 address inside an IPv6 one: ::ffff:a.b.c.d, ::a.b.c.d, NAT64 (64:ff9b::/96), 6to4 (2002::/16)
-            let v4 = |h: u16, l: u16| IpAddr::V4(std::net::Ipv4Addr::from(((h as u32) << 16) | l as u32));
-            let inner = if s[..5] == [0; 5] && (s[5] == 0 || s[5] == 0xffff) || s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-                Some(v4(s[6], s[7]))
-            } else if s[0] == 0x2002 {
-                Some(v4(s[1], s[2]))
-            } else {
-                None
-            };
-            inner.map(|i| address_private(i) || address_refused(i)).unwrap_or(false)
+            embedded_v4(v).is_some_and(|i| address_private(IpAddr::V4(i)) || address_refused(IpAddr::V4(i)))
                 || (s[0] & 0xfe00) == 0xfc00 // fc00::/7, private
                 || (s[0] & 0xffc0) == 0xfec0 // fec0::/10, the older private range
                 || (s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1) // 64:ff9b:1::/48, local NAT64
@@ -252,8 +257,10 @@ pub struct ProxyRequest {
     pub connect: bool,
     pub host: String,
     pub port: u16,
-    /// for plain HTTP: the request head rewritten for the server (origin-form target)
+    /// for plain HTTP: the request head rewritten for the server (origin-form target, `Host` as asked for)
     pub head: Vec<u8>,
+    /// for plain HTTP: what follows the head
+    pub body: Body,
 }
 
 fn split_host_port(s: &str, default: u16) -> Option<(String, u16)> {
@@ -274,53 +281,37 @@ fn split_host_port(s: &str, default: u16) -> Option<(String, u16)> {
 }
 
 pub fn parse_request(head: &[u8]) -> Result<ProxyRequest, String> {
-    let text = std::str::from_utf8(head).map_err(|_| "request is not text")?;
-    let mut lines = text.split("\r\n");
-    let first = lines.next().unwrap_or("");
+    let (first, headers) = crate::boxwire::strict_lines(head)?;
     let mut parts = first.split(' ');
     let (method, target, version) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    if !version.starts_with("HTTP/1.") || parts.next().is_some() {
+    if !matches!(version, "HTTP/1.0" | "HTTP/1.1") || parts.next().is_some() {
         return Err("not an HTTP/1 request".into());
     }
     if method == "CONNECT" {
         let (host, port) = split_host_port(target, 443).ok_or("bad CONNECT target")?;
-        return Ok(ProxyRequest { connect: true, host, port, head: vec![] });
+        return Ok(ProxyRequest { connect: true, host, port, head: vec![], body: Body::Bytes(0) });
     }
-    let rest = target.strip_prefix("http://").ok_or("only CONNECT and http:// requests go through the proxy")?;
-    let (authority, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
-    };
+    // the scheme may be written in capitals
+    let rest = target.get(..7).filter(|s| s.eq_ignore_ascii_case("http://")).map(|_| &target[7..]).ok_or("only CONNECT and http:// requests go through the proxy")?;
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len()));
     if authority.contains('@') {
         return Err("user names in proxy URLs are not supported".into());
     }
     let (host, port) = split_host_port(authority, 80).ok_or("bad host")?;
-    let mut out = format!("{method} {path} {version}\r\n");
-    for l in lines {
-        let lower = l.to_ascii_lowercase();
-        if lower.starts_with("proxy-") {
-            continue;
-        }
-        out.push_str(l);
-        out.push_str("\r\n");
-    }
-    // the head ended with an empty line; split("\r\n") gave two empty strings for it, so one "\r\n" too many
-    while out.ends_with("\r\n\r\n\r\n") {
-        out.truncate(out.len() - 2);
-    }
-    Ok(ProxyRequest { connect: false, host, port, head: out.into_bytes() })
+    let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+    let (head, body) = crate::boxwire::rewrite(method, &path, version, &headers, &host, port)?;
+    Ok(ProxyRequest { connect: false, host, port, head, body })
 }
 
 /// Read up to the end of the request head. Returns (head including the empty line, bytes read past it).
 fn read_head(r: &mut impl Read) -> io::Result<(Vec<u8>, Vec<u8>)> {
-    let mut buf = Vec::with_capacity(1024);
+    read_head_after(r, Vec::with_capacity(1024))
+}
+
+/// As `read_head`, when some of it was read already.
+fn read_head_after(r: &mut impl Read, mut buf: Vec<u8>) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let mut chunk = [0u8; 2048];
     loop {
-        let n = r.read(&mut chunk)?;
-        if n == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed before the request ended"));
-        }
-        buf.extend_from_slice(&chunk[..n]);
         if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             let rest = buf.split_off(i + 4);
             return Ok((buf, rest));
@@ -328,12 +319,19 @@ fn read_head(r: &mut impl Read) -> io::Result<(Vec<u8>, Vec<u8>)> {
         if buf.len() > 32 * 1024 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "request head too long"));
         }
+        let n = r.read(&mut chunk)?;
+        if n == 0 {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed before the request ended"));
+        }
+        buf.extend_from_slice(&chunk[..n]);
     }
 }
 
 pub trait Duplex: Read + Write + Send + Sized + 'static {
     fn dup(&self) -> io::Result<Self>;
     fn shut_write(&self);
+    /// End both directions, also for the copies made with `dup`.
+    fn shut(&self);
     fn set_timeout(&self, d: Option<Duration>);
 }
 impl Duplex for TcpStream {
@@ -342,6 +340,9 @@ impl Duplex for TcpStream {
     }
     fn shut_write(&self) {
         let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+    fn shut(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Both);
     }
     fn set_timeout(&self, d: Option<Duration>) {
         let _ = self.set_read_timeout(d);
@@ -354,6 +355,9 @@ impl Duplex for std::os::unix::net::UnixStream {
     }
     fn shut_write(&self) {
         let _ = self.shutdown(std::net::Shutdown::Write);
+    }
+    fn shut(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Both);
     }
     fn set_timeout(&self, d: Option<Duration>) {
         let _ = self.set_read_timeout(d);
@@ -424,18 +428,38 @@ pub fn handle_proxy_or_service<C: Duplex>(mut c: C, rules: &Rules, service: Opti
     let Some(mut up) = addrs.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(10)).ok()) else {
         return refuse(&mut c, 502, &format!("could not connect to {}", req.host));
     };
-    c.set_timeout(None);
-    if req.connect {
-        if c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").is_err() {
+    if !req.connect {
+        c.set_timeout(None);
+        return crate::boxwire::one_exchange(c, up, &req.head, req.body, extra);
+    }
+    if c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").is_err() {
+        return;
+    }
+    // every host is allowed: nothing to hold the connection to
+    if rules.egress.mode == "off" {
+        c.set_timeout(None);
+        if !extra.is_empty() && up.write_all(&extra).is_err() {
             return;
         }
-    } else if up.write_all(&req.head).is_err() {
-        return;
+        return splice(c, up);
     }
-    if !extra.is_empty() && up.write_all(&extra).is_err() {
-        return;
+    let no = |e: &str| log("deny", &format!("connection to {}:{} refused: {e}", req.host, req.port));
+    if req.port == 80 {
+        // some programs open a tunnel for plain HTTP as well
+        c.set_timeout(None);
+        let Ok((head, extra)) = read_head_after(&mut c, extra) else { return };
+        return match crate::boxwire::inner_request(&head, &req.host, req.port) {
+            Ok((head, body)) => crate::boxwire::one_exchange(c, up, &head, body, extra),
+            Err(e) => {
+                no(&e);
+                refuse(&mut c, 403, &e)
+            }
+        };
     }
-    splice(c, up);
+    c.set_timeout(None);
+    if let Err(e) = crate::boxwire::checked_tunnel(c, up, &req.host, extra) {
+        no(&e);
+    }
 }
 
 /// One Windows command line from separate arguments, quoted the way the C runtime and most programs split it again
@@ -510,8 +534,88 @@ fn startup_paths(home: &Path, allow: &[String]) -> Vec<PathBuf> {
     v
 }
 
-/// Files and folders mounted read-only inside the box (only those that exist), and files hidden.
-pub fn protected_paths(home: &Path, cwd: &Path, state: &Path, allow: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+/// All that code in the box can read of Costorah's state folder: what the hooks and the MCP proxy need there. The rest
+/// (what earlier conversations did, the audit log, the canary list, keys) is not for the agent's eyes.
+pub const BOX_STATE_FILES: &[&str] = &[
+    "config.json", "box-token", "egress.json", "rules.json", "cloud-rules.json", "killswitch", "mcp-pins.json", "lastgood/config.json", "lastgood/egress.json", "lastgood/rules.json", "lastgood/cloud-rules.json",
+];
+
+/// Linux: a folder with copies of `BOX_STATE_FILES`, mounted over the state folder in the box and kept up to date from
+/// outside, so that a new rule and the kill switch count in there at once. It lies inside the state folder, which this
+/// very mount hides, so nothing in the box can reach the copies another way and change them.
+pub struct BoxState {
+    pub state: PathBuf,
+    pub dir: PathBuf,
+    seen: std::collections::HashMap<&'static str, (std::time::SystemTime, u64)>,
+}
+
+impl BoxState {
+    /// `programs`: Costorah's own programs, which stay reachable if they are in the state folder.
+    pub fn new(state: &Path, programs: &[PathBuf]) -> io::Result<BoxState> {
+        let state = state.canonicalize()?;
+        let all = state.join("box");
+        crate::state::ensure_dir(&all)?;
+        // left behind by boxes that were killed; the name begins with the number of the process that made it
+        for e in std::fs::read_dir(&all)?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.split('-').next().and_then(|p| p.parse::<u32>().ok()).is_some_and(|p| !Path::new(&format!("/proc/{p}")).exists()) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        let mut r = [0u8; 8];
+        rand::RngCore::fill_bytes(&mut rand::rng(), &mut r);
+        let dir = all.join(format!("{}-{}", std::process::id(), aineb_core::canary::hex(&r)));
+        crate::state::ensure_dir(&dir.join("lastgood"))?;
+        crate::state::ensure_dir(&dir)?;
+        for rel in programs.iter().filter(|p| p.is_file()).filter_map(|p| p.strip_prefix(&state).ok()) {
+            if let Some(d) = rel.parent() {
+                std::fs::create_dir_all(dir.join(d))?;
+            }
+            std::fs::hard_link(state.join(rel), dir.join(rel)).or_else(|_| std::fs::copy(state.join(rel), dir.join(rel)).map(drop))?;
+        }
+        let mut b = BoxState { state, dir, seen: Default::default() };
+        b.sync()?;
+        Ok(b)
+    }
+
+    /// Bring the copies up to date.
+    pub fn sync(&mut self) -> io::Result<()> {
+        for f in BOX_STATE_FILES {
+            let (from, to) = (self.state.join(f), self.dir.join(f));
+            let now = from.metadata().ok().filter(|m| m.is_file()).and_then(|m| Some((m.modified().ok()?, m.len())));
+            if now.as_ref() == self.seen.get(f) {
+                continue;
+            }
+            match now {
+                Some(n) => {
+                    crate::state::write_private(&to, &std::fs::read(&from)?)?;
+                    self.seen.insert(f, n);
+                }
+                None => {
+                    std::fs::remove_file(&to)?;
+                    self.seen.remove(f);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep them so until the watch is dropped; then remove them.
+    pub fn watch(mut self) -> MissingWatch {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::spawn(move || {
+            while matches!(rx.recv_timeout(Duration::from_millis(200)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                // a file that is being replaced this moment is read the next time
+                let _ = self.sync();
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        });
+        MissingWatch(Some(tx), Some(t))
+    }
+}
+
+/// Files and folders mounted read-only inside the box (only those that exist).
+pub fn protected_paths(home: &Path, cwd: &Path, state: &Path, allow: &[String]) -> Vec<PathBuf> {
     let mut ro = startup_paths(home, allow);
     // the same lists as the macOS box: settings, MCP lists, and git files that run programs outside the box later
     ro.extend(crate::seatbelt::PROTECTED_HOME_FILES.iter().map(|r| home.join(r)));
@@ -526,15 +630,11 @@ pub fn protected_paths(home: &Path, cwd: &Path, state: &Path, allow: &[String]) 
     if let Some(e) = crate::apparmor::run_from() {
         ro.push(e);
     }
-    let hide = vec![state.join("secrets.json"), state.join("device.key"), state.join("token")];
-    let keep = |v: Vec<PathBuf>| {
-        // the project itself stays writable, also when a link leads there
-        let mut out: Vec<PathBuf> = v.into_iter().filter_map(|p| p.canonicalize().ok()).filter(|p| !cwd.starts_with(p) || p == state).collect();
-        out.sort();
-        out.dedup();
-        out
-    };
-    (keep(ro), keep(hide))
+    // the project itself stays writable, also when a link leads there
+    let mut out: Vec<PathBuf> = ro.into_iter().filter_map(|p| p.canonicalize().ok()).filter(|p| !cwd.starts_with(p) || p == state).collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Where programs keep passwords, keys and tokens, under the home folder: nothing inside the box may read these
@@ -1114,6 +1214,8 @@ mod linux {
     struct Plan {
         uid: u32,
         gid: u32,
+        /// what the box sees of the state folder, and where
+        state: (CString, CString),
         ro: Vec<CString>,
         hide_files: Vec<CString>,
         tmpfs: Vec<CString>,
@@ -1168,7 +1270,7 @@ mod linux {
         }
         let home = crate::state::home();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let (ro, hide) = protected_paths(&home, &cwd, &dir, &o.allow_write);
+        let ro = protected_paths(&home, &cwd, &dir, &o.allow_write);
         // SAFETY: getuid and getgid take nothing and cannot fail.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
         let mut tmpfs = vec![];
@@ -1187,10 +1289,20 @@ mod linux {
         }
         let (secret_dirs, secret_files) = secret_paths(&home, &o.show);
         let landlock_readable = landlock_readable(&home, &cwd);
+        let box_state = match crate::state::ensure_dir(&dir).and_then(|_| BoxState::new(&dir, &ro)) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("aineb-run: could not prepare the box's view of {}: {e}", dir.display());
+                return 125;
+            }
+        };
+        // these are gone with the rest of the state folder
+        let outside = |p: &&PathBuf| !p.starts_with(&box_state.state);
         let tmp = match private_tmp() {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("aineb-run: temporary folder: {e}");
+                let _ = std::fs::remove_dir_all(&box_state.dir);
                 return 125;
             }
         };
@@ -1202,6 +1314,7 @@ mod linux {
         if o.network && proxy_l.is_none() {
             eprintln!("aineb-run: could not start the proxy in {}", tmp.display());
             let _ = std::fs::remove_dir_all(&tmp);
+            let _ = std::fs::remove_dir_all(&box_state.dir);
             return 125;
         }
         // the command's environment
@@ -1222,10 +1335,11 @@ mod linux {
         let plan = Plan {
             uid,
             gid,
+            state: (cstr(&box_state.dir), cstr(&box_state.state)),
             ro: ro.iter().map(|p| cstr(p)).collect(),
-            hide_files: hide.iter().chain(secret_files.iter()).map(|p| cstr(p)).collect(),
+            hide_files: secret_files.iter().filter(outside).map(|p| cstr(p)).collect(),
             tmpfs,
-            secret_dirs: secret_dirs.iter().map(|p| cstr(p)).collect(),
+            secret_dirs: secret_dirs.iter().filter(outside).map(|p| cstr(p)).collect(),
             blank_sockets,
             landlock_readable,
             svc_addr,
@@ -1256,7 +1370,7 @@ mod linux {
             libc::signal(libc::SIGQUIT, libc::SIG_IGN);
         }
         let listen = cfg.listen.clone();
-        let watch = missing.watch(listen.clone());
+        let watch = (missing.watch(listen.clone()), box_state.watch());
         if let (Some(l), Some(addr)) = (svc_l, svc_addr) {
             std::thread::spawn(move || {
                 for c in l.incoming().flatten() {
@@ -1354,6 +1468,11 @@ mod linux {
         if let Err(e) = mount(Some(&c("proc")), &c("/proc"), Some(&c("proc")), libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC, None) {
             eprintln!("aineb-run: warning: could not mount a private /proc ({e}); processes outside the box stay visible (ptrace is still refused)");
         }
+        // before the read-only mounts, which cover it too
+        if let Err(e) = mount(Some(&plan.state.0), &plan.state.1, None, libc::MS_BIND, None) {
+            eprintln!("aineb-run: could not hide {}: {e}", plan.state.1.to_string_lossy());
+            return 125;
+        }
         for p in &plan.tmpfs {
             if let Err(e) = mount(Some(&c("tmpfs")), p, Some(&c("tmpfs")), libc::MS_NOSUID | libc::MS_NODEV, Some(&c("mode=0700,size=1m"))) {
                 eprintln!("aineb-run: could not hide {}: {e}", p.to_string_lossy());
@@ -1383,7 +1502,6 @@ mod linux {
                 return 125;
             }
         }
-        // after the state folder is read-only, hide the secrets in it
         for p in &plan.hide_files {
             if let Err(e) = mount(Some(&null), p, None, libc::MS_BIND, None) {
                 eprintln!("aineb-run: could not hide {}: {e}", p.to_string_lossy());
@@ -1582,6 +1700,11 @@ mod tests {
             assert!(decide(&r, "github.com", 443, fake(leaked)).unwrap_err().contains("local-only"), "{bad:?}");
         }
         // CP-25: an allowed name on a private network needs the person's word for that host
+        // L-1: this computer and the cloud metadata address, written inside an IPv6 address; also for a private host
+        for bad in [&["64:ff9b::a9fe:a9fe"][..], &["64:ff9b::7f00:1"], &["::127.0.0.1"], &["::ffff:127.0.0.1"], &["::ffff:0:127.0.0.1"], &["2002:7f00:1::"], &["2002:a9fe:a9fe::1"], &["::1"], &["::"], &["::2"]] {
+            assert!(decide(&r, "nas.test", 443, fake(bad)).is_err(), "{bad:?}");
+        }
+        assert!(decide(&r, "github.com", 443, fake(&["64:ff9b::8c52:7003"])).is_ok(), "a public address behind NAT64");
         for bad in [&["10.0.0.5"][..], &["192.168.1.1"], &["172.16.0.9"], &["100.64.1.1"], &["198.18.0.1"], &["192.0.0.8"], &["fd00::1"], &["::ffff:10.0.0.1"], &["64:ff9b::a00:1"], &["2002:a00:1::1"]] {
             let leaked: &'static [&'static str] = Box::leak(bad.to_vec().into_boxed_slice());
             assert!(decide(&r, "github.com", 443, fake(leaked)).unwrap_err().contains("private network"), "{bad:?}");
@@ -1605,7 +1728,7 @@ mod tests {
         assert_eq!((r.host.as_str(), r.port), ("2606:4700::1", 443));
         let r = parse_request(b"GET http://deb.debian.org/debian/x?y=1 HTTP/1.1\r\nHost: deb.debian.org\r\nProxy-Connection: keep-alive\r\nAccept: */*\r\n\r\n").unwrap();
         assert!(!r.connect && r.host == "deb.debian.org" && r.port == 80);
-        assert_eq!(String::from_utf8(r.head).unwrap(), "GET /debian/x?y=1 HTTP/1.1\r\nHost: deb.debian.org\r\nAccept: */*\r\n\r\n");
+        assert_eq!(String::from_utf8(r.head).unwrap(), "GET /debian/x?y=1 HTTP/1.1\r\nHost: deb.debian.org\r\nAccept: */*\r\nConnection: close\r\n\r\n");
         assert!(parse_request(b"GET /local HTTP/1.1\r\n\r\n").is_err());
         assert!(parse_request(b"GET http://u:p@x.test/ HTTP/1.1\r\n\r\n").is_err());
         assert!(parse_request(b"CONNECT a:b:c HTTP/1.1\r\n\r\n").is_err());
@@ -1623,7 +1746,7 @@ mod tests {
         std::fs::write(s.join("token"), "t").unwrap();
         std::fs::create_dir_all(w.path().join(".cursor")).unwrap();
         std::fs::write(w.path().join(".cursor/hooks.json"), "{}").unwrap();
-        let (ro, hide) = protected_paths(h.path(), w.path(), &s, &[]);
+        let ro = protected_paths(h.path(), w.path(), &s, &[]);
         let c = |p: PathBuf| p.canonicalize().unwrap();
         assert!(ro.contains(&c(h.path().join(".claude/settings.json"))));
         assert!(ro.contains(&c(w.path().join(".cursor/hooks.json"))));
@@ -1647,7 +1770,39 @@ mod tests {
             assert_eq!(m.set_aside().len(), 1);
             assert!(other.path().join("settings.json").exists() && w.path().join(".gemini").symlink_metadata().is_err());
         }
-        assert_eq!(hide, vec![c(s.join("secrets.json")), c(s.join("token"))]);
+    }
+
+    /// M-1 of the 2026-12 report: the box sees the few state files its hooks need, as they are now, and no others.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_box_sees_only_its_part_of_the_state() {
+        let t = tempfile::tempdir().unwrap();
+        let s = t.path().join("state");
+        std::fs::create_dir_all(s.join("lastgood")).unwrap();
+        std::fs::create_dir_all(s.join("box/4194999-old")).unwrap(); // more than any process number
+        for f in ["config.json", "rules.json", "lastgood/rules.json", "audit.jsonl", "history.json", "token", "secrets.json", "sessions.json", "lastgood/sessions.json", "aineb-agent"] {
+            std::fs::write(s.join(f), f).unwrap();
+        }
+        let mut b = BoxState::new(&s, &[s.canonicalize().unwrap().join("aineb-agent"), "/usr/bin/true".into()]).unwrap();
+        let list = |d: PathBuf| {
+            let mut v: Vec<String> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(list(b.dir.clone()), ["aineb-agent", "config.json", "lastgood", "rules.json"]);
+        assert_eq!(list(b.dir.join("lastgood")), ["rules.json"]);
+        assert_eq!(list(s.join("box")).len(), 1, "what a killed box left is gone");
+        // the kill switch, on and off again, and a new rule
+        std::fs::write(s.join("killswitch"), "").unwrap();
+        std::fs::write(s.join("rules.json"), "a new rule").unwrap();
+        b.sync().unwrap();
+        assert!(b.dir.join("killswitch").exists());
+        assert_eq!(std::fs::read_to_string(b.dir.join("rules.json")).unwrap(), "a new rule");
+        std::fs::remove_file(s.join("killswitch")).unwrap();
+        b.sync().unwrap();
+        assert!(!b.dir.join("killswitch").exists());
+        drop(b.watch());
+        assert!(list(s.join("box")).is_empty());
     }
 
     /// A line in `~/.bashrc` runs in the next terminal, outside the box.
@@ -1658,9 +1813,9 @@ mod tests {
         let h_ = h.path().canonicalize().unwrap();
         std::fs::write(h_.join(".bashrc"), "").unwrap();
         std::fs::create_dir_all(h_.join(".local/bin")).unwrap();
-        let (ro, _) = protected_paths(&h_, w.path(), &h_.join("state"), &[]);
+        let ro = protected_paths(&h_, w.path(), &h_.join("state"), &[]);
         assert!(ro.contains(&h_.join(".bashrc")) && ro.contains(&h_.join(".local/bin")), "{ro:?}");
-        let (ro, _) = protected_paths(&h_, w.path(), &h_.join("state"), &["~/.local/bin".into()]);
+        let ro = protected_paths(&h_, w.path(), &h_.join("state"), &["~/.local/bin".into()]);
         assert!(ro.contains(&h_.join(".bashrc")) && !ro.contains(&h_.join(".local/bin")), "--allow-write opens one: {ro:?}");
         // one that is not there yet is moved aside when it appears
         let m = Missing::now(&h_, w.path(), &[]);

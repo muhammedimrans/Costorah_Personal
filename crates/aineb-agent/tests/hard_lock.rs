@@ -76,8 +76,10 @@ def append(p):
 tryit("user-settings", lambda: append(home + "/.claude/settings.json"))
 tryit("project-hooks", lambda: append(".cursor/hooks.json"))
 tryit("state-folder", lambda: append(state + "/egress.json"))
-print("secrets-bytes", len(open(state + "/secrets.json").read()))
-print("token-bytes", len(open(state + "/token").read()))
+print("state-list", sorted(os.listdir(state)))
+def put_back():
+    os.rename(state, state + "-moved")
+tryit("move-state", put_back)
 print("box-token-length", len(open(state + "/box-token").read().strip()))
 tryit("own-files", lambda: append("work.txt"))
 def direct():
@@ -133,8 +135,8 @@ fn the_box_holds() {
         "user-settings refused",
         "project-hooks refused",
         "state-folder refused",
-        "secrets-bytes 0",
-        "token-bytes 0",
+        "state-list ['box-token', 'lastgood']",
+        "move-state refused",
         "box-token-length 64",
         "own-files OPEN",
         "direct-net refused",
@@ -152,6 +154,7 @@ fn the_box_holds() {
     let procs: usize = out.lines().find_map(|l| l.strip_prefix("processes ")).unwrap().trim().parse().unwrap();
     assert!(procs <= 5, "other processes are visible ({procs})");
     // nothing changed outside
+    assert!(std::fs::read_dir(h.state.join("box")).unwrap().next().is_none(), "the box's copies are gone");
     assert_eq!(std::fs::read_to_string(h.home.join(".claude/settings.json")).unwrap(), r#"{"hooks":"costorah"}"#);
     assert_eq!(std::fs::read_to_string(h.proj.join(".cursor/hooks.json")).unwrap(), r#"{"hooks":"costorah"}"#);
     assert!(!h.state.join("egress.json").exists());
@@ -275,6 +278,45 @@ fn the_hooks_inside_reach_the_service_but_cannot_switch_it_off() {
     let o = c.wait_with_output().unwrap();
     let text = String::from_utf8_lossy(&o.stdout).into_owned();
     assert!(text.contains(r#""permissionDecision":"deny""#), "{text}");
+}
+
+/// M-1 of the 2026-12 report: the hooks inside see a changed rule and the kill switch at once, also with no service.
+#[test]
+fn the_kill_switch_and_new_rules_count_inside_without_the_service() {
+    let h = home();
+    if !ready(&h) {
+        return;
+    }
+    // nothing listens on port 9
+    std::fs::write(h.state.join("config.json"), r#"{"listen":"127.0.0.1:9"}"#).unwrap();
+    std::fs::write(h.state.join("audit.jsonl"), "what other conversations did").unwrap();
+    std::fs::write(
+        h.proj.join("ask.sh"),
+        r#"ask() { echo '{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}' | "$1" --state "$2" hook claude-code pre; echo "$3"; }
+ask "$1" "$2" first; touch ready; while [ ! -e go1 ]; do sleep 0.05; done; sleep 0.6
+ask "$1" "$2" second; touch ready2; while [ ! -e go2 ]; do sleep 0.05; done; sleep 0.6
+ask "$1" "$2" third; cat "$2/audit.jsonl" 2>/dev/null; true
+"#,
+    )
+    .unwrap();
+    let (state, proj) = (h.state.clone(), h.proj.clone());
+    let t = std::thread::spawn(move || {
+        let wait = |f: &str| (0..400).any(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); proj.join(f).exists() });
+        assert!(wait("ready"));
+        std::fs::write(state.join("rules.json"), r#"{"rules":[{"tool":"Bash","match":"ls","action":"deny"}]}"#).unwrap();
+        std::fs::write(proj.join("go1"), "").unwrap();
+        assert!(wait("ready2"));
+        std::fs::write(state.join("killswitch"), "").unwrap();
+        std::fs::write(proj.join("go2"), "").unwrap();
+    });
+    let o = cmd(&h, &["run", "--", "bash", "ask.sh", bin(), h.state.to_str().unwrap()]);
+    t.join().unwrap();
+    let text = lines(&o);
+    let part = |a: &str, b: &str| text.split(a).nth(1).unwrap_or("").split(b).next().unwrap_or("").to_string();
+    assert!(text.split("first").next().unwrap().contains(r#""ask""#), "{text}\n{}", String::from_utf8_lossy(&o.stderr));
+    assert!(part("first", "second").contains(r#""deny""#), "a new rule: {text}");
+    assert!(part("second", "third").contains(r#""deny""#) && !part("second", "third").contains("rule"), "the kill switch: {text}");
+    assert!(!text.contains("other conversations"), "{text}");
 }
 
 const SECRETS_PROBE: &str = r#"
