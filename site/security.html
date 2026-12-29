@@ -12,7 +12,7 @@
   <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.5, and what code cannot close.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles-9171b503ab.css">
+  <link rel="stylesheet" href="/styles-a91e5e6cb1.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -47,10 +47,10 @@
   </section>
 
   <section class="wrap grid g4" aria-label="The audit in numbers">
-    <div class="card stat-card"><h3>Weaknesses found</h3><p class="muted">None critical, 9 high, 26 medium, 13 low and 1 note.</p><p class="big">49</p></div>
-    <div class="card lime stat-card"><h3>Fixed in the code</h3><p>All 9 high ones included: 13 in v0.1.1 and 33 more in v0.1.2.</p><p class="big">46</p></div>
-    <div class="card stat-card"><h3>Waiting for a setting</h3><p class="muted">The code is done. We still have to switch on protections in our GitHub project. (<span class="nb">CP-11</span>, <span class="nb">CP-15</span>)</p><p class="big">2</p></div>
-    <div class="card stat-card"><h3>Limited, not closed</h3><p class="muted">Code alone can't close this one. <a href="#limits">See the limits</a>. (<span class="nb">CP-28</span>)</p><p class="big">1</p></div>
+    <div class="card stat-card"><h2>Weaknesses found</h2><p class="muted">None critical, 9 high, 26 medium, 13 low and 1 note.</p><p class="big">49</p></div>
+    <div class="card lime stat-card"><h2>Fixed in the code</h2><p>All 9 high ones included: 13 in v0.1.1 and 33 more in v0.1.2.</p><p class="big">46</p></div>
+    <div class="card stat-card"><h2>Waiting for a setting</h2><p class="muted">The code is done. We still have to switch on protections in our GitHub project. (<span class="nb">CP-11</span>, <span class="nb">CP-15</span>)</p><p class="big">2</p></div>
+    <div class="card stat-card"><h2>Limited, not closed</h2><p class="muted">Code alone can't close this one. <a href="#limits">See the limits</a>. (<span class="nb">CP-28</span>)</p><p class="big">1</p></div>
   </section>
 
   <section class="wrap block" id="update">
@@ -149,82 +149,6 @@
     </div>
   </section>
 
-  <section class="wrap block-title">
-    <h2 class="section-title">The same attacks on every version</h2>
-    <p class="muted">We ran these against the published Linux programs, the files people really download. "Let through" means Costorah had no objection; your agent's own prompt could still ask.</p>
-  </section>
-  <section class="wrap block">
-    <div class="card">
-      <div class="table-wrap" role="region" aria-label="Attacks on v0.1.0, and on v0.1.1 and v0.1.2" tabindex="0">
-        <table class="versions">
-          <thead><tr><th scope="col">Attack</th><th scope="col">v0.1.0</th><th scope="col" class="hl">v0.1.1 and v0.1.2</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">The agent switches off host checks <span class="small muted">CP-01</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
-            <tr><th scope="row">An MCP tool rewrites your rules <span class="small muted">CP-03</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
-            <tr><th scope="row">Costorah's own key is read through a link <span class="small muted">CP-04</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
-            <tr><th scope="row">A search tool returns saved cloud keys <span class="small muted">CP-06</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
-            <tr><th scope="row">A project redirects the checks to another program <span class="small muted">CP-18</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
-            <tr><th scope="row">A broken message carries a blocked command (Cursor) <span class="small muted">CP-43</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
-            <tr><th scope="row">The same with Gemini CLI <span class="small muted">CP-43</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap block">
-    <div class="card">
-      <div class="table-wrap" role="region" aria-label="Attacks on v0.1.1 and v0.1.2" tabindex="0">
-        <table class="versions">
-          <thead><tr><th scope="col">Attack</th><th scope="col">v0.1.1</th><th scope="col" class="hl">v0.1.2</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">A name lookup carries data out after secrets were read <span class="small muted">CP-19</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
-            <tr><th scope="row">A password is sent in a chat message through an MCP tool <span class="small muted">CP-20</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
-            <tr><th scope="row">The agent replaces Costorah's own program <span class="small muted">CP-12</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
-            <tr><th scope="row">A payment hides a bigger amount than your limit <span class="small muted">CP-09</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
-            <tr><th scope="row">A dangerous command is chained after one you always allow <span class="small muted">CP-31</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
-            <tr><th scope="row">A password typed in <code>curl -u</code> <span class="small muted">CP-23</span></th><td><span class="badge bad">Stays in the log</span></td><td><span class="badge">Removed</span></td></tr>
-            <tr><th scope="row">The newest log entries and the checkpoints are deleted <span class="small muted">CP-32</span></th><td><span class="badge bad">Not noticed</span></td><td><span class="badge">Noticed</span></td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap block-title" id="fixed">
-    <h2 class="section-title">Fixed in v0.1.1</h2>
-  </section>
-  <section class="wrap grid g3">
-    <div class="card">
-      <h3>On your laptop</h3>
-      <ul class="list">
-        <li>An agent could loosen protection with Costorah's own commands (<span class="nb">CP-01</span>)</li>
-        <li>MCP tools and unknown tools skipped the checks for protected files and dangerous commands (<span class="nb">CP-03</span>)</li>
-        <li>Links and <code>..</code> could hide a protected file (<span class="nb">CP-04</span>)</li>
-        <li>A hostile MCP server could slip changed tools past inspection (<span class="nb">CP-05</span>)</li>
-        <li>Search tools could return saved keys without a question (<span class="nb">CP-06</span>)</li>
-        <li>A project could send Costorah's checks to another program or computer (<span class="nb">CP-18</span>)</li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3>When something breaks</h3>
-      <ul class="list">
-        <li>Cursor, Gemini CLI, Codex and OpenCode went ahead when a tool call could not be read (<span class="nb">CP-43</span>)</li>
-        <li>With the service stopped or busy, blocks and the kill switch turned into questions (<span class="nb">CP-45</span>)</li>
-        <li>The kill switch did not turn on with a full disk (<span class="nb">CP-46</span>)</li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3>Accounts and server</h3>
-      <ul class="list">
-        <li>A broken-into server could make a laptop trust a stranger's passkey (<span class="nb">CP-27</span>)</li>
-        <li>A lost passkey or a copied sign-in could not be taken away (<span class="nb">CP-34</span>)</li>
-        <li>One stranger could keep others from signing up, signing in or recovering (<span class="nb">CP-35</span>)</li>
-        <li>A slow mail provider could freeze the server (<span class="nb">CP-36</span>)</li>
-      </ul>
-    </div>
-  </section>
-
   <section class="wrap block-title" id="new-015">
     <h2 class="section-title">New in v0.1.5</h2>
     <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.5.md">release notes</a>.</p>
@@ -236,46 +160,121 @@
     <div class="card"><h3>Deletes in small steps</h3><p class="muted">Costorah asks when an agent deletes one file after the other, or empties many files with one command.</p></div>
   </section>
 
-  <section class="wrap block-title" id="new">
-    <h2 class="section-title">New in v0.1.4</h2>
-    <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.4.md">release notes</a>.</p>
-  </section>
-  <section class="wrap grid g3">
-    <div class="card"><h3>Undo</h3><p class="muted">Costorah copies your project's files before each command. When a script or program deletes or empties them, <code>aineb-agent undo</code> or the dashboard puts them back, also for a whole stretch of work.</p></div>
-    <div class="card"><h3>Another way after a no</h3><p class="muted">When you refuse a step and the agent reaches for the same files or site differently, Costorah asks again.</p></div>
-    <div class="card"><h3>Your own papers</h3><p class="muted">Costorah asks before files from folders such as <code>Documents</code> or <code>Pictures</code> go to another computer, also without a key in them.</p></div>
-    <div class="card"><h3>What a command really does</h3><p class="muted">Costorah works out what the shell will run: other spellings, other shells, scripts written a step earlier, and commands for other computers.</p></div>
-    <div class="card"><h3>Files that act later</h3><p class="muted">Build settings, workflows and rules for agents are read when an agent writes them. Costorah asks when they run something from the internet or tell agents not to ask you.</p></div>
-    <div class="card"><h3>Fewer needless questions</h3><p class="muted">An agent may clean up a folder it made itself in the same conversation, and build scripts may clear their output.</p></div>
-  </section>
+  <section class="wrap history" aria-label="Earlier versions">
+    <h2>Earlier versions</h2>
+    <details id="new">
+      <summary>New in v0.1.4</summary>
+      <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.4.md">release notes</a>.</p>
+    <div class="grid g3">
+      <div class="card"><h3>Undo</h3><p class="muted">Costorah copies your project's files before each command. When a script or program deletes or empties them, <code>aineb-agent undo</code> or the dashboard puts them back, also for a whole stretch of work.</p></div>
+      <div class="card"><h3>Another way after a no</h3><p class="muted">When you refuse a step and the agent reaches for the same files or site differently, Costorah asks again.</p></div>
+      <div class="card"><h3>Your own papers</h3><p class="muted">Costorah asks before files from folders such as <code>Documents</code> or <code>Pictures</code> go to another computer, also without a key in them.</p></div>
+      <div class="card"><h3>What a command really does</h3><p class="muted">Costorah works out what the shell will run: other spellings, other shells, scripts written a step earlier, and commands for other computers.</p></div>
+      <div class="card"><h3>Files that act later</h3><p class="muted">Build settings, workflows and rules for agents are read when an agent writes them. Costorah asks when they run something from the internet or tell agents not to ask you.</p></div>
+      <div class="card"><h3>Fewer needless questions</h3><p class="muted">An agent may clean up a folder it made itself in the same conversation, and build scripts may clear their output.</p></div>
+    </div>
+    </details>
+    <details id="new-013">
+      <summary>New in v0.1.3</summary>
+      <p class="muted">What tests with real agents taught us. Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.3.md">release notes</a>.</p>
+    <div class="grid g3">
+      <div class="card"><h3>Commands typed into a program</h3><p class="muted">Codex does not say what it types into a program it left open. Costorah now refuses to start shells, Python, database clients and <code>ssh</code> when they would wait for commands. Each command is given by itself and checked.</p></div>
+      <div class="card"><h3>Windows</h3><p class="muted">Codex CLI, Gemini CLI and OpenCode 2 are now checked there, and PowerShell commands are judged by rules made for PowerShell.</p></div>
+      <div class="card"><h3>Other systems</h3><p class="muted">Once an agent has read outside content, it needs your OK to reach a remote database, a cluster or another computer.</p></div>
+      <div class="card"><h3>Hidden keys</h3><p class="muted">Claude Code sees the names of the keys in your <code>.env</code>, not their values.</p></div>
+      <div class="card"><h3>Linked history</h3><p class="muted">Costorah follows what an agent read into files, other conversations and other agents. For now it only watches: the History page of the dashboard shows what it would have asked.</p></div>
+      <div class="card"><h3>The kill switch</h3><p class="muted">Only you can turn it off: in your own terminal, on the dashboard or with your passkey.</p></div>
+    </div>
+    </details>
+    <details id="fixed-012">
+      <summary>Fixed in v0.1.2</summary>
+      <p class="muted">33 more fixes. These are the ones you will notice.</p>
+    <div class="grid g3">
+      <div class="card"><h3>Projects that switch hooks off</h3><p class="muted"><code>claude -p</code> in a folder Claude Code did not know could run without Costorah. <code>aineb-agent managed-hooks enable</code> now saves the hooks where no project can switch them off. (<span class="nb">CP-02</span>)</p></div>
+      <div class="card"><h3>Other ways out for data</h3><p class="muted">Name lookups, raw connections and mail now count as sending. (<span class="nb">CP-19</span>)</p></div>
+      <div class="card"><h3>After an agent reads secrets</h3><p class="muted">Everything that can send data off your computer now asks you first, also to a host on your list. (<span class="nb">CP-20</span>)</p></div>
+      <div class="card"><h3>Spending limits</h3><p class="muted">Unclear amounts now ask you, payments at the same moment count together, and your own "ask me" rule always wins. (<span class="nb">CP-09</span>, <span class="nb">CP-29</span>, <span class="nb">CP-30</span>, <span class="nb">CP-47</span>)</p></div>
+      <div class="card"><h3>Passwords in commands</h3><p class="muted">A password typed as <code>curl -u name:password</code> is now removed from the log and from phone questions. (<span class="nb">CP-23</span>)</p></div>
+      <div class="card"><h3>"Always allow"</h3><p class="muted">It now covers only the command it names, not commands chained after it. (<span class="nb">CP-31</span>)</p></div>
+      <div class="card"><h3>The activity log</h3><p class="muted">Every record now has its own seal, and a shortened log is noticed. (<span class="nb">CP-32</span>)</p></div>
+      <div class="card"><h3>Damaged settings</h3><p class="muted">Costorah now uses the last good copy, or asks about every call until you repair the file. (<span class="nb">CP-48</span>)</p></div>
+      <div class="card"><h3>The hard lock</h3><p class="muted">It now hides about 100 places where logins are kept, passes on only the usual environment variables and refuses private network addresses. (<span class="nb">CP-21</span>, <span class="nb">CP-25</span>, <span class="nb">CP-26</span>)</p></div>
+    </div>
+    </details>
+    <details id="fixed">
+      <summary>Fixed in v0.1.1</summary>
+    <div class="grid g3">
+      <div class="card">
+        <h3>On your laptop</h3>
+        <ul class="list">
+          <li>An agent could loosen protection with Costorah's own commands (<span class="nb">CP-01</span>)</li>
+          <li>MCP tools and unknown tools skipped the checks for protected files and dangerous commands (<span class="nb">CP-03</span>)</li>
+          <li>Links and <code>..</code> could hide a protected file (<span class="nb">CP-04</span>)</li>
+          <li>A hostile MCP server could slip changed tools past inspection (<span class="nb">CP-05</span>)</li>
+          <li>Search tools could return saved keys without a question (<span class="nb">CP-06</span>)</li>
+          <li>A project could send Costorah's checks to another program or computer (<span class="nb">CP-18</span>)</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>When something breaks</h3>
+        <ul class="list">
+          <li>Cursor, Gemini CLI, Codex and OpenCode went ahead when a tool call could not be read (<span class="nb">CP-43</span>)</li>
+          <li>With the service stopped or busy, blocks and the kill switch turned into questions (<span class="nb">CP-45</span>)</li>
+          <li>The kill switch did not turn on with a full disk (<span class="nb">CP-46</span>)</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Accounts and server</h3>
+        <ul class="list">
+          <li>A broken-into server could make a laptop trust a stranger's passkey (<span class="nb">CP-27</span>)</li>
+          <li>A lost passkey or a copied sign-in could not be taken away (<span class="nb">CP-34</span>)</li>
+          <li>One stranger could keep others from signing up, signing in or recovering (<span class="nb">CP-35</span>)</li>
+          <li>A slow mail provider could freeze the server (<span class="nb">CP-36</span>)</li>
+        </ul>
+      </div>
+    </div>
+    </details>
+    <details>
+      <summary>The same attacks on every version</summary>
+      <p class="muted">We ran these against the published Linux programs, the files people really download. "Let through" means Costorah had no objection; your agent's own prompt could still ask.</p>
+    <div class="block">
+      <div class="card">
+        <div class="table-wrap" role="region" aria-label="Attacks on v0.1.0, and on v0.1.1 and v0.1.2" tabindex="0">
+          <table class="versions">
+            <thead><tr><th scope="col">Attack</th><th scope="col">v0.1.0</th><th scope="col" class="hl">v0.1.1 and v0.1.2</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">The agent switches off host checks <span class="small muted">CP-01</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+              <tr><th scope="row">An MCP tool rewrites your rules <span class="small muted">CP-03</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+              <tr><th scope="row">Costorah's own key is read through a link <span class="small muted">CP-04</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+              <tr><th scope="row">A search tool returns saved cloud keys <span class="small muted">CP-06</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
+              <tr><th scope="row">A project redirects the checks to another program <span class="small muted">CP-18</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+              <tr><th scope="row">A broken message carries a blocked command (Cursor) <span class="small muted">CP-43</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+              <tr><th scope="row">The same with Gemini CLI <span class="small muted">CP-43</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
 
-  <section class="wrap block-title" id="new-013">
-    <h2 class="section-title">New in v0.1.3</h2>
-    <p class="muted">What tests with real agents taught us. Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.3.md">release notes</a>.</p>
-  </section>
-  <section class="wrap grid g3">
-    <div class="card"><h3>Commands typed into a program</h3><p class="muted">Codex does not say what it types into a program it left open. Costorah now refuses to start shells, Python, database clients and <code>ssh</code> when they would wait for commands. Each command is given by itself and checked.</p></div>
-    <div class="card"><h3>Windows</h3><p class="muted">Codex CLI, Gemini CLI and OpenCode 2 are now checked there, and PowerShell commands are judged by rules made for PowerShell.</p></div>
-    <div class="card"><h3>Other systems</h3><p class="muted">Once an agent has read outside content, it needs your OK to reach a remote database, a cluster or another computer.</p></div>
-    <div class="card"><h3>Hidden keys</h3><p class="muted">Claude Code sees the names of the keys in your <code>.env</code>, not their values.</p></div>
-    <div class="card"><h3>Linked history</h3><p class="muted">Costorah follows what an agent read into files, other conversations and other agents. For now it only watches: the History page of the dashboard shows what it would have asked.</p></div>
-    <div class="card"><h3>The kill switch</h3><p class="muted">Only you can turn it off: in your own terminal, on the dashboard or with your passkey.</p></div>
-  </section>
-
-  <section class="wrap block-title" id="fixed-012">
-    <h2 class="section-title">Fixed in v0.1.2</h2>
-    <p class="muted">33 more fixes. These are the ones you will notice.</p>
-  </section>
-  <section class="wrap grid g3">
-    <div class="card"><h3>Projects that switch hooks off</h3><p class="muted"><code>claude -p</code> in a folder Claude Code did not know could run without Costorah. <code>aineb-agent managed-hooks enable</code> now saves the hooks where no project can switch them off. (<span class="nb">CP-02</span>)</p></div>
-    <div class="card"><h3>Other ways out for data</h3><p class="muted">Name lookups, raw connections and mail now count as sending. (<span class="nb">CP-19</span>)</p></div>
-    <div class="card"><h3>After an agent reads secrets</h3><p class="muted">Everything that can send data off your computer now asks you first, also to a host on your list. (<span class="nb">CP-20</span>)</p></div>
-    <div class="card"><h3>Spending limits</h3><p class="muted">Unclear amounts now ask you, payments at the same moment count together, and your own "ask me" rule always wins. (<span class="nb">CP-09</span>, <span class="nb">CP-29</span>, <span class="nb">CP-30</span>, <span class="nb">CP-47</span>)</p></div>
-    <div class="card"><h3>Passwords in commands</h3><p class="muted">A password typed as <code>curl -u name:password</code> is now removed from the log and from phone questions. (<span class="nb">CP-23</span>)</p></div>
-    <div class="card"><h3>"Always allow"</h3><p class="muted">It now covers only the command it names, not commands chained after it. (<span class="nb">CP-31</span>)</p></div>
-    <div class="card"><h3>The activity log</h3><p class="muted">Every record now has its own seal, and a shortened log is noticed. (<span class="nb">CP-32</span>)</p></div>
-    <div class="card"><h3>Damaged settings</h3><p class="muted">Costorah now uses the last good copy, or asks about every call until you repair the file. (<span class="nb">CP-48</span>)</p></div>
-    <div class="card"><h3>The hard lock</h3><p class="muted">It now hides about 100 places where logins are kept, passes on only the usual environment variables and refuses private network addresses. (<span class="nb">CP-21</span>, <span class="nb">CP-25</span>, <span class="nb">CP-26</span>)</p></div>
+    <div class="block">
+      <div class="card">
+        <div class="table-wrap" role="region" aria-label="Attacks on v0.1.1 and v0.1.2" tabindex="0">
+          <table class="versions">
+            <thead><tr><th scope="col">Attack</th><th scope="col">v0.1.1</th><th scope="col" class="hl">v0.1.2</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">A name lookup carries data out after secrets were read <span class="small muted">CP-19</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+              <tr><th scope="row">A password is sent in a chat message through an MCP tool <span class="small muted">CP-20</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
+              <tr><th scope="row">The agent replaces Costorah's own program <span class="small muted">CP-12</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Refused</span></td></tr>
+              <tr><th scope="row">A payment hides a bigger amount than your limit <span class="small muted">CP-09</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
+              <tr><th scope="row">A dangerous command is chained after one you always allow <span class="small muted">CP-31</span></th><td><span class="badge bad">Let through</span></td><td><span class="badge">Asks you</span></td></tr>
+              <tr><th scope="row">A password typed in <code>curl -u</code> <span class="small muted">CP-23</span></th><td><span class="badge bad">Stays in the log</span></td><td><span class="badge">Removed</span></td></tr>
+              <tr><th scope="row">The newest log entries and the checkpoints are deleted <span class="small muted">CP-32</span></th><td><span class="badge bad">Not noticed</span></td><td><span class="badge">Noticed</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    </details>
   </section>
 
   <section class="wrap block-title" id="limits">
