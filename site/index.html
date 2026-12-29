@@ -12,7 +12,7 @@
   <meta property="og:description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and never uploads your code, prompts or files. Early release for Linux and macOS, with Windows in preview.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles-9171b503ab.css">
+  <link rel="stylesheet" href="/styles-13f004d818.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -141,7 +141,7 @@
       <div>
         <h3>Is the skill I just added safe?</h3>
         <p>A skill is a set of instructions, often with scripts. Researchers checked 98,380 public skills and <a href="https://www.usenix.org/system/files/usenixsecurity26-liu-yi.pdf">confirmed 157 malicious ones</a>. Many were made to steal keys.</p>
-        <p><strong>With Costorah</strong> Every command a skill leads to is checked, and the scripts it starts are read first. One that sends your SSH key to a web site is blocked.</p>
+        <p><strong>With Costorah</strong> Every command a skill leads to is checked, and the scripts it starts are read first. One that sends your SSH key to a website is blocked.</p>
       </div>
       <div>
         <h3>Can I trust the tools I connected?</h3>
@@ -213,7 +213,7 @@
         <label for="c2">Run the tests</label>
         <label for="c3">Publish a package</label>
         <label for="c4">Delete the home folder</label>
-        <label for="c5">Send an SSH key to a web site</label>
+        <label for="c5">Send an SSH key to a website</label>
       </div>
       <div class="term">
         <div id="t1"><p><span class="d">$ aineb-agent check</span> 'git push --force origin main'</p><p class="q">ASK    (waits for your OK)</p><p>- force-pushes, which can overwrite history on the remote</p><p class="what">The agent pauses while your phone and the dashboard ask you. No answer in a minute? The agent's own prompt asks.</p></div>
@@ -294,7 +294,7 @@
           <tr><th scope="row">A script or program deletes files that nobody was asked about</th><td>Keeps copies of your project's files, tells you what is gone, and brings it back from the dashboard, your phone or the terminal</td></tr>
           <tr><th scope="row">You said no, and it tries another way</th><td>Asks you again when the agent reaches for the same files or site differently</td></tr>
           <tr><th scope="row">It sends your documents or photos away</th><td>Asks before files from folders such as <code>Documents</code> leave your computer</td></tr>
-          <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a web site</th><td>Blocks known key formats, SSH keys and cloud credentials in web requests, uploads, name lookups, raw connections and mail. Asks before a <code>.env</code> file goes out</td></tr>
+          <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a website</th><td>Blocks known key formats, SSH keys and cloud credentials in web requests, uploads, name lookups, raw connections and mail. Asks before a <code>.env</code> file goes out</td></tr>
           <tr><th scope="row">A web page or tool output hijacks it (prompt injection)</th><td>Marks the session after a web page, an MCP result or text that looks like an attack; from then on risky actions need your OK</td></tr>
           <tr><th scope="row">It spends money</th><td>Payment APIs and money-moving MCP tools need your OK. You can set spending limits, and unclear amounts ask you</td></tr>
           <tr><th scope="row">An MCP server changes a tool after you trusted it</th><td>The changed tool is hidden until you approve it</td></tr>

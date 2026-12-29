@@ -56,6 +56,8 @@ Browsers keep the stylesheet for up to four hours, so its file name carries a fi
 (`styles-….css`). After a change to it, run `python3 scripts/check-site.py --rename-styles`: that renames the file and
 updates the link in all nine pages. A `?v=...` after the name was not enough: a browser that opened the page while a new
 version was going live could get the old styles under the new address and keep them.
+On Security, the newest version's changes stand open and older versions are folded under "Earlier versions": with a new
+version, move the old "New in" section there.
 A changed picture needs a new file name for the same reason.
 
 ## Cloudflare Pages settings
