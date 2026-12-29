@@ -332,6 +332,21 @@ More on the [security page](https://personal.costorah.com/security). To report a
 **So:** commit your work often and keep a backup, leave your agent's own permission questions on, and use `aineb-run` for work that
 matters. v0.1.4 does not check Cursor's own write and delete tools, and v0.1.3 and older have no undo; [update](#-update).
 
+## 💳 Plans
+
+Protecting your laptop is **free**, with no account. During the beta, everything else is free too; paid plans aren't on sale yet.
+
+| | Free | Pro (coming) | Power (later) |
+|---|---|---|---|
+| Planned price, in US dollars | $0 | $10 a month or $100 a year | $20 a month or $180 a year |
+| Checks, undo, log, hard lock, security updates | ✅ | ✅ | ✅ |
+| Remote kill switch, rules set on the web (needs an account) | ✅ | ✅ | ✅ |
+| Laptops in one account | 1 | 3 | 10 |
+| Phone notifications, approvals and putting deleted files back | ❌ | ✅ | ✅ |
+
+We take no payment yet and have **no wallet address**. If someone asks you to send coins for Costorah, it isn't us. More on the
+[plans page](https://personal.costorah.com/plans).
+
 ## 💻 Platform status
 
 | Platform | Install | Status |

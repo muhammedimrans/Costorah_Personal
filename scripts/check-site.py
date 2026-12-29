@@ -22,7 +22,7 @@ SITE = pathlib.Path(__file__).resolve().parent.parent / "site"
 ALLOWED_HOSTS = {"app.costorah.com", "costorah.com", "github.com",
                  "www.usenix.org", "arstechnica.com"}  # the sources of two facts on Home
 # pages every visitor should be able to reach from the header
-NAV_PAGES = ["/how-it-works", "/technology", "/follow-a-session", "/security", "/install", "/docs"]
+NAV_PAGES = ["/how-it-works", "/technology", "/follow-a-session", "/security", "/install", "/plans", "/docs"]
 
 RENAME_HINT = "run python3 scripts/check-site.py --rename-styles"
 

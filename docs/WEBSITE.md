@@ -1,6 +1,6 @@
 # Costorah Personal: the public website
 
-The website lives in [`site/`](../site): nine plain HTML pages and one stylesheet, no JavaScript, no build step, no analytics. It is
+The website lives in [`site/`](../site): ten plain HTML pages and one stylesheet, no JavaScript, no build step, no analytics. It is
 meant for Cloudflare Pages on a subdomain of costorah.com (planned: `personal.costorah.com`). It is separate from the
 cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-cloud` on a VM; see the README).
 
@@ -12,6 +12,7 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/follow-a-session.html` | Follow a session (`/follow-a-session`): seven steps of a made-up session, switched with radio buttons and CSS, no JavaScript |
 | `site/security.html` | Security (`/security`): what the audit tested, what is fixed in which version, what code cannot close, how to update |
 | `site/install.html` | Install (`/install`): laptop, phone, running your own cloud |
+| `site/plans.html` | Plans (`/plans`): what Free, Pro and Power have, what the beta costs, paying. The limits come from `Plan` in `crates/costorah-cloud/src/billing.rs` |
 | `site/docs.html` | Docs (`/docs`): guides on GitHub, commands, answers, words, tests, questions |
 | `site/login.html` | Log in (`/login`): sends visitors on to `app.costorah.com` |
 | `site/404.html` | Served by Pages for any unknown address |
@@ -54,7 +55,7 @@ the header, and copy the header and footer from another page exactly.
 
 Browsers keep the stylesheet for up to four hours, so its file name carries a fingerprint of its content
 (`styles-….css`). After a change to it, run `python3 scripts/check-site.py --rename-styles`: that renames the file and
-updates the link in all nine pages. A `?v=...` after the name was not enough: a browser that opened the page while a new
+updates the link in all ten pages. A `?v=...` after the name was not enough: a browser that opened the page while a new
 version was going live could get the old styles under the new address and keep them.
 On Security, the newest version's changes stand open and older versions are folded under "Earlier versions": with a new
 version, move the old "New in" section there.
