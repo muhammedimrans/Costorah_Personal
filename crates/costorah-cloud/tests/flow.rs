@@ -697,6 +697,123 @@ async fn without_billing_everything_is_on() {
     t.enroll(&k2, "two").await;
 }
 
+fn plans_state(mode: costorah_cloud::beta::Signup, db: &str, days: i64) -> T {
+    let mailer = Mailer::memory();
+    let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: db.into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };
+    let st = AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_signup(mode).with_plans(Some(days), costorah_cloud::now()).unwrap();
+    let st = Arc::new(st);
+    T { app: router(st.clone()), st, mailer, cookie: None }
+}
+
+/// Seven free days of Pro, then Free, with one mail; nothing is taken from the laptops that are there.
+#[tokio::test]
+async fn free_days_and_their_mails() {
+    use costorah_cloud::{beta::Signup, now, plans::mails};
+    const DAY: i64 = 86400;
+    let mut t = plans_state(Signup::Open, ":memory:", 7);
+    assert_eq!(t.get("/v1/signup/mode").await.1["trial_days"], 7);
+    let mut a = soft();
+    t.signup("ana@example.com", &mut a).await;
+    let b = t.get("/v1/billing").await.1;
+    assert_eq!((b["enabled"].as_bool(), b["plan"].as_str(), b["why"].as_str(), b["phone"].as_bool()), (Some(true), Some("pro"), Some("trial"), Some(true)));
+    let left = b["until"].as_i64().unwrap() - now();
+    assert!((7 * DAY - 60..=7 * DAY).contains(&left), "{left}");
+    let (k1, k2) = (SigningKey::from_bytes(&[31u8; 32]), SigningKey::from_bytes(&[32u8; 32]));
+    t.enroll(&k1, "one").await;
+    t.enroll(&k2, "two").await;
+    // a new account is not told that its days began (its page says so), and nothing is sent before they end
+    assert_eq!(mails(&t.st, now()) + mails(&t.st, now() + 7 * DAY - 120), 0);
+
+    // an account from before the plans: a mail when the days begin
+    t.st.db().execute("INSERT INTO accounts (id, email, user_handle, created_at) VALUES ('acc_old', 'old@example.com', '', 1000)", []).unwrap();
+    assert_eq!(mails(&t.st, now()), 1);
+    assert!(t.mailer.last_to("old@example.com").unwrap().contains("free of charge until"));
+    assert_eq!(mails(&t.st, now()), 0, "once");
+
+    // seven days later
+    assert_eq!(mails(&t.st, now() + 7 * DAY), 2);
+    for who in ["ana@example.com", "old@example.com"] {
+        let m = t.mailer.last_to(who).unwrap();
+        assert!(m.contains("7 free days of Costorah Pro are over") && m.contains("Nothing was charged") && m.contains("keeps protecting"), "{m}");
+    }
+    assert_eq!(mails(&t.st, now() + 8 * DAY), 0, "once");
+}
+
+/// What an account can do when it has no free days (left).
+#[tokio::test]
+async fn after_the_free_days() {
+    use costorah_cloud::beta::Signup;
+    let mut t = plans_state(Signup::Open, ":memory:", 0);
+    let mut a = soft();
+    t.signup("ana@example.com", &mut a).await;
+    let b = t.get("/v1/billing").await.1;
+    assert_eq!((b["plan"].as_str(), b["why"].as_str(), b["devices"]["limit"].as_i64()), (Some("free"), Some("free"), Some(1)));
+    let k = SigningKey::from_bytes(&[33u8; 32]);
+    let dev = t.enroll(&k, "one").await["device_id"].as_str().unwrap().to_string();
+    let ask = json!({ "id": "req_trial_test_0000001", "tool": "Bash", "summary": "x", "action_hash": "ab".repeat(32), "expires_in": 30 });
+    assert_eq!(t.signed(&k, &dev, "POST", "/v1/device/approvals", Some(ask), &"c1".repeat(16)).await.0, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(t.post("/v1/kill", json!({ "on": true })).await.0, StatusCode::OK, "stopping agents is never behind a plan");
+    assert_eq!(t.signed(&k, &dev, "GET", "/v1/device/policy", None, &"c2".repeat(16)).await.0, StatusCode::OK);
+}
+
+/// A plan key opens everything for an account, works as an invite too, and cannot be used twice or guessed into.
+#[tokio::test]
+async fn plan_keys() {
+    use costorah_cloud::{beta, beta::Signup, billing::Plan, now, plans::{mails, Grant}};
+    let mut t = plans_state(Signup::Invite, ":memory:", 0);
+    let make = |t: &T, uses: u32, plan: Plan, days: Option<i64>| beta::create_with(&t.st.db(), 1, uses, 30, "test", Some(&Grant { plan, days }), now()).unwrap().remove(0);
+    let owner = make(&t, 3, Plan::Unlimited, None);
+    let mut a = soft();
+    // a new account with the key as its invite code
+    assert_eq!(t.post("/v1/signup/email", json!({ "email": "khan@example.com", "invite": owner })).await.0, StatusCode::OK);
+    let code = mailed_code(&t, "khan@example.com");
+    let (s, v) = t.post("/v1/signup/verify", json!({ "email": "khan@example.com", "code": code, "invite": owner })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let cred = a.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+    assert_eq!(t.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "k" })).await.0, StatusCode::OK);
+    let b = t.get("/v1/billing").await.1;
+    assert_eq!((b["plan"].as_str(), b["why"].as_str(), b["phone"].as_bool()), (Some("unlimited"), Some("key"), Some(true)));
+    assert!(b["devices"]["limit"].is_null() && b["until"].is_null());
+    for i in 0..12u8 {
+        t.enroll(&SigningKey::from_bytes(&[140 + i; 32]), &format!("laptop {i}")).await;
+    }
+    // the same account cannot use it again, and a refused try costs no use
+    let (s, v) = t.post("/v1/billing/key", json!({ "key": owner })).await;
+    assert_eq!((s, v["error"].as_str().unwrap().contains("already")), (StatusCode::BAD_REQUEST, true), "{v}");
+    let left = |t: &T| beta::list(&t.st.db(), now()).unwrap()[0]["uses_left"].as_i64().unwrap();
+    assert_eq!(left(&t), 2);
+    for wrong in ["", "CST-0000-0000-0000", "x"] {
+        assert_eq!(t.post("/v1/billing/key", json!({ "key": wrong })).await.0, StatusCode::BAD_REQUEST);
+    }
+    let invite = beta::create(&t.st.db(), 1, 1, 30, "", now()).unwrap().remove(0);
+    assert!(t.post("/v1/billing/key", json!({ "key": invite })).await.1["error"].as_str().unwrap().contains("does not carry a plan"));
+    assert!(beta::valid(&t.st.db(), &invite, now()).unwrap(), "the invite is still good");
+    // nobody without a session
+    let cookie = t.cookie.take();
+    assert_eq!(t.post("/v1/billing/key", json!({ "key": owner })).await.0, StatusCode::UNAUTHORIZED);
+    t.cookie = cookie;
+
+    // a second account: Pro for 30 days, with a mail when it ends; a stopped key gives nothing
+    let inv = beta::create(&t.st.db(), 1, 1, 30, "", now()).unwrap().remove(0);
+    t.cookie = None;
+    let mut b2 = soft();
+    assert_eq!(t.post("/v1/signup/email", json!({ "email": "bo@example.com", "invite": inv })).await.0, StatusCode::OK);
+    let code = mailed_code(&t, "bo@example.com");
+    let v = t.post("/v1/signup/verify", json!({ "email": "bo@example.com", "code": code, "invite": inv })).await.1;
+    let cred = b2.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+    assert_eq!(t.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "b" })).await.0, StatusCode::OK);
+    assert_eq!(t.get("/v1/billing").await.1["plan"], "free");
+    let stopped = make(&t, 1, Plan::Power, None);
+    assert_eq!(beta::revoke(&t.st.db(), &stopped).unwrap(), 1);
+    assert_eq!(t.post("/v1/billing/key", json!({ "key": stopped })).await.0, StatusCode::BAD_REQUEST);
+    let month = make(&t, 1, Plan::Pro, Some(30));
+    assert_eq!(t.post("/v1/billing/key", json!({ "key": month })).await.1["plan"], "pro");
+    assert_eq!(mails(&t.st, now() + 29 * 86400), 0);
+    assert_eq!(mails(&t.st, now() + 31 * 86400), 1);
+    assert!(t.mailer.last_to("bo@example.com").unwrap().contains("Your Costorah plan has ended"));
+    assert_eq!(mails(&t.st, now() + 32 * 86400), 0);
+}
+
 fn beta_state(mode: costorah_cloud::beta::Signup) -> T {
     let mailer = Mailer::memory();
     let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };

@@ -295,13 +295,15 @@ function renderSetup() {
 
 // ---------- plan ----------
 
-const PLAN_NAMES = { free: "Free", pro: "Pro", power: "Power", unlimited: "Self-hosted" };
+const PLAN_NAMES = { free: "Free", pro: "Pro", power: "Power", unlimited: "Unlimited" };
+const PLANS_PAGE = "https://personal.costorah.com/plans";
 
 async function loadBilling() {
   let b;
   try { b = await api("GET", "/v1/billing"); } catch (_) { return; }
   billing = b;
   const phoneNote = $$("[data-phone-plan]");
+  $("key-row").hidden = !b.enabled;
   if (!b.enabled) {
     $("plan").textContent = "This server has no billing set up, so every feature is on.";
     $("plan-buttons").hidden = true;
@@ -312,23 +314,42 @@ async function loadBilling() {
     return;
   }
   const name = PLAN_NAMES[b.plan] || b.plan;
-  let t = name + " plan: " + b.devices.used + " of " + b.devices.limit + " laptops";
+  const day = b.until ? new Date(b.until * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
+  const laptops = b.devices.used + (b.devices.limit === null ? " laptops, no limit" : " of " + b.devices.limit + " laptops");
+  let t = name + " plan: " + laptops;
   t += b.phone ? ", phone approvals on." : ". Phone approvals come with Pro.";
   if (b.status === "past_due") t += " Your last payment did not go through; Stripe will try again.";
-  if (b.until && b.plan !== "free") t += " Renews or ends " + new Date(b.until * 1000).toLocaleDateString() + ".";
+  if (b.why === "trial") t += " These are your free days. They end on " + day + "; then your account is on Free unless you choose a plan. Nothing is charged by itself.";
+  else if (day && b.why === "key") t += " It ends on " + day + ".";
+  else if (day && b.why === "paid") t += " Renews or ends " + day + ".";
   if (b.test_mode) t += " (Test mode: no real charges.)";
   $("plan").textContent = t;
   $("plan-buttons").hidden = false;
-  $("buy-pro").hidden = b.plan !== "free" || !(b.offered || []).includes("pro");
-  $("buy-power").hidden = b.plan !== "free" || !(b.offered || []).includes("power");
+  const offered = b.offered || [], paid = b.why === "paid" || (b.why === "key" && !b.until);
+  $("buy-pro").hidden = paid || !offered.includes("pro");
+  $("buy-power").hidden = paid || !offered.includes("power");
+  $("see-plans").hidden = paid;
+  $("see-plans").href = PLANS_PAGE;
   $("manage-billing").hidden = !b.can_manage;
   $("ov-plan").textContent = name;
-  $("ov-plan-sub").textContent = b.test_mode ? "Test mode" : b.status === "past_due" ? "Payment did not go through" : "Your plan";
-  $("ov-plan-text").textContent = b.devices.used + " of " + b.devices.limit + " laptops used. " + (b.phone ? "Phone approvals are on." : "Phone approvals come with Pro.");
+  $("ov-plan-sub").textContent = b.test_mode ? "Test mode" : b.status === "past_due" ? "Payment did not go through" : b.why === "trial" ? "Free until " + day : "Your plan";
+  $("ov-plan-text").textContent = laptops + ". " + (b.phone ? "Phone approvals are on." : "Phone approvals come with Pro.");
   for (const n of phoneNote) {
     n.hidden = !!b.phone;
     n.textContent = "Phone approvals come with the Pro plan. Alerts still tell you when a laptop asks.";
   }
+}
+
+async function useKey(ev) {
+  ev.preventDefault();
+  const key = $("plan-key").value.trim();
+  if (!key) return;
+  try {
+    const r = await api("POST", "/v1/billing/key", { key });
+    $("plan-key").value = "";
+    say("Done. Your account has " + (PLAN_NAMES[r.plan] || r.plan) + " now.");
+    await loadBilling();
+  } catch (e) { say(e.message, true); }
 }
 
 async function goTo(path, body) {
@@ -1059,6 +1080,7 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const b of $$("[data-copy]")) b.addEventListener("click", () => copyText($(b.dataset.copy).textContent));
   $("buy-pro").addEventListener("click", () => goTo("/v1/billing/checkout", { plan: "pro" }));
   $("buy-power").addEventListener("click", () => goTo("/v1/billing/checkout", { plan: "power" }));
+  $("key-row").addEventListener("submit", useKey);
   $("manage-billing").addEventListener("click", () => goTo("/v1/billing/portal", {}));
   const rp = $("rule-presets");
   for (const [label, rule] of RULE_PRESETS) rp.append(el("button", { type: "button", class: "chip", text: "+ " + label, onclick: () => { $("rule-rows").append(ruleRow(rule)); policyChanged(); } }));

@@ -167,6 +167,7 @@ pub fn open(path: &str) -> Result<Connection, String> {
     c.execute_batch("PRAGMA journal_mode = WAL;").ok();
     c.execute_batch(SCHEMA).map_err(|e| format!("schema: {e}"))?;
     c.execute_batch(crate::beta::SCHEMA).map_err(|e| format!("schema: {e}"))?;
+    c.execute_batch(crate::plans::SCHEMA).map_err(|e| format!("schema: {e}"))?;
     c.execute_batch(crate::recovery::SCHEMA).map_err(|e| format!("schema: {e}"))?;
     // the server and `costorah-cloud invite ...` may use the file at the same time
     let _ = c.busy_timeout(std::time::Duration::from_secs(5));
@@ -179,6 +180,9 @@ pub fn open(path: &str) -> Result<Connection, String> {
     // subscription that ended last, whose late events count for nothing (CP-40)
     for col in ["plan TEXT NOT NULL DEFAULT 'free'", "plan_status TEXT", "plan_until INTEGER", "stripe_customer TEXT", "stripe_sub TEXT", "stripe_event_at INTEGER NOT NULL DEFAULT 0", "stripe_ended TEXT"] {
         let _ = c.execute_batch(&format!("ALTER TABLE accounts ADD COLUMN {col};"));
+    }
+    for (table, col) in crate::plans::COLUMNS {
+        let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col};"));
     }
     // the web had a Pause button that did nothing (CP-38); the column stays so that older databases keep working
     let _ = c.execute("UPDATE devices SET paused=0 WHERE paused<>0", []);

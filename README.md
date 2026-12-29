@@ -335,6 +335,7 @@ matters. v0.1.4 does not check Cursor's own write and delete tools, and v0.1.3 a
 ## 💳 Plans
 
 Protecting your laptop is **free**, with no account. During the beta, everything else is free too; paid plans aren't on sale yet.
+When they start, every account first gets 7 days of Pro for free. After that you choose a plan or stay on Free. Nothing is charged by itself.
 
 | | Free | Pro (coming) | Power (later) |
 |---|---|---|---|
@@ -420,5 +421,5 @@ A few parts written by others keep their own licences; [NOTICE](NOTICE) lists th
   <img src="site/logo.svg" alt="Costorah logo" width="48"><br>
   <b>Costorah Personal</b><br>
   <sub>Let your AI agents work. Keep your laptop safe.</sub><br>
-  <sub><a href="https://personal.costorah.com">personal.costorah.com</a></sub>
+  <sub><a href="https://personal.costorah.com">personal.costorah.com</a> · <a href="https://x.com/costorah">@costorah on X</a></sub>
 </p>

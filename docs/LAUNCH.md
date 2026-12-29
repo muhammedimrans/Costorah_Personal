@@ -72,12 +72,14 @@ Weekly:
 - [ ] No open install problem that `doctor` cannot explain
 - [ ] External penetration test passed **(Khan arranges; `docs/THREAT_MODEL.md` is its input)**
 - [ ] Live Claude Code test and Cursor default-allow verified on real installs
-- [ ] **(Khan)** Prices set (the plan's table is placeholders); Stripe switched to live (`COSTORAH_STRIPE_LIVE=yes`)
+- [x] **(Khan)** Prices set (on the plans page)
+- [ ] **(Khan)** People can pay (a payment company, or Stripe live with `COSTORAH_STRIPE_LIVE=yes`), and real mail works on the server
 - [ ] **(Khan)** Website and launch post
 
 ## Launch day
 
-1. Set `COSTORAH_STRIPE_LIVE=yes` with the live key and live price ids (Pro only, unless Power is ready).
+1. Use your own plan key (`key create --plan unlimited`). Then set `COSTORAH_PLANS=on`, or `COSTORAH_STRIPE_LIVE=yes` with the live key and
+   live price ids. Every account now has 7 free days of Pro.
 2. Set `COSTORAH_SIGNUP=open` and restart the cloud.
 3. Cut the release and update the Homebrew tap.
 4. Watch `costorah-cloud stats` and the server log for the first day.
