@@ -134,7 +134,8 @@ It does not see a file that a program reads or writes by itself while an agent r
 </p>
 
 Phone approvals are **optional** and need an account at [app.costorah.com](https://app.costorah.com) (during the
-beta, sign-up may ask for an invite code). You sign in with a **passkey**, so there is no password to leak.
+beta, sign-up may ask for an invite code). You sign in with a **passkey**, so there is no password to leak. A code by e-mail
+lets you look and stop your agents from any other computer.
 
 - 🔔 **Instant alerts.** When an agent needs your OK, your phone gets a notification.
 - ↩️ **Bring files back.** Files that agents deleted show up on your phone too. Your laptop puts them back after your passkey; only their names

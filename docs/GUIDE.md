@@ -634,6 +634,11 @@ from the account, its dashboard and `aineb-agent doctor` say so: the remote kill
 **Deleting your account.** Account > Delete account. It ends a paid plan and removes your data from the server at once
 (daily backups keep it for up to 7 days). Your laptop goes on protecting you without an account.
 
+**Signing in on a computer without your passkey.** If the passkey is on your phone, choose your phone in the window and scan the code
+(Bluetooth on, on both). Or choose **E-mail me a sign-in code**. With a code you can look at everything and stop your agents for a day;
+approving, rules and laptops still need the passkey. Under Account and plan you can switch this way in off. When Windows asks for a USB
+security key, it found no passkey here: cancel and use one of these two ways.
+
 **If you lose a device.** Open your account on the web and remove its passkey under Account and plan. That also signs out
 your other browsers. You need to have signed in in the last 10 minutes. If you have no passkey left, use a recovery code: this
 removes the old passkeys unless you choose to keep them.

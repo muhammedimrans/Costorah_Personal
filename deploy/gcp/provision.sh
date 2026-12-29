@@ -132,7 +132,7 @@ if [ "$#" -eq 0 ]; then
   cat >&2 <<'USAGE'
 usage: sudo costorah-admin invite create [--count N] [--uses N] [--days N] [--note TEXT] | invite list | invite revoke CODE
        sudo costorah-admin key create --plan pro|power|unlimited [--for-days N] [--uses N] [--days N] [--note TEXT] | key list | key revoke KEY
-       sudo costorah-admin account plan EMAIL pro|power|unlimited [--for-days N] | account plan EMAIL none
+       sudo costorah-admin account plan EMAIL pro|power|unlimited [--for-days N] | account plan EMAIL none | account codes EMAIL
        sudo costorah-admin stats
 USAGE
   exit 2

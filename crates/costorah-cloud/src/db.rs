@@ -184,6 +184,10 @@ pub fn open(path: &str) -> Result<Connection, String> {
     for (table, col) in crate::plans::COLUMNS {
         let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col};"));
     }
+    // signing in with a code by e-mail (maillogin.rs), and where each passkey lives (a hint for the browser)
+    for (table, col) in [("sessions", "by_mail INTEGER NOT NULL DEFAULT 0"), ("accounts", "mail_login INTEGER NOT NULL DEFAULT 1"), ("passkeys", "transports TEXT NOT NULL DEFAULT ''")] {
+        let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col};"));
+    }
     // the web had a Pause button that did nothing (CP-38); the column stays so that older databases keep working
     let _ = c.execute("UPDATE devices SET paused=0 WHERE paused<>0", []);
     #[cfg(unix)]

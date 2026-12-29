@@ -60,17 +60,30 @@ function el(tag, attrs, ...kids) {
 }
 
 // WebAuthn JSON (base64url) <-> browser objects
+// Where to look for a passkey: this device first, then a phone. Without this, Windows asks for a USB key.
+const HINTS = ["client-device", "hybrid"];
+function withHints(pk) {
+  const usb = (pk.allowCredentials || []).some((c) => (c.transports || []).includes("usb"));
+  if (!usb) pk.hints = HINTS;
+}
+const NO_PASSKEY = "No passkey was used. If your passkey is on your phone, choose your phone in the window and scan the code. Or get a sign-in code by e-mail.";
+async function getPasskey(options) {
+  try { return await navigator.credentials.get(options); }
+  catch (e) { throw e && e.name === "NotAllowedError" ? new Error(NO_PASSKEY) : e; }
+}
 function creationOptions(o) {
   const pk = structuredClone(o.publicKey);
   pk.challenge = b64u.dec(pk.challenge);
   pk.user.id = b64u.dec(pk.user.id);
   (pk.excludeCredentials || []).forEach((c) => (c.id = b64u.dec(c.id)));
+  pk.hints = HINTS;
   return { publicKey: pk };
 }
 function requestOptions(o) {
   const pk = structuredClone(o.publicKey);
   pk.challenge = b64u.dec(pk.challenge);
   (pk.allowCredentials || []).forEach((c) => (c.id = b64u.dec(c.id)));
+  withHints(pk);
   return { publicKey: pk };
 }
 function regJSON(c) {
@@ -167,7 +180,12 @@ async function refresh() {
   try { me = await api("GET", "/v1/me"); } catch (_) { me = null; }
   for (const w of $$("[data-who]")) w.textContent = me ? me.email : "";
   const onDevicePage = location.pathname === "/device";
-  if (!me) { show("welcome"); return; }
+  if (!me) {
+    for (const id of ["code-form", "mail-form", "recover-form"]) $(id).hidden = true;
+    $("signin-form").hidden = false;
+    show("welcome");
+    return;
+  }
   if (onDevicePage) {
     show("device");
     const code = new URLSearchParams(location.search).get("code");
@@ -180,6 +198,8 @@ async function refresh() {
   for (const c of $$("[data-login-cmd]")) c.textContent = loginCommand();
   renderDevices(me.devices);
   renderPasskeys(me.passkeys);
+  $("by-mail").hidden = !me.by_mail;
+  $("mail-login").checked = !!me.email_login;
   $("sessions").textContent = me.sessions > 1
     ? "Signed in on this browser and " + (me.sessions - 1) + " other" + (me.sessions > 2 ? "s" : "") + "."
     : "Signed in on this browser only.";
@@ -363,7 +383,7 @@ async function goTo(path, body) {
 
 async function passkeySession(email) {
   const s = await api("POST", "/v1/login/start", { email });
-  const cred = await navigator.credentials.get(requestOptions(s.options));
+  const cred = await getPasskey(requestOptions(s.options));
   await api("POST", "/v1/login/finish", { ceremony: s.ceremony, credential: authJSON(cred) });
 }
 
@@ -374,6 +394,48 @@ async function signIn(ev) {
     await passkeySession($("email").value);
     await refresh();
   } catch (e) { say(e.message, true); }
+}
+
+function mailMode(on) {
+  $("signin-form").hidden = on;
+  $("mail-form").hidden = !on;
+}
+
+async function mailSend() {
+  say("");
+  if (!$("email").reportValidity()) return;
+  try {
+    await api("POST", "/v1/login/email/start", { email: $("email").value });
+    $("mail-email").textContent = $("email").value;
+    $("mail-code").value = "";
+    mailMode(true);
+    $("mail-code").focus();
+  } catch (e) { say(e.message, true); }
+}
+
+async function mailFinish(ev) {
+  ev.preventDefault();
+  say("");
+  try {
+    await api("POST", "/v1/login/email/finish", { email: $("email").value, code: $("mail-code").value });
+    $("mail-code").value = "";
+    mailMode(false);
+    await refresh();
+  } catch (e) { say(e.message, true); }
+}
+
+async function usePasskey() {
+  say("");
+  try { await passkeySession(me.email); await refresh(); } catch (e) { say(e.message, true); }
+}
+
+async function mailLogin(ev) {
+  const on = ev.target.checked;
+  try {
+    await api("POST", "/v1/account/email-login", { on });
+    say(on ? "You can sign in with a code by e-mail now." : "Only a passkey signs in now. Browsers signed in by e-mail were signed out.");
+    await refresh();
+  } catch (e) { ev.target.checked = !on; say(e.message, true); }
 }
 
 function inviteCode() {
@@ -810,10 +872,15 @@ async function sha256(parts) {
 
 // Sign `challenge` with one of the account's passkeys. The passkey must check the person (PIN, face, fingerprint).
 async function passkeySign(challenge, rpId, credentials) {
-  const c = await navigator.credentials.get({ publicKey: {
-    challenge, rpId, userVerification: "required", timeout: 60000,
-    allowCredentials: credentials.map((id) => ({ type: "public-key", id: b64u.dec(id) })),
-  } });
+  const pk = { challenge, rpId, userVerification: "required", timeout: 60000,
+    allowCredentials: credentials.map((id) => {
+      const known = ((me && me.passkeys) || []).find((k) => k.cred_id === id);
+      const c = { type: "public-key", id: b64u.dec(id) };
+      if (known && known.transports) c.transports = known.transports;
+      return c;
+    }) };
+  withHints(pk);
+  const c = await getPasskey({ publicKey: pk });
   return { cred_id: b64u.enc(c.rawId), authenticator_data: b64u.enc(c.response.authenticatorData),
     client_data_json: b64u.enc(c.response.clientDataJSON), signature: b64u.enc(c.response.signature) };
 }
@@ -1115,6 +1182,11 @@ document.addEventListener("DOMContentLoaded", () => {
   $("sessions-end").addEventListener("click", endSessions);
   $("account-delete").addEventListener("click", deleteAccount);
   $("recover-open").addEventListener("click", () => recoverMode(true));
+  $("mail-send").addEventListener("click", mailSend);
+  $("mail-form").addEventListener("submit", mailFinish);
+  $("mail-close").addEventListener("click", () => mailMode(false));
+  $("by-mail-key").addEventListener("click", usePasskey);
+  $("mail-login").addEventListener("change", mailLogin);
   $("recover-close").addEventListener("click", () => recoverMode(false));
   $("rec-send").addEventListener("click", recoverSend);
   $("recover-form").addEventListener("submit", recoverFinish);
