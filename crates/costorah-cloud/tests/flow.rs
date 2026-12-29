@@ -814,6 +814,91 @@ async fn plan_keys() {
     assert_eq!(mails(&t.st, now() + 32 * 86400), 0);
 }
 
+/// A code by e-mail lets the owner look and stop, and nothing else; a guess, an old code or a switched-off account get nowhere.
+#[tokio::test]
+async fn sign_in_with_a_code_by_mail() {
+    let mut t = T::new();
+    let mut a = soft();
+    t.signup("ana@example.com", &mut a).await;
+    let cookie = t.cookie.take();
+    let code = |t: &T| {
+        let m = t.mailer.last_to("ana@example.com").unwrap();
+        let line = m.lines().next().unwrap().to_string();
+        assert!(line.starts_with("Your Costorah sign-in code is "), "{m}");
+        line.chars().filter(|c| c.is_ascii_digit()).collect::<String>()
+    };
+    // the same answer for an address without an account, and no mail to it
+    assert_eq!(t.post("/v1/login/email/start", json!({ "email": "ana@example.com" })).await, t.post("/v1/login/email/start", json!({ "email": "nobody@example.com" })).await);
+    assert!(t.mailer.last_to("nobody@example.com").is_none());
+    let good = code(&t);
+    assert_eq!(good.len(), 8);
+    assert_eq!(t.post("/v1/login/email/start", json!({ "email": "ana@example.com" })).await.0, StatusCode::TOO_MANY_REQUESTS, "one a minute");
+    // it is not a sign-up or a recovery code, and a wrong one counts
+    assert_ne!(t.post("/v1/signup/verify", json!({ "email": "ana@example.com", "code": good })).await.0, StatusCode::OK);
+    assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "nobody@example.com", "code": good })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "ana@example.com", "code": "00000000" })).await.0, StatusCode::BAD_REQUEST);
+    assert!(t.cookie.is_none());
+    assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "ana@example.com", "code": format!("{} {}", &good[..4], &good[4..]) })).await.0, StatusCode::OK);
+    let by_mail = t.cookie.clone();
+    let me = t.get("/v1/me").await.1;
+    assert_eq!((me["by_mail"].as_bool(), me["email_login"].as_bool(), me["email"].as_str()), (Some(true), Some(true), Some("ana@example.com")));
+    assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "ana@example.com", "code": good })).await.0, StatusCode::BAD_REQUEST, "once");
+
+    // looking and stopping
+    for p in ["/v1/approvals", "/v1/undo", "/v1/policy", "/v1/usage", "/v1/billing"] {
+        assert_eq!(t.get(p).await.0, StatusCode::OK, "{p}");
+    }
+    assert_eq!(t.post("/v1/kill", json!({ "on": true })).await.0, StatusCode::OK);
+    assert_ne!(t.post("/v1/kill", json!({ "on": false })).await.0, StatusCode::OK, "going on needs a passkey");
+    // everything that changes something asks for a passkey, although the sign-in is seconds old
+    let k = SigningKey::from_bytes(&[61u8; 32]);
+    let pk = b64(&k.verifying_key().to_bytes());
+    let (_, dc) = t.post("/v1/device/code", json!({ "public_key": pk, "name": "thief", "platform": "linux", "proof": cloudproto::sign_b64(&k, &cloudproto::code_message(&pk, "thief", "linux")) })).await;
+    let cred = me["passkeys"][0]["cred_id"].as_str().unwrap().to_string();
+    for (m, p, b) in [
+        ("POST", "/v1/device/approve".to_string(), json!({ "user_code": dc["user_code"], "approve": true })),
+        ("POST", "/v1/passkeys/start".into(), json!({})),
+        ("DELETE", format!("/v1/passkeys/{cred}"), json!({})),
+        ("PUT", "/v1/policy".into(), json!({ "rules": [], "limits": [] })),
+        ("POST", "/v1/recovery/codes".into(), json!({})),
+        ("POST", "/v1/sessions/end".into(), json!({})),
+        ("POST", "/v1/account/email-login".into(), json!({ "on": true })),
+        ("POST", "/v1/billing/checkout".into(), json!({ "plan": "pro" })),
+        ("POST", "/v1/billing/portal".into(), json!({})),
+        ("DELETE", "/v1/account".into(), json!({ "email": "ana@example.com" })),
+    ] {
+        let (s, v) = t.req(m, &p, Some(b), &[]).await;
+        assert_eq!((s, v["sign_in_again"].as_bool()), (StatusCode::FORBIDDEN, Some(true)), "{m} {p}: {v}");
+    }
+
+    // the owner switches it off with the passkey: such sessions end and no code comes any more
+    t.cookie = cookie;
+    assert_eq!(t.post("/v1/account/email-login", json!({ "on": false })).await.0, StatusCode::OK);
+    assert_eq!(t.get("/v1/me").await.1["email_login"], false);
+    t.cookie = by_mail;
+    assert_eq!(t.get("/v1/me").await.0, StatusCode::UNAUTHORIZED);
+    t.st.db().execute("DELETE FROM email_codes", []).unwrap();
+    assert_eq!(t.post("/v1/login/email/start", json!({ "email": "ana@example.com" })).await.0, StatusCode::OK);
+    assert_eq!(code(&t), good, "no new mail");
+}
+
+/// Five wrong tries end a code, also for somebody who then has the right one.
+#[tokio::test]
+async fn guessing_a_mailed_code() {
+    let mut t = T::new();
+    let mut a = soft();
+    t.signup("ana@example.com", &mut a).await;
+    t.cookie = None;
+    t.post("/v1/login/email/start", json!({ "email": "ana@example.com" })).await;
+    let good: String = t.mailer.last_to("ana@example.com").unwrap().lines().next().unwrap().chars().filter(|c| c.is_ascii_digit()).collect();
+    for i in 0..5 {
+        let wrong = format!("{:08}", (good.parse::<u64>().unwrap() + 1 + i) % 100_000_000);
+        assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "ana@example.com", "code": wrong })).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "ana@example.com", "code": good })).await.0, StatusCode::BAD_REQUEST);
+    assert!(t.cookie.is_none());
+}
+
 fn beta_state(mode: costorah_cloud::beta::Signup) -> T {
     let mailer = Mailer::memory();
     let cfg = Config { origin: Url::parse(ORIGIN).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "Costorah <no-reply@localhost>".into(), new_key: false };

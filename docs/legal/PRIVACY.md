@@ -29,7 +29,7 @@ host (currently GitHub), which sees your IP address like any download.
 
 | What | Why | How long |
 |---|---|---|
-| E-mail address | to identify your account and send sign-up codes | until you delete your account |
+| E-mail address | to identify your account and send codes for signing up and signing in, and notices about your account | until you delete your account |
 | Passkey public keys and their names | to let you sign in and approve requests | until you remove them or delete your account |
 | Each device's name, platform, public key, and when it last checked in | to show your devices and send them your rules | until you remove the device or delete your account |
 | Rules and spending limits you set on the web | to send them to your devices | until you change them or delete your account |

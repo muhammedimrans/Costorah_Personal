@@ -123,7 +123,7 @@ fn mail_key(email: &str) -> String {
 /// Drop waiting codes for an address whose account is being deleted. (Which address was sent a mail is dropped after
 /// 24 hours, as for everyone.)
 pub(crate) fn forget(c: &Connection, email: &str) -> R<()> {
-    c.execute("DELETE FROM email_codes WHERE email=?1 OR email=?2", params![email, mail_key(email)]).map_err(internal)?;
+    c.execute("DELETE FROM email_codes WHERE email IN (?1, ?2, ?3)", params![email, mail_key(email), maillogin::mail_key(email)]).map_err(internal)?;
     Ok(())
 }
 
@@ -240,7 +240,7 @@ pub(crate) async fn finish(State(st): St, Json(r): Json<FinishReq>) -> R<Respons
     }
     let name = passkey_name(r.name.as_deref());
     let removed = if r.keep_passkeys { 0 } else { c.execute("DELETE FROM passkeys WHERE account_id=?1", [&account]).map_err(internal)? };
-    store_passkey(&c, &account, &pk, &name)?;
+    store_passkey(&c, &account, &pk, &name, &r.credential)?;
     c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
     // whoever was signed in before (perhaps the person who took the passkey) is signed out
     c.execute("DELETE FROM sessions WHERE account_id=?1", [&account]).map_err(internal)?;

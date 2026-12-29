@@ -42,6 +42,7 @@ pub mod beta;
 pub mod billing;
 pub mod db;
 pub mod mail;
+pub mod maillogin;
 pub mod phone;
 pub mod plans;
 pub mod push;
@@ -483,25 +484,40 @@ fn session_write(st: &AppState, headers: &HeaderMap) -> R<String> {
 /// rules and deleting the account (`what` says which): a passkey can approve the laptop's asks and switch the kill switch off, so a session cookie alone (a
 /// browser left open, a stolen cookie) must not be enough.
 fn fresh_session_write(st: &AppState, headers: &HeaderMap, what: &str) -> R<String> {
+    passkey_session(st, headers, what, FRESH_AUTH_SECS)
+}
+
+/// Like `session_write`, but not for a session from a code by e-mail.
+fn passkey_session_write(st: &AppState, headers: &HeaderMap, what: &str) -> R<String> {
+    passkey_session(st, headers, what, SESSION_SECS)
+}
+
+fn passkey_session(st: &AppState, headers: &HeaderMap, what: &str, max_age: i64) -> R<String> {
     same_origin(st, headers)?;
     let tok = cookie_value(headers, st.cookie_name()).ok_or_else(unauth)?;
     let h = sha(&[b"costorah-session", tok.as_bytes()]);
     let c = st.db();
-    let row: Option<(String, i64)> =
-        c.query_row("SELECT account_id, created_at FROM sessions WHERE token_hash=?1 AND expires_at>?2", params![h, now()], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
-    let (account, created) = row.ok_or_else(unauth)?;
-    if created < now() - FRESH_AUTH_SECS {
+    let row: Option<(String, i64, bool)> =
+        c.query_row("SELECT account_id, created_at, by_mail FROM sessions WHERE token_hash=?1 AND expires_at>?2", params![h, now()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(internal)?;
+    let (account, created, by_mail) = row.ok_or_else(unauth)?;
+    // a code by e-mail is never enough here, however new
+    if by_mail || created < now() - max_age {
         return Err(ApiError(StatusCode::FORBIDDEN, format!("{FRESH_FIRST}{what}")));
     }
     Ok(account)
 }
 
 fn start_session(st: &AppState, c: &Connection, account: &str) -> R<HeaderValue> {
+    start_session_with(st, c, account, false)
+}
+
+fn start_session_with(st: &AppState, c: &Connection, account: &str, by_mail: bool) -> R<HeaderValue> {
+    let secs = if by_mail { maillogin::SESSION_SECS } else { SESSION_SECS };
     let tok = b64(&rand_bytes::<32>());
     let h = sha(&[b"costorah-session", tok.as_bytes()]);
-    c.execute("INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)", params![h, account, now(), now() + SESSION_SECS]).map_err(internal)?;
+    c.execute("INSERT INTO sessions (token_hash, account_id, created_at, expires_at, by_mail) VALUES (?1, ?2, ?3, ?4, ?5)", params![h, account, now(), now() + secs, by_mail]).map_err(internal)?;
     let secure = if st.secure { "; Secure" } else { "" };
-    HeaderValue::from_str(&format!("{}={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_SECS}{secure}", st.cookie_name())).map_err(internal)
+    HeaderValue::from_str(&format!("{}={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age={secs}{secure}", st.cookie_name())).map_err(internal)
 }
 
 // ---------- ceremonies ----------
@@ -554,12 +570,15 @@ fn account_passkeys(c: &Connection, account: &str) -> R<Vec<Passkey>> {
     Ok(out)
 }
 
-fn store_passkey(c: &Connection, account: &str, pk: &Passkey, name: &str) -> R<()> {
+/// `made`: what the browser sent. It says where the passkey lives (this device, a phone, a USB key); that is not proven and
+/// only helps the browser to ask for the right thing at the next sign-in instead of for a USB key.
+fn store_passkey(c: &Connection, account: &str, pk: &Passkey, name: &str, made: &RegisterPublicKeyCredential) -> R<()> {
+    let transports = made.response.transports.as_ref().filter(|t| !t.is_empty() && t.len() <= 8).and_then(|t| serde_json::to_string(t).ok()).unwrap_or_default();
     let id: &[u8] = pk.cred_id().as_ref();
     let n = c
         .execute(
-            "INSERT OR IGNORE INTO passkeys (cred_id, account_id, passkey_json, name, created_at) VALUES (?1,?2,?3,?4,?5)",
-            params![id, account, serde_json::to_string(pk).map_err(internal)?, name, now()],
+            "INSERT OR IGNORE INTO passkeys (cred_id, account_id, passkey_json, name, created_at, transports) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![id, account, serde_json::to_string(pk).map_err(internal)?, name, now(), transports],
         )
         .map_err(internal)?;
     if n == 0 {
@@ -739,7 +758,7 @@ async fn signup_finish(State(st): St, Json(r): Json<RegFinish>) -> R<Response> {
     if n == 0 {
         return Err(bad("this address already has an account; sign in instead"));
     }
-    store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()))?;
+    store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()), &r.credential)?;
     if let Some((g, code)) = cer.grant {
         plans::note_use(&c, &code, &account, now())?;
         plans::give(&c, &account, &g, now())?;
@@ -770,7 +789,12 @@ async fn login_start(State(st): St, headers: HeaderMap, Json(r): Json<EmailReq>)
         )
         .map_err(internal)?;
     }
-    let (rcr, auth) = st.webauthn.start_passkey_authentication(&keys).map_err(internal)?;
+    let (mut rcr, auth) = st.webauthn.start_passkey_authentication(&keys).map_err(internal)?;
+    for k in &mut rcr.public_key.allow_credentials {
+        let raw: &[u8] = k.id.as_ref();
+        let known: Option<String> = c.query_row("SELECT transports FROM passkeys WHERE cred_id=?1", [raw], |r| r.get(0)).optional().map_err(internal)?;
+        k.transports = known.and_then(|t| serde_json::from_str(&t).ok());
+    }
     let id = save_ceremony(&st, &c, &client, "login", Some(&email), Some(&account), None, &auth)?;
     Ok(Json(json!({ "ceremony": id, "options": rcr })))
 }
@@ -892,8 +916,10 @@ fn devices_json(c: &Connection, account: &str) -> R<Vec<Value>> {
 async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
     let c = st.db();
-    let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
-    let mut q = c.prepare("SELECT cred_id, name, created_at, last_used FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let (email, mail_login): (String, bool) = c.query_row("SELECT email, mail_login FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    let tok = cookie_value(&headers, st.cookie_name()).unwrap_or_default();
+    let by_mail: bool = c.query_row("SELECT by_mail FROM sessions WHERE token_hash=?1", [sha(&[b"costorah-session", tok.as_bytes()])], |r| r.get(0)).map_err(internal)?;
+    let mut q = c.prepare("SELECT cred_id, name, created_at, last_used, transports FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
     let approvers = phone::approver_keys(&c, &account)?;
     let passkeys = q
         .query_map([&account], |r| {
@@ -902,13 +928,13 @@ async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
             let k = approvers.iter().find(|k| k.cred_id == id);
             Ok(json!({ "name": r.get::<_, String>(1)?, "created_at": r.get::<_, i64>(2)?, "last_used": r.get::<_, Option<i64>>(3)?,
                 "cred_id": id, "can_approve": k.is_some(), "fingerprint": k.map(|k| k.fingerprint()), "alg": k.map(|k| k.alg.clone()),
-                "key": k.map(|k| k.key.clone()) }))
+                "key": k.map(|k| k.key.clone()), "transports": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(Value::Null) }))
         })
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
     let sessions: i64 = c.query_row("SELECT COUNT(*) FROM sessions WHERE account_id=?1 AND expires_at>?2", params![account, now()], |r| r.get(0)).map_err(internal)?;
-    Ok(Json(json!({ "email": email, "account": account, "sessions": sessions, "rp_id": st.cfg.origin.host_str().unwrap_or(""), "passkeys": passkeys, "devices": devices_json(&c, &account)? })))
+    Ok(Json(json!({ "email": email, "account": account, "sessions": sessions, "by_mail": by_mail, "email_login": mail_login, "rp_id": st.cfg.origin.host_str().unwrap_or(""), "passkeys": passkeys, "devices": devices_json(&c, &account)? })))
 }
 
 async fn passkey_add_start(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
@@ -933,7 +959,7 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
     let reg: PasskeyRegistration = serde_json::from_str(&cer.state).map_err(internal)?;
     let pk = st.webauthn.finish_passkey_registration(&r.credential, &reg).map_err(|e| bad(&format!("the passkey could not be registered ({e})")))?;
     let name = passkey_name(r.name.as_deref());
-    store_passkey(&c, &account, &pk, &name)?;
+    store_passkey(&c, &account, &pk, &name, &r.credential)?;
     let cred_id = b64(pk.cred_id().as_ref());
     // laptops get the new passkey with the next signed policy, but trust it only once the person confirms it on the laptop
     c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
@@ -1505,6 +1531,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .merge(phone::routes())
         .merge(billing::routes())
         .merge(plans::routes())
+        .merge(maillogin::routes())
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .layer(axum::middleware::from_fn_with_state(st.clone(), security_headers))
         .with_state(st)

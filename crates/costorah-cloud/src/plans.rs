@@ -153,6 +153,13 @@ pub fn set_for_email(c: &Connection, email: &str, g: Option<&Grant>, t: i64) -> 
     set(c, &id.ok_or("no account with this address")?, g, t).map_err(|e| e.to_string())
 }
 
+/// `account codes EMAIL`: ten new recovery codes for somebody who lost every passkey and every code.
+pub fn codes_for_email(c: &Connection, email: &str) -> Result<Vec<String>, String> {
+    let email = normalize_email(email).ok_or("that does not look like an e-mail address")?;
+    let id: Option<String> = c.query_row("SELECT id FROM accounts WHERE email=?1", [&email], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+    recovery::new_codes(c, &id.ok_or("no account with this address")?).map_err(|e| e.1)
+}
+
 // ---------- using a key in an account ----------
 
 #[derive(Deserialize)]

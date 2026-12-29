@@ -213,7 +213,7 @@ struct CheckoutReq {
 }
 
 async fn checkout(State(st): St, headers: HeaderMap, Json(r): Json<CheckoutReq>) -> R<Json<Value>> {
-    let account = session_write(&st, &headers)?;
+    let account = passkey_session_write(&st, &headers, "buying a plan")?;
     let stripe = st.billing.clone().ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "billing is not set up on this server".into()))?;
     let plan = Plan::parse(&r.plan).filter(|p| p.phone()).ok_or_else(|| bad("plan must be pro or power"))?;
     let price = stripe.price(plan).ok_or_else(|| bad("that plan is not offered here"))?.to_string();
@@ -247,7 +247,7 @@ async fn checkout(State(st): St, headers: HeaderMap, Json(r): Json<CheckoutReq>)
 }
 
 async fn portal(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
-    let account = session_write(&st, &headers)?;
+    let account = passkey_session_write(&st, &headers, "changing your billing")?;
     let stripe = st.billing.clone().ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "billing is not set up on this server".into()))?;
     let customer: Option<String> = {
         let c = st.db();

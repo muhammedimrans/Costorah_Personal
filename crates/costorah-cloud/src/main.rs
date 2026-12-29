@@ -31,6 +31,8 @@
 //!   costorah-cloud key list | key revoke KEY-or-ID
 //!   costorah-cloud account plan EMAIL pro|power|unlimited [--for-days N]
 //!   costorah-cloud account plan EMAIL none
+//!   costorah-cloud account codes EMAIL
+//!                           ten new recovery codes for an owner who lost every passkey and every code; the old ones stop
 //!   costorah-cloud stats    counts for watching the beta (accounts, active laptops, plans, phone approvals)
 
 use costorah_cloud::plans::Grant;
@@ -110,8 +112,15 @@ fn admin(args: &[String], env: &dyn Fn(&str) -> Option<String>) {
             costorah_cloud::plans::set_for_email(&c, email, Some(&g), t).unwrap_or_else(|e| die(&e));
             println!("The account has {} now ({}).", g.plan.name(), length(days));
         }
+        ["account", "codes", email] => {
+            let codes = costorah_cloud::plans::codes_for_email(&c, email).unwrap_or_else(|e| die(&e));
+            eprintln!("New recovery codes; the old ones no longer work. Give one only to the owner, after you made sure who it is. With it and a code sent to the e-mail address they make a new passkey (\"Lost your passkey?\"). Shown only now:");
+            for code in codes {
+                println!("{code}");
+            }
+        }
         ["stats"] => println!("{}", serde_json::to_string_pretty(&costorah_cloud::beta::stats(&c, t).unwrap_or_else(|e| die(&e))).unwrap()),
-        _ => die("commands: invite create [--count N] [--uses N] [--days N] [--note TEXT] | invite list | invite revoke CODE\n  key create --plan pro|power|unlimited [--for-days N] [--uses N] [--days N] [--note TEXT] | key list | key revoke KEY\n  account plan EMAIL pro|power|unlimited [--for-days N] | account plan EMAIL none | stats"),
+        _ => die("commands: invite create [--count N] [--uses N] [--days N] [--note TEXT] | invite list | invite revoke CODE\n  key create --plan pro|power|unlimited [--for-days N] [--uses N] [--days N] [--note TEXT] | key list | key revoke KEY\n  account plan EMAIL pro|power|unlimited [--for-days N] | account plan EMAIL none | account codes EMAIL | stats"),
     }
 }
 

@@ -155,6 +155,7 @@ sudo costorah-admin key create --plan unlimited --uses 20 --days 365 --note "own
 # somebody who paid you outside the app: Pro for a year
 sudo costorah-admin account plan someone@example.com pro --for-days 365
 sudo costorah-admin account plan someone@example.com none     # take it back
+sudo costorah-admin account codes someone@example.com         # new recovery codes for an owner who lost everything; be sure who it is
 sudo costorah-admin key list
 sudo costorah-admin key revoke CST-XXXX-XXXX-XXXX             # nobody new can use it; accounts keep what they have
 ```
