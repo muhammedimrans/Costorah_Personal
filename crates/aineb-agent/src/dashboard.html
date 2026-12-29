@@ -154,6 +154,16 @@
   .gone-list .txt > span:nth-child(2) { font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
   .gone-find { display: flex; flex-direction: column; gap: 0.25rem; max-width: 24rem; font-size: 13px; }
   .rule-list .rule-tool { font-weight: 500; }
+  .set { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.7rem 0; }
+  .set + .set { border-top: 1px solid var(--line); }
+  .set > label, .set > span { flex: 1; min-width: 0; }
+  .set select { width: auto; min-width: 11rem; }
+  label.set { cursor: pointer; }
+  input[role="switch"] { appearance: none; -webkit-appearance: none; flex: none; width: 44px; height: 26px; margin: 0; padding: 0; border-radius: 999px; background: var(--quiet); box-shadow: none; position: relative; cursor: pointer; transition: background 0.15s; }
+  input[role="switch"]::after { content: ""; position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; border-radius: 999px; background: #fff; transition: left 0.15s; }
+  input[role="switch"]:checked { background: #3f7d2c; } input[role="switch"]:checked::after { left: 22px; }
+  input[role="switch"]:focus-visible { box-shadow: 0 0 0 2px var(--ink-2), 0 0 0 4px var(--paper); }
+  input[role="switch"]:disabled { opacity: 0.5; }
   .rule-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; padding: 1rem; border-radius: 1.1rem; background: var(--ink-3); }
   .rule-form > label { display: flex; flex-direction: column; gap: 0.25rem; flex: 1 1 9rem; font-size: 12px; color: var(--quiet); min-width: 0; }
   .rule-form > label.wide { flex: 3 1 16rem; }
@@ -186,6 +196,7 @@
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
   <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 20h20"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
@@ -212,6 +223,7 @@
       <p class="nav-section">Control</p>
       <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules</span></a>
       <a href="#/laptop" data-nav="laptop"><svg class="ic"><use href="#i-laptop"/></svg><span>This laptop</span></a>
+      <a href="#/settings" data-nav="settings"><svg class="ic"><use href="#i-sliders"/></svg><span>Settings</span><span class="badge" data-update-badge hidden>1</span></a>
     </nav>
     <div class="side-status panel-dark">
       <div class="side-status-top"><span>Protection</span><span data-prot-word>…</span></div>
@@ -239,6 +251,7 @@
       <a href="#/undo" data-nav="undo">Undo <span class="badge" data-undo-badge hidden></span></a>
       <a href="#/rules" data-nav="rules">Rules</a>
       <a href="#/laptop" data-nav="laptop">This laptop</a>
+      <a href="#/settings" data-nav="settings">Settings <span class="badge" data-update-badge hidden>1</span></a>
     </nav>
     <p id="err" class="callout" hidden></p>
 
@@ -254,6 +267,13 @@
           <div><h2>Waiting for you</h2><p class="quiet" data-wait-explain></p></div>
         </div>
         <ul class="wait-list" data-wait-list></ul>
+      </section>
+
+      <section id="update" class="panel card" hidden>
+        <div class="card-head">
+          <div><h2 data-update-title></h2><p class="quiet" data-update-words></p></div>
+        </div>
+        <div class="wait-btns"><button type="button" class="btn btn-go" data-update-install>Update now</button><a class="btn btn-plain" data-update-notes target="_blank" rel="noopener noreferrer" href="#">What is new</a><button type="button" class="btn btn-plain" data-update-later>Later</button></div>
       </section>
 
       <section id="gone" class="panel card" hidden>
@@ -498,6 +518,56 @@
         </section>
       </div>
     </section>
+
+    <!-- ======================================================== settings (settings.rs) -->
+    <section class="view" data-view="settings" hidden>
+      <div class="title">
+        <h1>Settings</h1>
+        <p>For this laptop. A change counts at once and is written to the log. Your agents cannot change these.</p>
+      </div>
+      <div class="grid grid-2">
+        <section class="panel card">
+          <div class="card-head"><div><h2>Your account</h2></div></div>
+          <dl class="facts" data-account></dl>
+          <div class="dl-row"><a class="btn btn-plain" data-account-link href="#" target="_blank" rel="noopener noreferrer" hidden>Manage account and plan</a></div>
+          <p class="hint" data-account-hint></p>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Questions</h2><p class="quiet">When a step needs your OK</p></div></div>
+          <div class="set">
+            <label for="set-wait">How long a question waits for you</label>
+            <select id="set-wait"></select>
+          </div>
+          <p class="hint">After that, Claude Code and Grok ask you in their own window. Cursor, Codex, Gemini CLI and OpenCode can't be relied on to ask, so there the step is refused.</p>
+          <p class="hint" data-wait-off hidden>Questions don't wait on this dashboard at the moment (<code>dashboard_wait_secs</code> is 0 in <code>config.json</code>). Choosing a time turns that on.</p>
+          <label class="set"><span>Show an alert on this computer when a question waits</span><input type="checkbox" role="switch" data-set="desktop_alerts"></label>
+          <div class="dl-row"><button type="button" class="btn btn-plain" id="test-alert">Show a test alert</button></div>
+          <p class="hint">Without a phone, a question waits only while this dashboard is open in a browser.</p>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Updates</h2><p class="quiet" data-update-state></p></div></div>
+          <div class="set">
+            <label for="set-updates">When a new version is out</label>
+            <select id="set-updates">
+              <option value="tell">Tell me, I install it</option>
+              <option value="auto">Install it automatically</option>
+              <option value="off">Don't look for updates</option>
+            </select>
+          </div>
+          <p class="callout" data-updates-off hidden>You won't hear about security updates. Please look at the website now and then.</p>
+          <div class="dl-row"><button type="button" class="btn btn-go" data-update-install hidden>Update now</button><button type="button" class="btn btn-plain" id="look-update">Look now</button></div>
+          <p class="hint">Only versions signed with Costorah's release key are installed. A copy changed by somebody else can't reach you as an update.</p>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Phone</h2><p class="quiet" data-phone-state></p></div></div>
+          <label class="set"><span>Answer questions on my phone</span><input type="checkbox" role="switch" data-set="phone_approvals"></label>
+          <label class="set"><span>Also payments and steps that can't be undone</span><input type="checkbox" role="switch" data-set="phone_risky_calls"></label>
+          <label class="set"><span>Put deleted files back from my phone</span><input type="checkbox" role="switch" data-set="phone_undo"></label>
+          <p class="hint">Your account keeps a short summary of each question for 30 days, and the names of deleted files for 8 days. Switched off, neither is sent.</p>
+        </section>
+      </div>
+      <p class="hint">More settings are in <code>config.json</code> in the state folder.</p>
+    </section>
   </main>
 </div>
 
@@ -540,6 +610,77 @@
   }
   window.addEventListener('hashchange', function () { show(); refresh(); });
   show();
+
+  // ---- settings, and the notice of a new version
+  var busy = {};
+  function save(change, input) {
+    var k = Object.keys(change)[0]; busy[k] = true; input.disabled = true;
+    api('POST', '/v1/settings', change).then(function () { toast('Saved.'); }).catch(function (e) { toast(e.message, true); })
+      .then(function () { busy[k] = false; input.disabled = false; refresh(); });
+  }
+  var planWords = { free: 'Free', pro: 'Pro (paid)', power: 'Power (paid)', unlimited: 'Everything included' };
+  var updateBusy = false;
+  function put(input, key, v) { if (!busy[key] && document.activeElement !== input) { if (input.type === 'checkbox') input.checked = !!v; else input.value = String(v); } }
+  function settingsPage(s) {
+    var set = s.settings, c = s.cloud, u = s.update || {}, f = u.found;
+    if (!set) return;
+    var dl = one('[data-account]'); dl.textContent = '';
+    (c ? [['Email', c.email], ['Plan', planWords[c.plan] || (c.last_error || !c.last_sync ? 'not known yet' : 'not shown: the account server needs an update')], ['Server', c.server]]
+       : [['Account', 'Not connected'], ['Plan', 'Free: all protection on this laptop']])
+      .forEach(function (x) { dl.appendChild(el('dt', x[0])); dl.appendChild(el('dd', x[1])); });
+    var link = one('[data-account-link]'), url = c && c.account_url;
+    link.hidden = !(url && /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1)[:\/])/.test(url));
+    if (!link.hidden) link.href = url;
+    setText('[data-account-hint]', c ? 'Paid plans add your phone and more laptops. The protection on this laptop is the same on every plan.' : 'You need no account for the protection here. To answer on your phone, run aineb-agent login.');
+    // the usual times, and the present one when it is another
+    var w = $('set-wait'), times = [15, 30, 60, 90, 120].filter(function (t) { return t >= set.wait_min && t <= set.wait_max; });
+    if (times.indexOf(set.wait_secs) < 0) times.push(set.wait_secs);
+    times.sort(function (a, b) { return a - b; });
+    if (w.getAttribute('data-times') !== times.join()) {
+      w.textContent = ''; w.setAttribute('data-times', times.join());
+      times.forEach(function (t) { var o = el('option', t < 120 ? t + ' seconds' : t / 60 + ' minutes'); o.value = t; w.appendChild(o); });
+    }
+    put(w, 'wait_secs', set.wait_secs);
+    one('[data-wait-off]').hidden = set.dashboard_wait_secs !== 0;
+    put($('set-updates'), 'updates', set.updates);
+    each('[data-set]', function (x) { var k = x.getAttribute('data-set'); put(x, k, set[k]); });
+    one('[data-set="phone_risky_calls"]').disabled = !set.phone_approvals;
+    setText('[data-phone-state]', c ? phoneWords().replace(/^o/, 'O') : 'Needs an account (aineb-agent login)');
+    one('[data-updates-off]').hidden = set.updates !== 'off';
+    $('look-update').disabled = !u.possible || updateBusy;
+    setText('[data-update-state]', 'You have version ' + s.version + (!u.possible ? '. This copy was built by hand and can\'t look for updates'
+      : f ? '. Version ' + f.version + ' is out' : u.error ? '. The last look failed: ' + u.error : u.looked ? ', the newest one. Looked ' + ago(u.looked) : ''));
+    // the notice: a security update can be put off for a day, another one until the next version
+    var hidden = null; try { hidden = JSON.parse(localStorage.getItem('costorah-update-later')); } catch (e) {}
+    var later = f && hidden && hidden.v === f.version && (!f.security || Date.now() - hidden.at < 86400000);
+    each('[data-update-badge]', function (b) { b.hidden = !f; b.title = f ? 'Version ' + f.version + ' is out' : ''; });
+    $('update').hidden = !f || later;
+    each('[data-update-install]', function (b) { b.hidden = !f || !!u.managed; b.disabled = updateBusy; });
+    if (!f) return;
+    $('update').className = 'panel card' + (f.security ? ' waiting' : '');
+    setText('[data-update-title]', f.security ? 'Security update available' : 'Version ' + f.version + ' is out');
+    setText('[data-update-words]', (f.security ? 'Version ' + f.version + ' closes security problems of your version ' + s.version + '. Please update. ' : 'You have version ' + s.version + '. ')
+      + (u.managed ? 'This copy is kept up to date by ' + u.managed + '.' : 'Your agents may ask or wait for a few seconds while Costorah restarts.'));
+    var notes = one('[data-update-notes]'); notes.hidden = !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(f.version);
+    if (!notes.hidden) notes.href = 'https://github.com/muhammedimrans/Costorah_Personal/releases/tag/v' + f.version;
+    one('[data-update-later]').onclick = function () { try { localStorage.setItem('costorah-update-later', JSON.stringify({ v: f.version, at: Date.now() })); } catch (e) {} refresh(); };
+  }
+  $('set-wait').onchange = function () { save({ wait_secs: Number(this.value) }, this); };
+  $('set-updates').onchange = function () { save({ updates: this.value }, this); };
+  each('[data-set]', function (x) { x.onchange = function () { var c = {}; c[x.getAttribute('data-set')] = x.checked; save(c, x); }; });
+  $('test-alert').onclick = function () {
+    var b = this; b.disabled = true;
+    api('POST', '/v1/settings/test-alert', {}).then(function () { toast('Sent. If you see nothing, look at the notification settings of this computer.'); }).catch(function (e) { toast(e.message, true); }).then(function () { b.disabled = false; });
+  };
+  $('look-update').onclick = function () {
+    updateBusy = true; this.disabled = true;
+    api('POST', '/v1/update/look', {}).then(function (u) { toast(u.error ? 'Could not look: ' + u.error : u.found ? 'Version ' + u.found.version + ' is out.' : 'You have the newest version.', !!u.error); }).catch(function (e) { toast(e.message, true); }).then(function () { updateBusy = false; refresh(); });
+  };
+  each('[data-update-install]', function (b) { b.onclick = function () {
+    updateBusy = true; this.disabled = true; toast('Downloading and checking the new version…');
+    api('POST', '/v1/update/install', {}).then(function (r) { toast('Version ' + r.installed + ' is installed. Costorah restarts now.'); setTimeout(function () { updateBusy = false; }, 15000); })
+      .catch(function (e) { updateBusy = false; toast(e.message, true); refresh(); });
+  }; });
 
   // ---- account recovery: how many codes are left (from the account server), and a link to make new ones on the web
   function recoveryCard(c) {
@@ -611,7 +752,8 @@
     'history:would-ask': ['Would have asked', 'chip'], 'history:would-deny': ['Would have blocked', 'chip'],
     'history:linked': ['Linked', 'chip'], 'history:marked': ['Instructions changed', 'chip chip-orange'],
     'files:surprise': ['Did more than it seemed', 'chip chip-orange'], 'files:gone': ['Files removed', 'chip'], 'files:undone': ['Put back', 'chip chip-lime'],
-    'history.mode:ok': ['Setting changed', 'chip'], 'history.trust:ok': ['Looked at', 'chip chip-lime'],
+    'history.mode:ok': ['Setting changed', 'chip'], 'settings:ok': ['Setting changed', 'chip'],
+    'update:available': ['New version', 'chip chip-orange'], 'update:installed': ['Updated', 'chip chip-lime'], 'history.trust:ok': ['Looked at', 'chip chip-lime'],
     // approver passkeys (PR 36): a new one waiting for the person, and changes to which ones approve here
     'approver.waiting:ask': ['New passkey waiting', 'chip chip-orange'], 'approver.trusted:ok': ['Passkey trusted', 'chip chip-lime'],
     'approver.confirm:ok': ['Passkey confirmed', 'chip chip-lime'], 'approver.remove:ok': ['Passkey removed', 'chip']
@@ -729,6 +871,7 @@
       ];
       approverList(s.cloud ? s.cloud.approvers : null);
       recoveryCard(s.cloud);
+      settingsPage(s);
       var dl = one('[data-facts]'); dl.textContent = '';
       facts.forEach(function (f) { dl.appendChild(el('dt', f[0])); dl.appendChild(el('dd', String(f[1]))); });
     }).catch(function (e) { $('err').hidden = false; $('err').textContent = 'Costorah is not reachable: ' + e.message + '. Is the service running? Try aineb-agent doctor.'; });
@@ -1039,8 +1182,8 @@
       $('waiting').hidden = !items.length;
       each('[data-waiting-count]', function (x) { x.hidden = !items.length; x.textContent = items.length; x.title = items.length + ' question(s) waiting for you'; });
       setText('[data-wait-explain]', (p.phone.ready
-        ? 'Your agent is paused. Answer here or on your phone, whichever is first. With no answer in ' + waits.phone + ' s, the agent asks you in its own window (Codex, Gemini CLI and OpenCode can\'t ask there, so they refuse the step instead).'
-        : 'Your agent is paused. Answer here; with no answer in ' + waits.dashboard + ' s, the agent asks you in its own window (Codex, Gemini CLI and OpenCode can\'t ask there, so they refuse the step instead).'));
+        ? 'Your agent is paused. Answer here or on your phone, whichever is first. With no answer in ' + waits.phone + ' s, the agent asks you in its own window (Cursor, Codex, Gemini CLI and OpenCode can\'t be relied on to ask there, so the step is refused instead).'
+        : 'Your agent is paused. Answer here; with no answer in ' + waits.dashboard + ' s, the agent asks you in its own window (Cursor, Codex, Gemini CLI and OpenCode can\'t be relied on to ask there, so the step is refused instead).'));
       tick();
     }).catch(function () {});
   }

@@ -12,6 +12,7 @@ decisions or accounts only Khan can make.
 | Send someone straight to sign-up | `https://YOUR-CLOUD/?invite=CST-XXXX-XXXX-XXXX` fills the code in |
 | Stop a code (leaked, wrong person) | `costorah-cloud invite revoke CODE-or-ID` (`invite list` shows ids) |
 | See how the beta is going | `costorah-cloud stats`: accounts, laptops seen this week, plans, phone approvals, invites used. Counts only |
+| How many installs are there? | `scripts/installs.sh`: downloads per release and a rough number of active copies, from GitHub's public counts. Costorah reports nothing itself |
 | A tester's install is broken | the tester runs `aineb-agent doctor`; it names each problem and the command that fixes it |
 | Find the false alarms | testers run `aineb-agent false-alarm last` (or press "Not needed" on the dashboard) when a question was not needed |
 | Collect problems and ideas | testers run `aineb-agent feedback` (or use "This laptop" on the dashboard) and send the [form on GitHub](https://github.com/muhammedimrans/Costorah_Personal/issues/new/choose) themselves. The report holds the doctor's checks, counts, tool names and program names (`git push`), never arguments, project folders, rules or output, and nothing is sent by Costorah. Issues are public |
@@ -34,7 +35,7 @@ cheap to make).
       minute per IP, an IPv6 /64 as one, on `/v1/signup/*`, `/v1/login/*`, `/v1/recover/*` and `/v1/device/code`), and
       have it set `X-Forwarded-For` to the client's address: the cloud's own caps (`COSTORAH_MAX_*`, see `Limits` in
       `crates/costorah-cloud/src/lib.rs`) use it to give each client its own share
-- [ ] **(Khan)** Make the release key, store it as a GitHub secret, cut the first release (`docs/RELEASING.md`)
+- [x] **(Khan)** Make the release key and the recovery key, switch on the protections (`scripts/protect-github.sh`), cut the first release (`docs/RELEASING.md`)
 - [ ] **(Khan)** Apple Developer ID signing and notarization for the macOS package
 - [ ] **(Khan)** Stripe account in test mode; webhook pointed at `/v1/stripe/webhook`
 - [ ] **(Khan)** Legal review of `docs/legal/PRIVACY.md` and `docs/legal/TERMS.md`; beta terms if the lawyer wants them

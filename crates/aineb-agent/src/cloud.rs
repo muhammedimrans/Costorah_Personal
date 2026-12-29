@@ -316,6 +316,11 @@ pub fn recovery_count(hb: &Value) -> Option<(i64, i64)> {
     Some((left.max(0), hb.get("recovery_codes_total").and_then(|t| t.as_i64()).unwrap_or(10)))
 }
 
+/// The account's plan, from a heartbeat answer. None from a server that does not say, or says something unknown.
+pub fn plan(hb: &Value) -> Option<String> {
+    hb.get("plan")?.as_str().filter(|p| matches!(*p, "free" | "pro" | "power" | "unlimited")).map(String::from)
+}
+
 /// The web app's Account page on the server this laptop is connected to, where recovery codes are made (after a
 /// passkey sign-in). None for an address that is not https (or http on this computer).
 pub fn account_url(server: &str) -> Option<String> {
@@ -737,7 +742,11 @@ mod tests {
         let hit = crate::rules::evaluate(&rules, "Bash", "terraform destroy -auto-approve").expect("web rule matches");
         assert_eq!(hit.action, crate::rules::Action::Deny);
         assert!(std::fs::read_to_string(d.path().join("cloud-limits.json")).unwrap().contains("stripe_charge"));
-        assert!(heartbeat(d.path(), &keys).unwrap()["policy_version"].is_i64());
+        let hb = heartbeat(d.path(), &keys).unwrap();
+        assert!(hb["policy_version"].is_i64());
+        // the plan for the settings page; a server without billing gives everything
+        assert_eq!(plan(&hb).as_deref(), Some("unlimited"));
+        assert!(plan(&json!({})).is_none() && plan(&json!({ "plan": "<b>" })).is_none());
 
         // Phase 4: a passkey on the account reaches this laptop inside the signed policy
         let pk = aineb_core::passkey::TestPasskey::new(7);
