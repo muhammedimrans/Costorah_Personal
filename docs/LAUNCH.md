@@ -35,7 +35,7 @@ cheap to make).
       minute per IP, an IPv6 /64 as one, on `/v1/signup/*`, `/v1/login/*`, `/v1/recover/*` and `/v1/device/code`), and
       have it set `X-Forwarded-For` to the client's address: the cloud's own caps (`COSTORAH_MAX_*`, see `Limits` in
       `crates/costorah-cloud/src/lib.rs`) use it to give each client its own share
-- [ ] **(Khan)** Make the release key, store it as a GitHub secret, cut the first release (`docs/RELEASING.md`)
+- [x] **(Khan)** Make the release key and the recovery key, switch on the protections (`scripts/protect-github.sh`), cut the first release (`docs/RELEASING.md`)
 - [ ] **(Khan)** Apple Developer ID signing and notarization for the macOS package
 - [ ] **(Khan)** Stripe account in test mode; webhook pointed at `/v1/stripe/webhook`
 - [ ] **(Khan)** Legal review of `docs/legal/PRIVACY.md` and `docs/legal/TERMS.md`; beta terms if the lawyer wants them

@@ -2,8 +2,9 @@
 
 ## One-time setup (maintainer)
 
-1. Make the release key on your own machine: `scripts/release-keygen.sh release-key.pem`. Keep `release-key.pem`
-   offline and backed up.
+1. Make the release key: `scripts/release-keygen.sh release-key.pem`, in memory (`/dev/shm` on Linux), send it straight into the
+   environment (`gh secret set RELEASE_SIGNING_KEY --env release < release-key.pem`), save the printed public key as in step 3, and
+   erase the file. No copy is needed: when the key is ever lost, the recovery key brings in a new one.
 2. Make a second key, the **recovery key**, the same way: `scripts/release-keygen.sh recovery-key.pem`. Its private half
    never goes to GitHub or any other online place: keep it on a USB drive or on paper, somewhere else than the first one.
    It is only used when the release key is lost or stolen (see below).
