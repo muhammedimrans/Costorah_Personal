@@ -15,7 +15,7 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/docs.html` | Docs (`/docs`): guides on GitHub, commands, answers, words, tests, questions |
 | `site/login.html` | Log in (`/login`): sends visitors on to `app.costorah.com` |
 | `site/404.html` | Served by Pages for any unknown address |
-| `site/styles.css` | Styles for every page (one dark look) |
+| `site/styles-….css` | Styles for every page (one dark look) |
 | `site/_headers` | Security and cache headers that Cloudflare Pages adds to every response (CSP allows only the site's own files) |
 | `site/_redirects` | Short install addresses: `/install.sh` and `/install.ps1` redirect (302) to the latest GitHub release's installers |
 | `site/logo.svg` | Logo and favicon |
@@ -25,7 +25,7 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 The pages, their order in the header and the footer follow costorah.com (Home, How it works, Technology, Follow a
 request, Deploy, Docs, Log in), with Personal's own content: "Follow a request" became "Follow a session" and "Deploy"
 became "Install". Links between pages use clean URLs (`/how-it-works`), which Pages serves from `how-it-works.html`;
-assets use paths from the site root (`/styles.css`), so the 404 page works at any depth.
+assets use paths from the site root (`/logo.svg`), so the 404 page works at any depth.
 
 The look is a plain product site: a neutral dark ground so the pictures of the real product are the brightest thing on
 the page. Only the logo and lime come from costorah.com. Keep to these:
@@ -52,8 +52,10 @@ same header navigation and footer and marks its own nav item, image alt text and
 or inline styles. CI runs it on every pull request. To add a page, add it to `NAV_PAGES` in the script if it belongs in
 the header, and copy the header and footer from another page exactly.
 
-Browsers keep `styles.css` for up to four hours, so every page links to it with a version, `/styles.css?v=...`, made from
-the file's content. After a change to `styles.css`, run the check: it prints the new link, which goes into all nine pages.
+Browsers keep the stylesheet for up to four hours, so its file name carries a fingerprint of its content
+(`styles-….css`). After a change to it, run `python3 scripts/check-site.py --rename-styles`: that renames the file and
+updates the link in all nine pages. A `?v=...` after the name was not enough: a browser that opened the page while a new
+version was going live could get the old styles under the new address and keep them.
 A changed picture needs a new file name for the same reason.
 
 ## Cloudflare Pages settings
