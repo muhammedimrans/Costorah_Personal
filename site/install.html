@@ -12,7 +12,7 @@
   <meta property="og:description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Grok Build, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles-a91e5e6cb1.css">
+  <link rel="stylesheet" href="/styles-13f004d818.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -135,7 +135,7 @@ cargo build --release
         <li>Save the ten recovery codes you get at sign-up. With one of them and a code sent to your e-mail, you can get back in after losing every passkey.</li>
         <li>Lost a device? Remove its passkey under Account and plan. That signs out your other browsers too.</li>
         <li>A passkey you add later can approve on a laptop only after you confirm it there: <code>aineb-agent approvers</code>.</li>
-        <li>If neither your phone nor the local dashboard answers in 60 seconds, your agent's own prompt asks (Cursor, Codex, Gemini CLI and OpenCode refuse the step instead). Change that with <code>phone_wait_secs</code> in <code>config.json</code>.</li>
+        <li>If neither your phone nor the local dashboard answers in 60 seconds, your agent's own prompt asks (Cursor, Codex, Gemini CLI and OpenCode refuse the step instead). You choose the time under Settings on the dashboard, from 15 seconds to 2 minutes.</li>
         <li><code>aineb-agent logout</code> disconnects the laptop. Local protection stays on.</li>
       </ul>
     </div>
@@ -171,7 +171,7 @@ COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
     <div class="card"><h3>Check the record</h3><p class="muted"><code>aineb-agent audit verify</code> checks every entry and signature in the log.</p></div>
     <div class="card"><h3>It asked for nothing</h3><p class="muted"><code>aineb-agent false-alarm last</code> marks the last question as not needed. It stays on your laptop.</p></div>
     <div class="card"><h3>A tool changed</h3><p class="muted"><code>aineb-agent mcp pins</code> shows changed MCP tools; <code>mcp approve SERVER TOOL</code> accepts the change.</p></div>
-    <div class="card"><h3>Updates</h3><p class="muted"><code>aineb-agent update</code> installs the newest signed release; add <code>--check</code> to only look. Then <a href="/security#update">restart the service</a> with <code>aineb-agent service install</code>, or the old version keeps deciding.</p></div>
+    <div class="card"><h3>Updates</h3><p class="muted">The dashboard tells you when a new version is out, and <strong>Update now</strong> installs it. In a terminal, <code>aineb-agent update</code> does the same. <code>aineb-agent verify</code> says whether your copy is exactly the one we released. Then <a href="/security#update">restart the service</a> with <code>aineb-agent service install</code>, or the old version keeps deciding.</p></div>
   </section>
   <section class="wrap grid g2">
     <div class="card lime"><h3>For work that matters, use the hard lock</h3><p><code>aineb-run claude</code> starts the agent in a box made by the operating system. Its only way out is Costorah's proxy to your allowed hosts. Linux and macOS; on Windows it needs Windows 11 24H2 or later. On Ubuntu 23.10 and later, run <code>aineb-agent hardlock enable</code> once.</p></div>

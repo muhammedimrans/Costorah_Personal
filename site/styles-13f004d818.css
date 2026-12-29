@@ -123,7 +123,7 @@ nav a[aria-current="page"] { background: var(--raised); }
 .stat-card { display: flex; flex-direction: column; }
 .stat-card .big { margin-top: auto; padding-top: 1.25rem; }
 .stat-card h2 { letter-spacing: -.015em; }
-.g4 .stat-card h2 { font-size: 1.15rem; }
+.stat-card h2 { font-size: 1.15rem; }
 @media (min-width: 1001px) { .g4:has(> .stat-card) { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 /* text parts */

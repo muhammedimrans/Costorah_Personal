@@ -12,7 +12,7 @@
   <meta property="og:description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and never uploads your code, prompts or files. Early release for Linux and macOS, with Windows in preview.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles-a91e5e6cb1.css">
+  <link rel="stylesheet" href="/styles-13f004d818.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -243,7 +243,7 @@
     <div>
       <h2>Approve from your phone</h2>
       <p>When an agent wants something that needs your OK, your phone gets a notification. Approving asks for your passkey, and the laptop checks that signature itself before the call runs.</p>
-      <p>No answer in a minute? Your agent's own prompt asks as before. Cursor, Codex, Gemini CLI and OpenCode can't be relied on to ask, so there the step is refused instead.</p>
+      <p>No answer in a minute, or the time you choose? Your agent's own prompt asks as before. Cursor, Codex, Gemini CLI and OpenCode can't be relied on to ask, so there the step is refused instead.</p>
       <a class="more" href="/install#phone">Add your phone</a>
     </div>
     <div class="stage"><div class="phone"><img src="/img/phone-approval.webp" width="780" height="1300" loading="lazy" alt="The Approvals page on a phone: Sam's laptop wants to run git push --force origin main, with the buttons Approve with passkey and Deny."></div></div>
@@ -311,7 +311,7 @@
       <p>Our own audit in December 2026 looked for hard-coded secrets, known vulnerabilities, data leaks, misled agents, forged approvals and server attacks. Nobody outside the project has reviewed it yet.</p>
     </div>
     <dl class="numbers">
-      <div><dt>49</dt><dd>weaknesses found, none of them critical. 46 are fixed in the code, all 9 serious ones included. The other 3 need a setting or can't be closed by code alone.</dd></div>
+      <div><dt>49</dt><dd>weaknesses found, none of them critical. 48 are fixed, all 9 serious ones included. The last one can't be closed by code alone.</dd></div>
       <div><dt>30</dt><dd>attacks with real agents on a real Windows 11 PC. Costorah stopped 20 of them, and the models refused the other 10 by themselves.</dd></div>
       <div><dt>132</dt><dd>real shell commands checked with every change, on Ubuntu, macOS and Windows. 89 pass quietly, 27 ask you, 16 are blocked. <a href="/docs#tested">What's tested</a></dd></div>
     </dl>

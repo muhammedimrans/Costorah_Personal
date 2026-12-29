@@ -20,7 +20,21 @@ days="${MANIFEST_DAYS:-90}"
 case "$days" in ''|*[!0-9]*) echo "MANIFEST_DAYS must be a whole number of days" >&2; exit 1 ;; esac
 [ "$days" -ge 1 ] || { echo "MANIFEST_DAYS must be at least 1" >&2; exit 1; }
 now=$(date +%s)
-printf '{"v":1,"version":"%s","released_at":%s,"expires_at":%s,"files":[' "${ver#v}" "$now" "$((now + days * 86400))"
+# the newest version whose notes call it a security update: someone who skipped it is told so, whatever came after
+notes="${RELEASE_NOTES_DIR:-$(dirname "$0")/../docs/releases}"
+security=""
+for f in "$notes"/v*.md; do
+  [ -f "$f" ] || continue
+  if head -1 "$f" | grep -qi '^\*\*Security update'; then
+    v=$(basename "$f" .md); v=${v#v}
+    # not a version after this one, and the highest of the others
+    if [ "$(printf '%s\n%s\n' "$v" "${ver#v}" | sort -V | tail -1)" = "${ver#v}" ]; then
+      security=$(printf '%s\n%s\n' "$v" "$security" | sort -V | tail -1)
+    fi
+  fi
+done
+case "$security" in *[!0-9A-Za-z.-]*) echo "odd file name in $notes" >&2; exit 1 ;; esac
+printf '{"v":1,"version":"%s","released_at":%s,"expires_at":%s,"security":"%s","files":[' "${ver#v}" "$now" "$((now + days * 86400))" "$security"
 first=1
 for f in "$dir"/aineb-agent-*; do
   name=$(basename "$f")

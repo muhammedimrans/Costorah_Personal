@@ -12,7 +12,7 @@
   <meta property="og:description" content="What we tested in Costorah Personal: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.5, and what code cannot close.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles-a91e5e6cb1.css">
+  <link rel="stylesheet" href="/styles-13f004d818.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -46,10 +46,9 @@
     <p class="lead">Before inviting more people, we audited Costorah Personal in eight stages. This page says what we tested, what we fixed and what code cannot close. It was our own audit; nobody outside the project has reviewed it yet.</p>
   </section>
 
-  <section class="wrap grid g4" aria-label="The audit in numbers">
+  <section class="wrap grid g3" aria-label="The audit in numbers">
     <div class="card stat-card"><h2>Weaknesses found</h2><p class="muted">None critical, 9 high, 26 medium, 13 low and 1 note.</p><p class="big">49</p></div>
-    <div class="card lime stat-card"><h2>Fixed in the code</h2><p>All 9 high ones included: 13 in v0.1.1 and 33 more in v0.1.2.</p><p class="big">46</p></div>
-    <div class="card stat-card"><h2>Waiting for a setting</h2><p class="muted">The code is done. We still have to switch on protections in our GitHub project. (<span class="nb">CP-11</span>, <span class="nb">CP-15</span>)</p><p class="big">2</p></div>
+    <div class="card lime stat-card"><h2>Fixed</h2><p>All 9 high ones included: 46 in the code of v0.1.1 and v0.1.2, and 2 with protections in our GitHub project. (<span class="nb">CP-11</span>, <span class="nb">CP-15</span>)</p><p class="big">48</p></div>
     <div class="card stat-card"><h2>Limited, not closed</h2><p class="muted">Code alone can't close this one. <a href="#limits">See the limits</a>. (<span class="nb">CP-28</span>)</p><p class="big">1</p></div>
   </section>
 
@@ -59,7 +58,7 @@
       <h2>Update to v0.1.5 now</h2>
       <p class="muted-on-dark">v0.1.5 checks Cursor's own tools for writing, deleting and opening web pages before they run; older versions did not. v0.1.4 brings undo and notices many risky commands that older versions let through. v0.1.3 closes a way around the checks with Codex CLI and makes the checks work on Windows. v0.1.2 has the audit's 46 fixes, v0.1.1 has 13 of them, and v0.1.0 has none.</p>
       <ol class="list on-dark">
-        <li>Run <code>aineb-agent update</code>. If you used Homebrew, run <code>brew upgrade costorah</code>. If you used a <code>.deb</code> file, install <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest">the new one</a>.</li>
+        <li><strong>From v0.1.4 or older: <a href="/install">install once more</a></strong> with the command for your system. Those versions can't update themselves to v0.1.5, because we replaced our release key by a better protected one. Later updates work with <code>aineb-agent update</code> or on the dashboard. If you used Homebrew, run <code>brew upgrade costorah</code>. If you used a <code>.deb</code> file, install <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest">the new one</a>.</li>
         <li>Check that <code>aineb-agent version</code> says 0.1.5 or later.</li>
         <li><strong>Restart the service</strong> with <code>aineb-agent service install</code>. Until you do, the old version keeps deciding.</li>
         <li>Run <code>aineb-agent setup</code>, then restart your agents. It connects them again, with the new checks. In Codex CLI, type <code>/hooks</code>, trust Costorah's two hooks and check that both are on.</li>

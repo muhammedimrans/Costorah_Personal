@@ -135,6 +135,12 @@ pub struct Service {
     /// what an agent read, followed into other conversations, agents and files (history.rs)
     history: History,
     linked: Mutex<Linked>,
+    /// the settings that the dashboard can change (settings.rs); `cfg` holds them as they were at the start
+    live: Mutex<crate::settings::Live>,
+    /// what is known about a newer version
+    update: Mutex<UpdateState>,
+    /// the account's plan, from the last heartbeat; None until known, or when the server does not say
+    plan: Mutex<Option<String>>,
     /// undo (copies.rs)
     copies: crate::copies::Copies,
     /// what was refused in each conversation (again.rs)
@@ -170,6 +176,20 @@ pub struct Service {
     /// when each agent last asked about a tool call: the only proof that its hook really runs
     seen_agents: Mutex<std::collections::BTreeMap<String, u64>>,
 }
+
+#[derive(Default)]
+pub struct UpdateState {
+    found: Option<crate::update::Found>,
+    /// when the last look was, and what went wrong
+    looked: u64,
+    error: Option<String>,
+    /// the version already written to the log, and the one already tried to install by itself
+    noted: String,
+    tried: String,
+}
+
+/// Agents that cannot ask the person in their own window, or cannot be relied on to do it (`hook::cursor_output`): what Costorah asks about is refused there.
+const CANNOT_ASK: &[&str] = &["cursor", "codex", "gemini", "opencode"];
 
 /// Saved sessions older than this are dropped when the file is written.
 pub const SESSION_KEEP_SECS: u64 = 30 * 86400;
@@ -334,6 +354,9 @@ impl Service {
             asked: Mutex::new(Default::default()),
             own: Mutex::default(),
             linked: Mutex::new(cfg.history),
+            live: Mutex::new(crate::settings::Live::of(&cfg)),
+            update: Mutex::default(),
+            plan: Mutex::new(None),
             dir,
             cfg,
             engine,
@@ -917,6 +940,117 @@ impl Service {
         Ok(json!({ "mode": mode }))
     }
 
+    pub fn live(&self) -> crate::settings::Live {
+        *self.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Change settings from the dashboard: they count at once and are kept.
+    pub fn set_settings(&self, v: &Value) -> Result<Value, String> {
+        let mut live = self.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (new, file, said) = live.change(v)?;
+        crate::state::set_configs(&self.dir, file)?;
+        *live = new;
+        drop(live);
+        // the phone's list of deleted files may be wanted now, or no longer
+        self.undo_dirty.store(true, SeqCst);
+        self.audit_plain("person", "settings", "ok", &said);
+        Ok(new.to_json())
+    }
+
+    /// Look for a newer version now, and remember the answer.
+    pub fn look_for_update(&self) {
+        let res = crate::update::trusted_keys().and_then(|k| match k.is_empty() {
+            true => Err("this build has no release key, so it cannot look for updates".into()),
+            false => crate::update::check(&self.cfg.update_url, &k, env!("CARGO_PKG_VERSION")),
+        });
+        self.note_update(res);
+    }
+
+    pub fn note_update(&self, res: Result<Option<crate::update::Manifest>, String>) {
+        let mut u = self.update.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        u.looked = now();
+        u.tried.clear();
+        let say = match res {
+            Ok(m) => {
+                u.error = None;
+                u.found = m.map(|m| crate::update::found(m, env!("CARGO_PKG_VERSION")));
+                u.found.as_ref().map(|f| (f.m.version.clone(), f.security)).filter(|(v, _)| *v != u.noted).map(|(v, security)| {
+                    u.noted = v.clone();
+                    ("available", format!("version {v} is out{} (the dashboard, or `aineb-agent update`)", if security { " and is a security update" } else { "" }), security)
+                })
+            }
+            Err(e) => {
+                eprintln!("costorah: update check: {e}");
+                // an expired manifest may mean an old copy is being served (L9): say so once in the log
+                let new = u.error.as_ref() != Some(&e);
+                u.error = Some(e.clone());
+                new.then_some(("error", e, false))
+            }
+        };
+        drop(u);
+        if let Some((what, text, security)) = say {
+            self.audit_plain("costorah", "update", what, &text);
+            if security && self.live().desktop_alerts && self.live().updates == crate::settings::Updates::Tell {
+                crate::alert::notify("Costorah: security update".into(), "A new version closes a security problem. Open the Costorah dashboard to install it.".into());
+            }
+        }
+    }
+
+    /// Put the version that was found in place of this one. The caller restarts.
+    pub fn install_update(&self) -> Result<String, String> {
+        let m = self.update.lock().unwrap_or_else(std::sync::PoisonError::into_inner).found.clone().ok_or("no newer version is known")?.m;
+        let exe = std::env::current_exe().and_then(|p| p.canonicalize()).map(crate::state::plain_path).map_err(|e| e.to_string())?;
+        if let Some(how) = crate::update::managed_by(&exe) {
+            return Err(format!("this copy is managed by {how}"));
+        }
+        match crate::update::install(&m, &exe) {
+            Ok(_) => {
+                self.audit_plain("costorah", "update", "installed", &format!("version {}; restarting", m.version));
+                Ok(m.version)
+            }
+            Err(e) => {
+                self.audit_plain("costorah", "update", "error", &e);
+                Err(e)
+            }
+        }
+    }
+
+    /// Once a minute: look when a day has passed, and install when the person chose that.
+    fn update_round(&self) {
+        use crate::settings::Updates;
+        let mode = self.live().updates;
+        let mut u = self.update.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if mode == Updates::Off {
+            *u = UpdateState { noted: std::mem::take(&mut u.noted), ..Default::default() };
+            return;
+        }
+        let due = now().saturating_sub(u.looked) >= 86400;
+        drop(u);
+        if due {
+            self.look_for_update();
+        }
+        let managed = std::env::current_exe().map(|e| crate::update::managed_by(&e).is_some()).unwrap_or(true);
+        if mode == Updates::Auto && !managed {
+            let mut u = self.update.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(v) = u.found.as_ref().map(|f| f.m.version.clone()).filter(|v| *v != u.tried) else { return };
+            u.tried = v;
+            drop(u);
+            if self.install_update().is_ok() {
+                std::process::exit(75);
+            }
+        }
+    }
+
+    fn update_json(&self) -> Value {
+        let u = self.update.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        json!({
+            "possible": crate::update::built_in_key().is_some(),
+            "managed": std::env::current_exe().ok().and_then(|e| crate::update::managed_by(&e)),
+            "found": u.found.as_ref().map(|f| json!({ "version": f.m.version, "security": f.security })),
+            "looked": u.looked, "error": u.error,
+        })
+    }
+
     /// The person looked at a file, or at everything in a folder, and clears the marks on it.
     pub fn trust_files(&self, v: &Value) -> Result<Value, String> {
         let path = v["path"].as_str().filter(|p| std::path::Path::new(p).has_root()).ok_or("give the full path of a file or folder")?;
@@ -1373,6 +1507,8 @@ impl Service {
             "rules_error": self.rules.current().1,
             "problems": self.check_files(),
             "cloud": self.cloud_status(),
+            "settings": self.live().to_json(),
+            "update": self.update_json(),
             "guard": crate::guard::load(&self.dir).map(|e| serde_json::to_value(crate::guard::describe(&e)).unwrap_or(Value::Null)),
         })
     }
@@ -1383,9 +1519,9 @@ impl Service {
             Some(e) => {
                 let st = self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let rec = *self.recovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                json!({ "server": e.server, "email": e.email, "device_id": e.device_id, "policy_version": e.policy_version,
+                json!({ "server": e.server, "email": e.email, "plan": *self.plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "device_id": e.device_id, "policy_version": e.policy_version,
                     "web_rules": self.cloud_rules.current().0.len(), "last_sync": st.0, "last_error": st.1,
-                    "phone_approvals": self.cfg.phone_approvals && !crate::cloud::approvers(&self.dir).is_empty(), "kill_seq": e.kill_seq,
+                    "phone_approvals": self.live().phone_approvals && !crate::cloud::approvers(&self.dir).is_empty(), "kill_seq": e.kill_seq,
                     "approvers": self.approvers_json(),
                     "recovery_codes_left": rec.map(|r| r.0), "recovery_codes_total": rec.map(|r| r.1),
                     "account_url": crate::cloud::account_url(&e.server) })
@@ -1409,6 +1545,7 @@ impl Service {
         let before = crate::cloud::trusted(&self.dir);
         let res = crate::cloud::heartbeat(&self.dir, &keys).and_then(|hb| {
             *self.recovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = crate::cloud::recovery_count(&hb);
+            *self.plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = crate::cloud::plan(&hb);
             crate::cloud::sync(&self.dir, &keys)
         });
         self.note_approvers(&before);
@@ -1430,8 +1567,8 @@ impl Service {
 
     /// Can the phone approve now? Err says why not, in words the dashboard shows.
     pub fn phone_ready(&self) -> Result<(), String> {
-        if !self.cfg.phone_approvals {
-            return Err("phone approvals are turned off (phone_approvals in config.json)".into());
+        if !self.live().phone_approvals {
+            return Err("phone approvals are turned off (Settings on the dashboard)".into());
         }
         if crate::cloud::load(&self.dir).is_none() {
             return Err("this laptop is not connected to your account (aineb-agent login)".into());
@@ -1500,11 +1637,10 @@ impl Service {
     /// How long a question is held for the person: the phone wait when the phone can approve, else the dashboard
     /// wait while the dashboard is open, else nothing (the agent's own prompt asks at once, as before).
     fn hold_secs(&self, phone: &Result<(), String>) -> u64 {
-        let max = crate::install::MAX_WAIT_SECS;
         if phone.is_ok() {
-            self.cfg.phone_wait_secs.clamp(5, max)
+            self.live().phone_wait_secs
         } else if self.dashboard_open() {
-            self.cfg.dashboard_wait_secs.min(max)
+            self.live().dashboard_wait_secs
         } else {
             0
         }
@@ -1520,13 +1656,23 @@ impl Service {
         let long = policy::too_long_to_show(subject);
         let phone = if long {
             Err("this call is too long to show in full on the phone, so it is answered on this computer".to_string())
-        } else if !self.cfg.phone_risky_calls && matches!(act.effect, Effect::Money | Effect::WriteIrreversible) {
-            Err("payments and steps that cannot be undone are answered on this computer only (phone_risky_calls in config.json)".to_string())
+        } else if !self.live().phone_risky_calls && matches!(act.effect, Effect::Money | Effect::WriteIrreversible) {
+            Err("payments and steps that cannot be undone are answered on this computer only (Settings on the dashboard)".to_string())
         } else {
             self.phone_ready()
         };
         let secs = self.hold_secs(&phone);
+        let alert = |then: &str| {
+            if self.live().desktop_alerts {
+                // on a screen others may see: no secrets, like on the phone
+                let what: String = redact_summary(&format!("{tool}: {target}")).chars().take(140).collect();
+                crate::alert::notify("Costorah needs your OK".into(), format!("{agent} wants {what}. {then}"));
+            }
+        };
         if secs == 0 || self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len() >= MAX_WAITING {
+            if CANNOT_ASK.contains(&agent) {
+                alert("It was refused, because nobody could be asked. Open the Costorah dashboard, then let the agent try again.");
+            }
             return Answer::Ask(ask);
         }
         let label = sess_label(sess);
@@ -1543,6 +1689,7 @@ impl Service {
             "phone": match &phone { Ok(()) => json!({ "state": "asking" }), Err(w) => json!({ "state": "off", "why": w }) },
         });
         self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.clone(), Waiting { info, tool: tool.to_string(), subject: subject.to_string(), tx: tx.clone() });
+        alert(&format!("Answer on the Costorah dashboard{} within {secs} seconds.", if phone.is_ok() { " or your phone" } else { "" }));
         if phone.is_ok() {
             let mut summary = format!("{tool}: {target}");
             if !why.is_empty() {
@@ -1624,8 +1771,8 @@ impl Service {
         json!({
             "items": items,
             "phone": { "ready": phone.is_ok(), "why": phone.err() },
-            "phone_wait_secs": self.cfg.phone_wait_secs.clamp(5, crate::install::MAX_WAIT_SECS),
-            "dashboard_wait_secs": self.cfg.dashboard_wait_secs.min(crate::install::MAX_WAIT_SECS),
+            "phone_wait_secs": self.live().phone_wait_secs,
+            "dashboard_wait_secs": self.live().dashboard_wait_secs,
         })
     }
 
@@ -1696,7 +1843,7 @@ impl Service {
 
     /// Send the phone's list when it changed. Called every few seconds; does nothing most of the time.
     pub fn send_undo_offers(&self, look: bool) {
-        if !self.undo_dirty.swap(false, SeqCst) && !look || !self.cfg.phone_undo || self.phone_ready().is_err() {
+        if !self.undo_dirty.swap(false, SeqCst) && !look || !self.live().phone_undo || self.phone_ready().is_err() {
             return;
         }
         let mut sent = self.undo_sent.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1727,7 +1874,7 @@ impl Service {
             self.audit_plain("cloud", "files", "error", &format!("a request from your phone to put files back was not followed: {why}"));
             crate::cloud::undo_done(&self.dir, keys, &u.id, &[], &u.offers.iter().map(|o| (o.clone(), why.to_string())).collect::<Vec<_>>())
         };
-        if !self.cfg.phone_undo {
+        if !self.live().phone_undo {
             return refuse("turned off on this laptop (phone_undo in config.json)");
         }
         if let Err(why) = crate::cloud::check_undo(&self.dir, u, now() as i64) {
@@ -1932,6 +2079,28 @@ impl Service {
                     Err(e) => (400, json!({ "error": e })),
                 },
                 Err(e) => e,
+            },
+            ("POST", "/v1/settings") => match body() {
+                Ok(v) => match self.set_settings(&v) {
+                    Ok(r) => (200, r),
+                    Err(e) => (400, json!({ "error": e })),
+                },
+                Err(e) => e,
+            },
+            ("POST", "/v1/settings/test-alert") => match crate::alert::show("Costorah", "This is how Costorah tells you that a question waits.") {
+                Ok(()) => (200, json!({ "ok": true })),
+                Err(e) => (409, json!({ "error": e })),
+            },
+            ("POST", "/v1/update/look") => {
+                self.look_for_update();
+                (200, self.update_json())
+            }
+            ("POST", "/v1/update/install") => match self.install_update() {
+                Ok(v) => {
+                    restart_soon();
+                    (200, json!({ "installed": v }))
+                }
+                Err(e) => (409, json!({ "error": e })),
             },
             ("GET", "/v1/history") => (200, self.history_json(None)),
             ("GET", "/v1/history/log") => (200, self.history_log()),
@@ -2243,51 +2412,26 @@ pub fn serve(svc: Arc<Service>, listener: TcpListener) {
     }
 }
 
-/// Phase 5: look for a signed update once a day. Notes it in the log; installs it only with `auto_update` on, then
-/// exits so the login service (launchd, systemd) starts the new binary.
+/// Phase 5: look for a signed update once a day. Says so on the dashboard and in the log; installs it only when the
+/// person chose that, then exits so the login service (launchd, systemd) starts the new binary.
 pub fn spawn_updates(svc: Arc<Service>) {
-    if !svc.cfg.update_check || crate::update::built_in_key().is_none() {
+    if crate::update::built_in_key().is_none() {
         return;
     }
-    let Ok(key) = crate::update::trusted_keys() else { return };
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(120));
-        let mut noted = String::new();
-        let mut last_err = String::new();
         loop {
-            let res = crate::update::check(&svc.cfg.update_url, &key, env!("CARGO_PKG_VERSION"));
-            if res.is_ok() {
-                last_err.clear();
-            }
-            match res {
-                Ok(Some(m)) if m.version != noted => {
-                    noted = m.version.clone();
-                    svc.audit_plain("costorah", "update", "available", &format!("version {} is out (run `aineb-agent update`)", m.version));
-                    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).map(crate::state::plain_path);
-                    if let (true, Some(exe)) = (svc.cfg.auto_update, exe) {
-                        if crate::update::managed_by(&exe).is_none() {
-                            match crate::update::install(&m, &exe) {
-                                Ok(_) => {
-                                    svc.audit_plain("costorah", "update", "installed", &format!("version {}; restarting", m.version));
-                                    std::process::exit(75);
-                                }
-                                Err(e) => svc.audit_plain("costorah", "update", "error", &e),
-                            }
-                        }
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    eprintln!("costorah: update check: {e}");
-                    // an expired manifest may mean an old copy is being served (L9): say so once in the log
-                    if e != last_err {
-                        svc.audit_plain("costorah", "update", "error", &e);
-                        last_err = e;
-                    }
-                }
-            }
-            std::thread::sleep(Duration::from_secs(86400));
+            svc.update_round();
+            std::thread::sleep(Duration::from_secs(60));
         }
+    });
+}
+
+/// End this process a moment from now, so that an answer still gets out; the login service starts the new binary.
+fn restart_soon() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(1));
+        std::process::exit(75);
     });
 }
 

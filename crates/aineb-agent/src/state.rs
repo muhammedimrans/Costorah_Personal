@@ -385,7 +385,9 @@ pub struct Config {
     /// with no phone set up: how long a question waits on the local dashboard while it is open in a browser
     /// (seconds, up to 120; 0 turns it off). With no dashboard open the agent's own prompt asks at once.
     pub dashboard_wait_secs: u64,
-    /// look for a signed update once a day and note it in the log (needs a build with a release key)
+    /// show a message on this computer when a question waits (alert.rs)
+    pub desktop_alerts: bool,
+    /// look for a signed update once a day and say so on the dashboard (needs a build with a release key)
     pub update_check: bool,
     /// also install it and restart (off by default; never for a Homebrew or .deb install)
     pub auto_update: bool,
@@ -397,7 +399,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, hide_keys: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_undo: true, phone_wait_secs: 60, dashboard_wait_secs: 60, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into(), undo_mb: 500 }
+        Config { listen: DEFAULT_LISTEN.into(), fail_mode: FailMode::Ask, auto_allow: false, mcp_untrusted: true, hide_keys: true, history: Default::default(), mcp_ask: "auto".into(), cloud_sync_secs: 60, phone_approvals: true, phone_risky_calls: true, phone_undo: true, phone_wait_secs: 60, dashboard_wait_secs: 60, desktop_alerts: true, update_check: true, auto_update: false, update_url: crate::update::DEFAULT_URL.into(), undo_mb: 500 }
     }
 }
 
@@ -431,13 +433,18 @@ impl Config {
 
 /// Change one setting in config.json and leave the others as they stand.
 pub fn set_config(dir: &Path, key: &str, value: serde_json::Value) -> Result<(), String> {
+    set_configs(dir, [(key.to_string(), value)].into_iter().collect())
+}
+
+/// The same for several at once: all of them are saved or none.
+pub fn set_configs(dir: &Path, new: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
     let p = dir.join("config.json");
     let mut v = match fs::read_to_string(&p) {
         Ok(t) => serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&t).map_err(|e| format!("{}: {e}; repair it first", p.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
         Err(e) => return Err(format!("{}: {e}", p.display())),
     };
-    v.insert(key.into(), value);
+    v.extend(new);
     let text = serde_json::to_string_pretty(&v).unwrap() + "\n";
     serde_json::from_str::<Config>(&text).map_err(|e| e.to_string())?;
     write_private(&p, text.as_bytes()).map_err(|e| format!("{}: {e}", p.display()))

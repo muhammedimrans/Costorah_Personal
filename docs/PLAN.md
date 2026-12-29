@@ -116,7 +116,8 @@ corporate product).
   workflow that makes a draft release (`docs/RELEASING.md`)
 - [x] Threat model (`docs/THREAT_MODEL.md`)
 - [x] Draft privacy policy and terms (`docs/legal/`), marked as needing a lawyer
-- [ ] Release key made and stored as a GitHub secret, Apple Developer ID signing and notarization (Khan)
+- [x] Release key and recovery key made, GitHub protections on (Khan)
+- [ ] Apple Developer ID signing and notarization (Khan)
 - [ ] Website (hosting and domain are Khan's choice); legal review; prices
 - [ ] Gate: external penetration test (Khan arranges it; the threat model is its input)
 

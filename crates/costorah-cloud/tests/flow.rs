@@ -612,6 +612,8 @@ async fn plans_checkout_and_webhooks() {
     assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "{v}");
     assert!(v["error"].as_str().unwrap().contains("1 laptop"));
     let ask = json!({ "id": "req_billing_test_000001", "tool": "Bash", "summary": "Bash: git push --force", "action_hash": "ab".repeat(32), "expires_in": 30 });
+    // the laptop's settings page shows the plan
+    assert_eq!(t.signed(&k1, &dev1, "POST", "/v1/device/heartbeat", Some(json!({})), &"b0".repeat(16)).await.1["plan"], "free");
     let (s, _) = t.signed(&k1, &dev1, "POST", "/v1/device/approvals", Some(ask.clone()), &"b1".repeat(16)).await;
     assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "phone approvals are a Pro feature");
     // stopping agents is never behind a plan

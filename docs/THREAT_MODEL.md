@@ -14,7 +14,7 @@ replacement for it. Items marked **open** are known gaps.
 | The cloud signing key | cloud: key file, mode 0600 | signs every policy and kill signal laptops act on |
 | Passkeys | the person's phone and laptop (private keys never leave them) | approve risky calls and turn agents back on |
 | Account data (e-mail, device public keys, rules set on the web, approval summaries for 30 days, names of deleted files for 8 days, plan) | cloud | what a cloud breach would expose |
-| The release signing key | maintainer only, offline | signs the manifest that every built-in update trusts |
+| The release signing key | only in the GitHub environment `release`; nobody holds a copy | signs the manifest that every built-in update trusts |
 | Stripe secrets | cloud environment | let the cloud create checkout pages and trust webhooks |
 
 What the cloud never holds: prompts, what is in files, tool input or output, the audit log, card details.
@@ -132,13 +132,16 @@ compromised phone or passkey provider.
 
 | Threat | Defence | Tested in |
 |---|---|---|
+| A command text tricks the program that shows desktop alerts | the text is an argument or an environment variable, never part of a script; control and direction characters are taken out, secrets are cut out | `alert.rs` tests |
+| An agent loosens the settings of the dashboard | the settings need this laptop's local key; agents' calls to the service and changes to its files are refused, and code in the hard lock is not let near that route. Every change is in the log | `settings_change_at_once_and_are_kept` |
 | Forged release | the manifest is signed with the release key; the public half is built into the binary | `update.rs` tests |
 | Tampered download | the binary's SHA-256 is in the signed manifest | `update_from_a_local_server` |
 | Downgrade to an old, vulnerable version | only newer versions are installed | `versions` |
+| A changed copy of Costorah is passed on by somebody else | it cannot reach anyone as an update (release key); `aineb-agent verify`, `SHA256SUMS` and GitHub's attestation show whether a file is a released one. Code cannot stop a person from running a changed copy, and such a copy can say anything about itself | `update_from_a_local_server` |
 | Plain-http redirect | refused (also after redirects) | `update.rs` |
 | Old signed manifest replayed to hold a laptop on an old version | the manifest has a signed expiry (`expires_at`, 90 days by default); past it the agent and `install.sh` refuse it and the agent's log says so. Plain http to localhost works in development builds only | `manifests_expire`, `update_from_a_local_server`, `localhost_only_in_development_builds` |
-| Release key stolen or lost | agents also accept a release signed with a recovery key whose private half is kept offline, which brings them the new release key (`docs/RELEASING.md`). The release key itself sits in a GitHub environment that only an approved release can read. **Partly open**: a thief can sign for agents that have not updated yet |
-| Release from code nobody reviewed | the workflow refuses a tag that is not on `main` or does not match the version, and never makes an unsigned release. Branch and tag protection are repository settings |
+| Release key stolen or lost | agents also accept a release signed with a recovery key whose private half is kept offline, which brings them the new release key (`docs/RELEASING.md`). The release key itself sits in a GitHub environment: only a release tag can use it, and only after the maintainer approved the run (on since 29 December 2026, CP-11). Limit: whoever takes over the maintainer's GitHub account could still approve one, so that account must keep two-factor sign-in on |
+| Release from code nobody reviewed | the workflow refuses a tag that is not on `main` or does not match the version, and never makes an unsigned release. `main` takes changes only through a pull request whose checks passed, and release tags can be made only by an administrator and never be moved or deleted (rulesets, on since 29 December 2026; `scripts/protect-github.sh` looks) |
 | An installer without a release key, or given another key | a released installer or npm package uses only the key built into it; one without a key stops unless `COSTORAH_ALLOW_UNSIGNED=1`. The npm package also refuses a release of another version than its own |
 | `install.sh` run without OpenSSL | the signature check needs OpenSSL 1.1.1+ (Homebrew's openssl@3 is used on a Mac); without it the installer stops unless `COSTORAH_ALLOW_UNSIGNED=1` |
 
