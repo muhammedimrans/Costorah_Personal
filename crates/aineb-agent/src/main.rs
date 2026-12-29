@@ -2,6 +2,7 @@
 
 mod again;
 mod agents;
+mod alert;
 mod apparmor;
 mod auditstore;
 mod boxwire;
@@ -43,6 +44,7 @@ mod policy;
 mod rules;
 mod seatbelt;
 mod service;
+mod settings;
 mod setup;
 mod spend;
 mod state;
@@ -171,6 +173,7 @@ USAGE:
                                           passkeys that may approve from your phone: a passkey added on the web
                                           counts here only after you confirm it on this laptop
   aineb-agent update [--check]            install the newest signed release (or only say whether there is one)
+  aineb-agent verify [FILE]               is this program (or FILE) exactly what Costorah released and signed?
   aineb-agent version                     this version
   aineb-agent doctor                      check the install and say how to fix what is wrong
   aineb-agent undo [--all]                what commands deleted or changed in your projects in the last week
@@ -422,6 +425,26 @@ fn main() {
                 }
             }
         }
+        ["verify"] | ["verify", _] => {
+            let key = update::trusted_keys().unwrap_or_else(|e| die(&e));
+            if key.is_empty() {
+                die("this build has no release key, so it has nothing to compare with; it is not a released copy")
+            }
+            let file = match a.get(1) {
+                Some(f) => std::path::PathBuf::from(f),
+                None => std::env::current_exe().unwrap_or_else(|e| die(&e.to_string())),
+            };
+            match update::genuine(&file, update::DEFAULT_URL, &key, &[env!("CARGO_PKG_VERSION")]) {
+                Ok(Some((v, t))) => {
+                    println!("Genuine: {} is aineb-agent {v} for {t}, exactly as Costorah released and signed it.", file.display());
+                    if a.len() == 1 {
+                        println!("A changed copy could print this line as well. To be sure about a copy you do not trust, check it from outside:\ncompare its SHA-256 with SHA256SUMS on https://github.com/muhammedimrans/Costorah_Personal/releases");
+                    }
+                }
+                Ok(None) => die(&format!("NOT a released file: {} is neither version {} nor the newest one, as Costorah signed them. Reinstall from https://personal.costorah.com", file.display(), env!("CARGO_PKG_VERSION"))),
+                Err(e) => die(&format!("could not check: {e}")),
+            }
+        }
         ["install", "claude-code"] => connect_agent("claude-code").unwrap_or_else(|e| die(&e)).iter().for_each(|l| println!("{l}")),
         // for an administrator to save as managed settings: the only hooks a project's settings cannot switch off
         ["managed-hooks", rest @ ..] => std::process::exit(managed::main(rest, &exe())),
@@ -513,6 +536,10 @@ fn main() {
                 die("check: give a command, e.g. aineb-agent check 'git push --force', or --tool Read ~/.ssh/id_rsa");
             }
             let text = words.join(" ");
+            // Costorah's own address, when the person chose another port
+            if let Some(p) = state::Config::load(&state::state_dir()).listen.rsplit(':').next().and_then(|p| p.parse().ok()) {
+                policy::OWN_PORT.store(p, std::sync::atomic::Ordering::SeqCst);
+            }
             let c = setup::check(&state::state_dir(), tool, &text);
             print!("{}", setup::render_check(tool, &text, &c));
             println!("(A fresh conversation. After an agent has read a web page or a secret, Costorah is stricter.)");
@@ -1662,6 +1689,57 @@ mod tests {
         let c = state::Config::default();
         assert_eq!((c.phone_wait_secs, c.dashboard_wait_secs), (60, 60));
         assert!(hook::pre_wait(&c) > 60 && hook::pre_wait(&state::Config { phone_wait_secs: 999, ..c.clone() }) < install::PRE_HOOK_TIMEOUT);
+    }
+
+    #[test]
+    fn settings_change_at_once_and_are_kept() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("config.json"), r#"{"mcp_ask":"deny","my_note":"kept"}"#).unwrap();
+        let s = std::sync::Arc::new(service::Service::open(d.path().to_path_buf(), state::Config::load(d.path())).unwrap());
+        assert_eq!(s.status()["settings"]["wait_secs"], 60);
+        s.set_settings(&json!({ "wait_secs": 5 })).unwrap();
+        // the running service holds the next question that long
+        s.waiting_list();
+        let t = std::time::Instant::now();
+        assert!(matches!(pre(&s, "w", "Bash", json!({ "command": "git push --force origin main" })), service::Answer::Ask(m) if m.contains("in 5 s")));
+        assert!((4..8).contains(&t.elapsed().as_secs()), "{:?}", t.elapsed());
+        s.set_settings(&json!({ "updates": "off", "phone_approvals": false })).unwrap();
+        assert!(s.phone_ready().unwrap_err().contains("turned off"));
+        // kept for the next start, next to what the person wrote there
+        let c = state::Config::load(d.path());
+        assert_eq!((c.phone_wait_secs, c.dashboard_wait_secs, c.update_check, c.phone_approvals, c.mcp_ask.as_str()), (5, 5, false, false, "deny"));
+        assert!(std::fs::read_to_string(d.path().join("config.json")).unwrap().contains("my_note"));
+        assert!(s.recent(9).to_string().contains("Costorah does not look for new versions"));
+        // refused: nothing changes; and a damaged file is not written over
+        assert!(s.set_settings(&json!({ "wait_secs": 600 })).is_err() && s.set_settings(&json!({ "listen": "0.0.0.0:80" })).is_err());
+        std::fs::write(d.path().join("config.json"), "{ broken").unwrap();
+        assert!(s.set_settings(&json!({ "wait_secs": 30 })).is_err());
+        assert_eq!((s.live().phone_wait_secs, std::fs::read_to_string(d.path().join("config.json")).unwrap().as_str()), (5, "{ broken"));
+        // code in the hard lock cannot reach any of it
+        for p in ["/v1/settings", "/v1/settings/test-alert", "/v1/update/look", "/v1/update/install"] {
+            assert!(!service::box_route_allowed("POST", p), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_new_version_is_announced() {
+        let d = tempfile::tempdir().unwrap();
+        let s = svc(d.path());
+        let m = |v: &str, sec: &str| update::Manifest { v: 1, version: v.into(), released_at: 1, expires_at: 2, notes: String::new(), security: sec.into(), files: vec![] };
+        assert!(s.status()["update"]["found"].is_null());
+        s.note_update(Ok(Some(m("9.1.0", "9.0.1"))));
+        // 9.1.0 is an ordinary version, but 9.0.1, which this copy never had, closed something
+        assert_eq!(s.status()["update"]["found"], json!({ "version": "9.1.0", "security": true }));
+        s.note_update(Ok(Some(m("9.1.0", "9.0.1"))));
+        assert_eq!(s.recent(20).to_string().matches("version 9.1.0 is out and is a security update").count(), 1, "once in the log");
+        s.note_update(Ok(Some(m("9.2.0", env!("CARGO_PKG_VERSION")))));
+        assert_eq!(s.status()["update"]["found"]["security"], false);
+        // a failed look says so and forgets nothing
+        s.note_update(Err("no network".into()));
+        assert_eq!((s.status()["update"]["error"].as_str(), s.status()["update"]["found"]["version"].as_str()), (Some("no network"), Some("9.2.0")));
+        s.note_update(Ok(None));
+        assert!(s.status()["update"]["found"].is_null() && s.status()["update"]["error"].is_null());
+        assert!(s.install_update().is_err(), "nothing to install");
     }
 
     #[test]

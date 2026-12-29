@@ -576,11 +576,41 @@ carries its own check. They put `aineb-agent` in `~/.local/bin` (`%LOCALAPPDATA%
 `COSTORAH_NO_MODIFY_PATH=1` to skip) and run `aineb-agent setup` (`COSTORAH_NO_SETUP=1`, or
 `npx costorah --install-only`, to skip it). The npm package has no install scripts and keeps
 the agent outside npm's folders, so hooks keep working after npm cleans its cache. A Homebrew formula and `.deb`
-files are attached to each release too. `aineb-agent update` installs newer signed releases; run `aineb-agent service install` afterwards to restart the
-service, or the old version keeps deciding. With
-`"auto_update": true` in `config.json` the service does it on its own and restarts.
+files are attached to each release too.
+
+**Updates.** Costorah looks for a new signed version once a day and tells you on the dashboard, with a clear notice when a security
+update came out since your version. Nothing is installed without you, unless you choose "Install it automatically" under Settings;
+"Don't look for updates" switches the look off. **Update now** on the dashboard installs the new version and restarts the service.
+From the terminal, `aineb-agent update` installs it; run `aineb-agent service install` afterwards, or the old version keeps deciding.
+v0.1.4 and older cannot update themselves to v0.1.5 or later, because the release key was replaced: install once more with
+the command for your system.
+
+**Is my copy the real one?** `aineb-agent verify` compares your copy with the signed list of its release, and `aineb-agent verify FILE`
+another one. A changed copy could lie about itself, so check a copy you do not trust from outside: compare its SHA-256 with
+`SHA256SUMS` on the release page, or, from v0.1.5 on, let GitHub say which workflow built it:
+`gh attestation verify FILE --repo muhammedimrans/Costorah_Personal`.
+
 An agent built from a checkout instead updates with `scripts/update-agent.sh` (pull, build, restart the service,
 `doctor`); the cloud on Google Cloud updates with `deploy/gcp/update.sh` ([deploy/gcp](../deploy/gcp/README.md)).
+
+## Settings on the dashboard
+
+`aineb-agent dashboard`, then **Settings**. A change counts at once, is kept in `config.json` and is written to the log.
+
+| Setting | Standard | In `config.json` |
+|---|---|---|
+| How long a question waits for you | 60 seconds (15 seconds to 2 minutes) | `phone_wait_secs`, `dashboard_wait_secs` |
+| An alert on this computer when a question waits | on | `desktop_alerts` |
+| New versions: tell me, install, or don't look | tell me | `update_check`, `auto_update` |
+| Answer questions on the phone | on, with an account | `phone_approvals` |
+| Also payments and steps that can't be undone | on | `phone_risky_calls` |
+| Put deleted files back from the phone | on | `phone_undo` |
+
+The page also shows your account's e-mail address and plan. Agents cannot change these settings: Costorah refuses their calls to its
+service and changes to its files, and code in the hard lock cannot reach them at all.
+
+An alert shows the agent's name and the start of the command, with passwords and keys cut out. It may show on your lock screen, as your
+system's notification settings say.
 
 ## Costorah Cloud (optional)
 
@@ -611,8 +641,8 @@ removes the old passkeys unless you choose to keep them.
 **Phone approvals and remote kill.** Open `/approve` on your phone, sign in with a passkey and tap "Get notifications on
 this device" (on iPhone, add the page to your Home Screen first). When an agent wants something that needs your OK, your
 phone gets a notification; approving asks for your passkey, and the laptop checks that signature itself. If you don't
-answer within 60 seconds (`phone_wait_secs` in `config.json`, 5 to 120), the agent's own prompt asks as before
-(Codex, Gemini CLI and OpenCode can't ask in their own window, so they refuse the step instead). The red button
+answer within 60 seconds (15 seconds to 2 minutes, under Settings on the dashboard), the agent's own prompt asks as before
+(Cursor, Codex, Gemini CLI and OpenCode can't be relied on to ask in their own window, so the step is refused there instead). The red button
 stops every connected agent within seconds; turning them back on needs your passkey. The cloud keeps only the request
 summary, a hash of the action and your answer, for 30 days.
 
@@ -627,7 +657,8 @@ not). Approve once, Deny, Always allow or Always block from there; whichever of 
 wins, and the other is withdrawn. With no phone set up, a question waits on the dashboard only while the dashboard is
 open (up to `dashboard_wait_secs`, 60 by default; 0 turns this off), so terminal-only use is never slowed down. An
 approval on the dashboard counts the same as saying yes in your agent's own prompt; steps that need your passkey are
-not offered there. `aineb-agent install claude-code` sets Claude Code's hook time limit to 150 seconds so a 120-second
+not offered there. An alert of the computer's own tells you that a question waits (Settings switches it off; on Linux it
+needs `notify-send`). `aineb-agent install claude-code` sets Claude Code's hook time limit to 150 seconds so a 120-second
 wait fits, and the running service updates older installs on its own.
 
 To run the cloud yourself (one binary, SQLite):

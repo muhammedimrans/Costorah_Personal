@@ -132,9 +132,12 @@ compromised phone or passkey provider.
 
 | Threat | Defence | Tested in |
 |---|---|---|
+| A command text tricks the program that shows desktop alerts | the text is an argument or an environment variable, never part of a script; control and direction characters are taken out, secrets are cut out | `alert.rs` tests |
+| An agent loosens the settings of the dashboard | the settings need this laptop's local key; agents' calls to the service and changes to its files are refused, and code in the hard lock is not let near that route. Every change is in the log | `settings_change_at_once_and_are_kept` |
 | Forged release | the manifest is signed with the release key; the public half is built into the binary | `update.rs` tests |
 | Tampered download | the binary's SHA-256 is in the signed manifest | `update_from_a_local_server` |
 | Downgrade to an old, vulnerable version | only newer versions are installed | `versions` |
+| A changed copy of Costorah is passed on by somebody else | it cannot reach anyone as an update (release key); `aineb-agent verify`, `SHA256SUMS` and GitHub's attestation show whether a file is a released one. Code cannot stop a person from running a changed copy, and such a copy can say anything about itself | `update_from_a_local_server` |
 | Plain-http redirect | refused (also after redirects) | `update.rs` |
 | Old signed manifest replayed to hold a laptop on an old version | the manifest has a signed expiry (`expires_at`, 90 days by default); past it the agent and `install.sh` refuse it and the agent's log says so. Plain http to localhost works in development builds only | `manifests_expire`, `update_from_a_local_server`, `localhost_only_in_development_builds` |
 | Release key stolen or lost | agents also accept a release signed with a recovery key whose private half is kept offline, which brings them the new release key (`docs/RELEASING.md`). The release key itself sits in a GitHub environment that only an approved release can read. **Partly open**: a thief can sign for agents that have not updated yet |

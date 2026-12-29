@@ -12,6 +12,7 @@ decisions or accounts only Khan can make.
 | Send someone straight to sign-up | `https://YOUR-CLOUD/?invite=CST-XXXX-XXXX-XXXX` fills the code in |
 | Stop a code (leaked, wrong person) | `costorah-cloud invite revoke CODE-or-ID` (`invite list` shows ids) |
 | See how the beta is going | `costorah-cloud stats`: accounts, laptops seen this week, plans, phone approvals, invites used. Counts only |
+| How many installs are there? | `scripts/installs.sh`: downloads per release and a rough number of active copies, from GitHub's public counts. Costorah reports nothing itself |
 | A tester's install is broken | the tester runs `aineb-agent doctor`; it names each problem and the command that fixes it |
 | Find the false alarms | testers run `aineb-agent false-alarm last` (or press "Not needed" on the dashboard) when a question was not needed |
 | Collect problems and ideas | testers run `aineb-agent feedback` (or use "This laptop" on the dashboard) and send the [form on GitHub](https://github.com/muhammedimrans/Costorah_Personal/issues/new/choose) themselves. The report holds the doctor's checks, counts, tool names and program names (`git push`), never arguments, project folders, rules or output, and nothing is sent by Costorah. Issues are public |

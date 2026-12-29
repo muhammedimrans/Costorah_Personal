@@ -64,6 +64,9 @@ pub struct Manifest {
     pub expires_at: i64,
     #[serde(default)]
     pub notes: String,
+    /// the newest version, up to this one, whose release notes call it a security update
+    #[serde(default)]
+    pub security: String,
     pub files: Vec<File>,
 }
 
@@ -190,6 +193,51 @@ pub fn check_at(url: &str, keys: &[VerifyingKey], current: &str, now: i64) -> Re
     let m = verify(keys, &m, &String::from_utf8_lossy(&sig))?;
     fresh(&m, now)?;
     Ok(newer(&m.version, current).then_some(m))
+}
+
+/// What the dashboard says about a newer version.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub m: Manifest,
+    /// a security update came out since `current`, with this version or one that was skipped
+    pub security: bool,
+}
+
+pub fn found(m: Manifest, current: &str) -> Found {
+    Found { security: newer(&m.security, current), m }
+}
+
+/// The manifest that belongs to one version, at the address of the newest one. None when that has another form (a
+/// server of one's own).
+fn url_of(latest: &str, version: &str) -> Option<String> {
+    ver(version)?;
+    latest.contains("/releases/latest/download/").then(|| latest.replace("/releases/latest/download/", &format!("/releases/download/v{}/", version.trim_start_matches('v'))))
+}
+
+/// `aineb-agent verify`: which released version is this file, byte for byte? The signed manifests of `versions` and of
+/// the newest release are looked at. An expired manifest still counts here: it says what was released.
+pub fn genuine(file: &Path, latest: &str, keys: &[VerifyingKey], versions: &[&str]) -> Result<Option<(String, String)>, String> {
+    let mut h = Sha256::new();
+    let mut f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    std::io::copy(&mut f, &mut h).map_err(|e| format!("{}: {e}", file.display()))?;
+    let have = aineb_core::canary::hex(&h.finalize());
+    let mut urls: Vec<String> = versions.iter().filter_map(|v| url_of(latest, v)).collect();
+    urls.push(latest.to_string());
+    let (mut read, mut last) = (false, String::new());
+    for u in urls {
+        let m = fetch(&u, MAX_MANIFEST).and_then(|m| verify(keys, &m, &String::from_utf8_lossy(&fetch(&format!("{u}.sig"), 1024)?)));
+        match m {
+            Ok(m) => {
+                read = true;
+                if let Some(x) = m.files.iter().find(|x| x.sha256.trim().eq_ignore_ascii_case(&have)) {
+                    return Ok(Some((m.version.clone(), x.target.clone())));
+                }
+            }
+            Err(e) => last = e,
+        }
+    }
+    // no list could be read: that says nothing about the file
+    if read { Ok(None) } else { Err(last) }
 }
 
 /// Was this binary put here by a package manager?
@@ -334,7 +382,24 @@ mod tests {
         assert_eq!(man.expires_at - man.released_at, 90 * 86400, "the release scripts set an expiry");
         assert!(fresh(&man, now_unix()).is_ok());
         assert_eq!(man.files[0].target, target());
+        // the notes in docs/releases say which versions were security updates
+        let sec = |v: &str| {
+            let n = d.path().join("notes");
+            let _ = std::fs::create_dir(&n);
+            for (f, t) in [("v1.0.9", "**Security update.** x"), ("v1.0.10", "**Security update. Now.** x"), ("v1.1.0", "New things"), ("v2.0.0", "**Security update.** later")] {
+                std::fs::write(n.join(f.to_string() + ".md"), t).unwrap();
+            }
+            let o = Command::new("bash").arg(scripts.join("make-manifest.sh")).args([v, "https://example.com/dl"]).arg(d.path().join("bin")).env("RELEASE_NOTES_DIR", n).output().unwrap();
+            serde_json::from_slice::<Manifest>(&o.stdout).unwrap().security
+        };
+        assert_eq!((sec("v1.1.0"), sec("v1.0.9"), sec("v2.0.0"), sec("v0.9.0")), ("1.0.10".into(), "1.0.9".into(), "2.0.0".into(), String::new()));
         assert_eq!(man.files[0].sha256, aineb_core::canary::hex(&Sha256::digest(b"binary")));
+    }
+
+    #[test]
+    fn a_version_has_its_own_address() {
+        assert_eq!(url_of(DEFAULT_URL, "0.1.5").unwrap(), "https://github.com/muhammedimrans/Costorah_Personal/releases/download/v0.1.5/manifest.json");
+        assert!(url_of(DEFAULT_URL, "../x").is_none() && url_of("https://my.example/manifest.json", "0.1.5").is_none());
     }
 
     #[test]
@@ -401,6 +466,13 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(std::fs::read(d.path().join("victim")).unwrap(), b"mine");
         assert_eq!(std::fs::read_dir(d.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".new")).count(), usize::from(cfg!(unix)), "no temporary file stays");
+        // verify: the installed file is the released one, the old one and a changed one are not
+        let murl = format!("{base}/manifest.json");
+        assert_eq!(genuine(&exe, &murl, &key, &[]).unwrap(), Some((m.version.clone(), target())));
+        assert_eq!(genuine(&old, &murl, &key, &[]).unwrap(), None);
+        // no list, or one signed by somebody else, is no answer at all
+        assert!(genuine(&exe, &format!("{base}/none.json"), &key, &[]).is_err());
+        assert!(genuine(&exe, &murl, &[SigningKey::from_bytes(&[9u8; 32]).verifying_key()], &[]).is_err());
         // every step of a redirect has to be https (here: or this computer)
         assert_eq!(fetch(&format!("{base}/hop"), 100).unwrap(), new_bin);
         assert!(fetch(&format!("{base}/plain"), 100).unwrap_err().contains("non-https"));
@@ -420,7 +492,7 @@ mod tests {
 
     #[test]
     fn manifests_expire() {
-        let m = |rel: i64, exp: i64| Manifest { v: 1, version: "1.0.0".into(), released_at: rel, expires_at: exp, notes: String::new(), files: vec![] };
+        let m = |rel: i64, exp: i64| Manifest { v: 1, version: "1.0.0".into(), released_at: rel, expires_at: exp, notes: String::new(), security: String::new(), files: vec![] };
         assert!(fresh(&m(100, 200), 150).is_ok());
         assert!(fresh(&m(100, 200), 200).is_err(), "expired at the second");
         assert!(fresh(&m(100, 200), 10_000).is_err());

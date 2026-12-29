@@ -36,7 +36,9 @@
 ## Each release
 
 1. Set the version in the root `Cargo.toml` (`[workspace.package] version`), write what changed in
-   `docs/releases/vX.Y.Z.md` (it becomes the start of the release notes), and merge that.
+   `docs/releases/vX.Y.Z.md` (it becomes the start of the release notes), and merge that. Start its first line with
+   `**Security update` when the version closes a security problem: the signed manifest then says so, and dashboards of older
+   versions show "Security update available", also to people who skip that version.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. The Release workflow tests on Linux (x86_64 and arm64), macOS and Windows, builds `aineb-agent` for linux-x86_64
    and linux-aarch64 (static musl builds, so they run on any distribution), macos-aarch64 and macos-x86_64 (built on
@@ -55,6 +57,12 @@
    publish to npm only after the GitHub release is published.
 6. Homebrew: copy `costorah.rb` into your tap repository, as `Formula/costorah.rb` in a public repository named
    `homebrew-costorah`. People then run `brew install muhammedimrans/costorah/costorah`, then `aineb-agent setup`.
+
+The job `provenance` also asks GitHub to record that the programs were built by this workflow (`gh attestation verify`). It runs next
+to the signing and does not stop the release when it fails.
+
+`scripts/installs.sh` shows how often each release was downloaded, and a rough number of active copies when you run it regularly.
+Costorah itself reports nothing.
 
 ## The first release
 

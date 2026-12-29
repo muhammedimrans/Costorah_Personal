@@ -35,7 +35,7 @@
 //! | POST | /v1/device/approve `{user_code, approve}` | web session (approving: signed in in the last 10 minutes) | |
 //! | POST | /v1/device/token | laptop | poll; on approval returns the device id and the cloud's public key |
 //! | GET  | /v1/device/policy | signed device request | the signed policy for this device |
-//! | POST | /v1/device/heartbeat | signed device request | last seen, and how many recovery codes are left (the count only) |
+//! | POST | /v1/device/heartbeat | signed device request | last seen; how many recovery codes are left (the count only) and the plan |
 //! | GET  | /v1/server-key | anyone | the cloud's Ed25519 public key |
 
 pub mod beta;
@@ -1407,7 +1407,7 @@ async fn device_heartbeat(State(st): St, method: Method, uri: Uri, headers: Head
     // the count only, so the laptop dashboard can warn when none are left; codes are made and shown only on the web,
     // after a fresh passkey sign-in
     let left = recovery::codes_left(&c, &d.account)?;
-    Ok(Json(json!({ "device_id": d.id, "policy_version": v, "time": now(), "recovery_codes_left": left, "recovery_codes_total": recovery::CODES })))
+    Ok(Json(json!({ "device_id": d.id, "policy_version": v, "time": now(), "recovery_codes_left": left, "recovery_codes_total": recovery::CODES, "plan": billing::plan_of(&st, &c, &d.account)?.name() })))
 }
 
 async fn server_key(State(st): St) -> Json<Value> {

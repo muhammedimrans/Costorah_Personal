@@ -144,6 +144,7 @@ beta, sign-up may ask for an invite code). You sign in with a **passkey**, so th
   different action from the one you sign, so approve the riskiest steps on the laptop.
 - 🛑 **Remote kill switch.** One tap stops every agent on all your connected laptops. Turning them back on needs your
   passkey.
+- 🖥️ **An alert on your computer too**, when a question waits. How long it waits is your choice, under Settings on the dashboard.
 - 💻 **No phone? No problem.** The local dashboard (`aineb-agent dashboard`) shows the same questions, with Approve,
   Deny, Always allow and Always block.
 
@@ -195,13 +196,18 @@ npx costorah
 
 ### 🔄 Update
 
+> [!IMPORTANT]
+> **Coming from v0.1.4 or older?** Install once more with the command for your system above. Those versions can't update themselves to
+> v0.1.5, because we replaced the release key. After that, updates work as shown here.
+
 ```sh
-aineb-agent update                 # Homebrew: brew upgrade costorah · .deb: install the new file
+aineb-agent update                 # or "Update now" on the dashboard · Homebrew: brew upgrade costorah · .deb: the new file
 aineb-agent version                # should say 0.1.5 or later
 aineb-agent service install        # restarts the service
 aineb-agent setup                  # connects your agents again, with this version's checks
 aineb-agent managed-hooks enable   # Claude Code, once: no project can switch the checks off (asks for your password)
 aineb-agent doctor                 # is everything set up right?
+aineb-agent verify                 # is this copy exactly the one we released?
 ```
 
 **Restart the service, or the old version keeps deciding.** On Windows, run `managed-hooks enable` in a PowerShell opened
@@ -293,8 +299,8 @@ both were linked to it. A conversation that never saw the note was not.
 
 ## 🔐 Security
 
-In December 2026 we audited Costorah ourselves, in eight stages. The audit found 49 weaknesses, none of them critical; 46 are
-fixed in the code, all 9 serious ones included. Nobody outside the project has reviewed it yet.
+In December 2026 we audited Costorah ourselves, in eight stages. The audit found 49 weaknesses, none of them critical; 48 are
+fixed, all 9 serious ones included: 46 in the code and 2 with protections on GitHub. Nobody outside the project has reviewed it yet.
 
 | What we tested | Result |
 |---|---|
