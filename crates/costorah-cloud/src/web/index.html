@@ -51,7 +51,7 @@
       <p class="quiet">Use the passkey on this phone or laptop. Costorah never asks for a password.</p>
       <form id="signin-form" class="stack">
         <label class="field"><span>E-mail</span><input id="email" type="email" autocomplete="username webauthn" required></label>
-        <label id="invite-row" class="field" hidden><span>Invite code (for a new account)</span><input id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="CST-XXXX-XXXX-XXXX"></label>
+        <label id="invite-row" class="field" hidden><span>Invite code or plan key (for a new account)</span><input id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="CST-XXXX-XXXX-XXXX"></label>
         <button type="submit" class="btn btn-go btn-lg btn-block"><svg class="ic"><use href="#i-key"/></svg>Sign in with passkey</button>
         <button type="button" id="signup" class="btn btn-plain btn-lg btn-block">Create an account</button>
         <p class="center"><button type="button" id="recover-open" class="btn btn-quiet">Lost your passkey?</button></p>
@@ -412,7 +412,12 @@
             <button type="button" id="buy-pro" class="btn btn-go">Upgrade to Pro</button>
             <button type="button" id="buy-power" class="btn btn-plain">Upgrade to Power</button>
             <button type="button" id="manage-billing" class="btn btn-plain" hidden>Manage billing</button>
+            <a id="see-plans" class="btn btn-plain" target="_blank" rel="noopener noreferrer" href="https://personal.costorah.com/plans">See the plans</a>
           </div>
+          <form id="key-row" hidden>
+            <label class="field"><span>Have a plan key?</span><input id="plan-key" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="40" placeholder="CST-XXXX-XXXX-XXXX"></label>
+            <div class="row"><button class="btn btn-plain">Use this key</button></div>
+          </form>
         </section>
         <section class="panel card">
           <div class="card-head"><div><h2>Usage</h2></div></div>

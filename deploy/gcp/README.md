@@ -145,8 +145,32 @@ sudoedit /etc/costorah/cloud.env && sudo systemctl restart costorah-cloud      #
 
 The deployment starts with `COSTORAH_SIGNUP=invite`, so only people with a code can sign up. Send them
 `https://app.costorah.com/?invite=CST-XXXX-XXXX-XXXX`. Set `COSTORAH_SIGNUP=open` in `/etc/costorah/cloud.env` to
-let anyone sign up. Billing stays off (every account gets every feature) until the Stripe settings are added; see the
-README and `docs/LAUNCH.md`.
+let anyone sign up. Every account gets every feature until you switch the plans on.
+
+### Plans and plan keys
+
+```sh
+# a key for yourself and your helpers: no limits, for 20 accounts. Shown only once; keep it like a password
+sudo costorah-admin key create --plan unlimited --uses 20 --days 365 --note "owner and testers"
+# somebody who paid you outside the app: Pro for a year
+sudo costorah-admin account plan someone@example.com pro --for-days 365
+sudo costorah-admin account plan someone@example.com none     # take it back
+sudo costorah-admin key list
+sudo costorah-admin key revoke CST-XXXX-XXXX-XXXX             # nobody new can use it; accounts keep what they have
+```
+
+A plan key works in two ways: as the invite code of a new account, and under **Account and plan > Have a plan key?** in an
+account that exists (shown once the plans are on). Each account can use a key once.
+
+**To switch the plans on,** put `COSTORAH_PLANS=on` in `/etc/costorah/cloud.env` and restart the server. From that moment every
+account that exists has 7 free days of Pro, and every new one 7 days from its sign-up (`COSTORAH_TRIAL_DAYS` changes the
+number). After that it is on Free and gets an e-mail that says so. Before you do it:
+
+- Real mail must work (`sudo costorah-mail-setup`). Otherwise nobody hears about it, and the server's log says so.
+- People must be able to buy a plan, or the e-mail asks for something that cannot be done.
+- Use your own key first, so that your laptops stay connected without a limit.
+
+Setting it to `off` again gives everybody everything back. The free days then start anew when it is switched on the next time.
 
 ## Backups
 

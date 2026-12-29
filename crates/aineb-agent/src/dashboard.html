@@ -618,7 +618,7 @@
     api('POST', '/v1/settings', change).then(function () { toast('Saved.'); }).catch(function (e) { toast(e.message, true); })
       .then(function () { busy[k] = false; input.disabled = false; refresh(); });
   }
-  var planWords = { free: 'Free', pro: 'Pro (paid)', power: 'Power (paid)', unlimited: 'Everything included' };
+  var planWords = { free: 'Free', pro: 'Pro', power: 'Power', unlimited: 'Everything included' };
   var updateBusy = false;
   function put(input, key, v) { if (!busy[key] && document.activeElement !== input) { if (input.type === 'checkbox') input.checked = !!v; else input.value = String(v); } }
   function settingsPage(s) {

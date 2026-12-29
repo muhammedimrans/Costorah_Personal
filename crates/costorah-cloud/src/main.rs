@@ -10,7 +10,11 @@
 //!   COSTORAH_CLOUD_NEW_KEY  yes for one start: make a new signing key although accounts exist (the old one is lost)
 //!   COSTORAH_MAIL           stderr (default on localhost; elsewhere it must be set) or command:/usr/sbin/sendmail -t
 //!   COSTORAH_MAIL_FROM      From address of sign-up e-mails (default Costorah <no-reply@HOST>)
-//!   COSTORAH_STRIPE_SECRET  Stripe secret key; without it billing is off and every account has every feature
+//!   COSTORAH_PLANS          on: accounts are on Free, Pro or Power (needed only without Stripe, which switches it on too).
+//!                           Otherwise every account has every feature
+//!   COSTORAH_TRIAL_DAYS     free days of Pro for each account when the plans are on (default 7, 0 for none). Accounts from
+//!                           before get them from the first start with plans
+//!   COSTORAH_STRIPE_SECRET  Stripe secret key; without it nothing can be bought here
 //!   COSTORAH_STRIPE_WEBHOOK_SECRET, COSTORAH_STRIPE_PRICE_PRO, COSTORAH_STRIPE_PRICE_POWER
 //!                           webhook signing secret (whsec_...) and the Stripe price ids of the two paid plans
 //!   COSTORAH_STRIPE_LIVE    yes to accept a live key (test keys only otherwise)
@@ -21,8 +25,15 @@
 //!   costorah-cloud invite create [--count N] [--uses N] [--days N] [--note TEXT]
 //!   costorah-cloud invite list
 //!   costorah-cloud invite revoke CODE-or-ID
+//!   costorah-cloud key create --plan pro|power|unlimited [--for-days N] [--uses N] [--days N] [--note TEXT]
+//!                           a plan key: gives its plan to an account that enters it, and works as an invite code too.
+//!                           --for-days: how long the plan lasts (for good without it); --days: how long the key works
+//!   costorah-cloud key list | key revoke KEY-or-ID
+//!   costorah-cloud account plan EMAIL pro|power|unlimited [--for-days N]
+//!   costorah-cloud account plan EMAIL none
 //!   costorah-cloud stats    counts for watching the beta (accounts, active laptops, plans, phone approvals)
 
+use costorah_cloud::plans::Grant;
 use costorah_cloud::{mail, router, AppState, Config};
 use std::sync::Arc;
 
@@ -31,14 +42,23 @@ fn die(m: &str) -> ! {
     std::process::exit(1)
 }
 
+fn plan_name(s: Option<&str>) -> costorah_cloud::billing::Plan {
+    s.and_then(costorah_cloud::plans::grantable).unwrap_or_else(|| die("the plan must be pro, power or unlimited"))
+}
+
+fn length(days: Option<i64>) -> String {
+    days.map(|d| format!("{d} day(s)")).unwrap_or_else(|| "for good".into())
+}
+
 fn admin(args: &[String], env: &dyn Fn(&str) -> Option<String>) {
     let db_path = env("COSTORAH_CLOUD_DB").unwrap_or_else(|| "costorah-cloud.db".into());
     let c = costorah_cloud::db::open(&db_path).unwrap_or_else(|e| die(&e));
     let t = costorah_cloud::now();
     let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     match a.as_slice() {
-        ["invite", "create", rest @ ..] => {
+        [what @ ("invite" | "key"), "create", rest @ ..] => {
             let (mut count, mut uses, mut days, mut note) = (1u32, 1u32, 30u32, String::new());
+            let (mut plan, mut for_days) = (None, None);
             let mut it = rest.iter();
             while let Some(f) = it.next() {
                 let mut num = |what: &str| it.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or_else(|| die(&format!("{what} needs a number")));
@@ -47,27 +67,51 @@ fn admin(args: &[String], env: &dyn Fn(&str) -> Option<String>) {
                     "--uses" => uses = num("--uses"),
                     "--days" => days = num("--days"),
                     "--note" => note = it.next().map(|s| s.to_string()).unwrap_or_default(),
-                    other => die(&format!("invite create: unknown option {other}")),
+                    "--for-days" if *what == "key" => for_days = Some(i64::from(num("--for-days"))),
+                    "--plan" if *what == "key" => plan = Some(plan_name(it.next().copied())),
+                    other => die(&format!("{what} create: unknown option {other}")),
                 }
             }
-            let codes = costorah_cloud::beta::create(&c, count, uses, days, &note, t).unwrap_or_else(|e| die(&e));
-            eprintln!("{} code(s), each good for {uses} sign-up(s) within {days} day(s). They are shown only now:", codes.len());
+            if *what == "key" && plan.is_none() {
+                die("key create needs --plan pro, power or unlimited");
+            }
+            let grant = plan.map(|plan| Grant { plan, days: for_days });
+            let codes = costorah_cloud::beta::create_with(&c, count, uses, days, &note, grant.as_ref(), t).unwrap_or_else(|e| die(&e));
+            match &grant {
+                Some(g) => eprintln!("{} key(s) for {} ({}), each good for {uses} account(s) within {days} day(s). Whoever has a key gets the plan: keep it like a password. Shown only now:", codes.len(), g.plan.name(), length(g.days)),
+                None => eprintln!("{} code(s), each good for {uses} sign-up(s) within {days} day(s). They are shown only now:", codes.len()),
+            }
             for code in codes {
                 println!("{code}");
             }
         }
-        ["invite", "list"] => {
+        ["invite" | "key", "list"] => {
             for v in costorah_cloud::beta::list(&c, t).unwrap_or_else(|e| die(&e)) {
-                println!("{}  {}  used {:>3}, {:>3} left, expires in {:>4} day(s)  {}", v["id"].as_str().unwrap_or(""), if v["active"] == true { "active " } else { "stopped" }, v["used"], v["uses_left"],
+                let plan = v["plan"].as_str().map(|p| format!("{p}, {}", length(v["plan_days"].as_i64()))).unwrap_or_else(|| "invite only".into());
+                println!("{}  {}  used {:>3}, {:>3} left, expires in {:>4} day(s)  [{plan}]  {}", v["id"].as_str().unwrap_or(""), if v["active"] == true { "active " } else { "stopped" }, v["used"], v["uses_left"],
                     (v["expires_at"].as_i64().unwrap_or(0) - t).max(0) / 86400, v["note"].as_str().unwrap_or(""));
             }
         }
-        ["invite", "revoke", which] => match costorah_cloud::beta::revoke(&c, which).unwrap_or_else(|e| die(&e)) {
+        ["invite" | "key", "revoke", which] => match costorah_cloud::beta::revoke(&c, which).unwrap_or_else(|e| die(&e)) {
             0 => die("no such code"),
             n => println!("Stopped {n} code(s)."),
         },
+        ["account", "plan", email, "none"] => match costorah_cloud::plans::set_for_email(&c, email, None, t) {
+            Ok(()) => println!("Taken back. A paid subscription or free days still count."),
+            Err(e) => die(&e),
+        },
+        ["account", "plan", email, plan, rest @ ..] => {
+            let days = match rest {
+                [] => None,
+                ["--for-days", n] => Some(n.parse::<i64>().ok().filter(|d| (1..=3650).contains(d)).unwrap_or_else(|| die("--for-days needs a number, 1-3650"))),
+                _ => die("account plan EMAIL PLAN [--for-days N]"),
+            };
+            let g = Grant { plan: plan_name(Some(plan)), days };
+            costorah_cloud::plans::set_for_email(&c, email, Some(&g), t).unwrap_or_else(|e| die(&e));
+            println!("The account has {} now ({}).", g.plan.name(), length(days));
+        }
         ["stats"] => println!("{}", serde_json::to_string_pretty(&costorah_cloud::beta::stats(&c, t).unwrap_or_else(|e| die(&e))).unwrap()),
-        _ => die("commands: invite create [--count N] [--uses N] [--days N] [--note TEXT] | invite list | invite revoke CODE | stats"),
+        _ => die("commands: invite create [--count N] [--uses N] [--days N] [--note TEXT] | invite list | invite revoke CODE\n  key create --plan pro|power|unlimited [--for-days N] [--uses N] [--days N] [--note TEXT] | key list | key revoke KEY\n  account plan EMAIL pro|power|unlimited [--for-days N] | account plan EMAIL none | stats"),
     }
 }
 
@@ -130,8 +174,22 @@ async fn main() {
     if let Some(s) = &stripe {
         eprintln!("costorah-cloud: billing on ({} mode)", if s.live { "LIVE" } else { "test" });
     }
+    let plans_on = match env("COSTORAH_PLANS").as_deref() {
+        Some("on") => true,
+        None | Some("off") => stripe.is_some(),
+        Some(_) => die("COSTORAH_PLANS must be on or off"),
+    };
+    let trial_days = match env("COSTORAH_TRIAL_DAYS") {
+        None => costorah_cloud::plans::TRIAL_DAYS,
+        Some(v) => v.parse().unwrap_or_else(|_| die("COSTORAH_TRIAL_DAYS must be a number")),
+    };
+    // a mail written only to the log would count as sent, so the ones about plans wait until mail is set up
+    let plan_mails = !(matches!(mailer, mail::Mailer::Stderr) && cfg.origin.scheme() == "https");
+    if plans_on {
+        eprintln!("costorah-cloud: plans on, {trial_days} free day(s) of Pro{}", if plan_mails { "" } else { "; WARNING: nobody is told by mail when they end, because mail is not set up" });
+    }
     let st = Arc::new(
-        AppState::new(cfg, mailer).unwrap_or_else(|e| die(&e)).with_pusher(costorah_cloud::push::Pusher::from_env(env("COSTORAH_PUSH_HOSTS").as_deref())).with_billing(stripe).with_signup(signup),
+        AppState::new(cfg, mailer).unwrap_or_else(|e| die(&e)).with_pusher(costorah_cloud::push::Pusher::from_env(env("COSTORAH_PUSH_HOSTS").as_deref())).with_billing(stripe).with_signup(signup).with_plans(plans_on.then_some(trial_days), costorah_cloud::now()).unwrap_or_else(|e| die(&e)),
     );
     let listen = env("COSTORAH_CLOUD_LISTEN").unwrap_or_else(|| "127.0.0.1:8787".into());
     let l = tokio::net::TcpListener::bind(&listen).await.unwrap_or_else(|e| die(&format!("bind {listen}: {e}")));
@@ -141,8 +199,10 @@ async fn main() {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            let c = sweeper.db();
-            costorah_cloud::db::sweep(&c, costorah_cloud::now());
+            costorah_cloud::db::sweep(&sweeper.db(), costorah_cloud::now());
+            if plan_mails {
+                costorah_cloud::plans::mails(&sweeper, costorah_cloud::now());
+            }
         }
     });
     spawn_watchdog(st.clone());

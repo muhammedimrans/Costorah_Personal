@@ -37,7 +37,7 @@ host (currently GitHub), which sees your IP address like any download.
 | Deleted files that can be put back: the file's name, the project folder's name, the agent and the time, and which ones you asked for. Never what is in a file | so you can put them back from your phone | 8 days |
 | Kill-switch state | to stop your agents everywhere | until you delete your account |
 | Push notification addresses of your browsers | to wake your phone; the notification itself carries no details | until you turn notifications off or delete your account |
-| Plan, Stripe customer and subscription ids, subscription status | billing | until you delete your account; Stripe keeps payment records as long as tax and accounting law requires [CHECK] |
+| Plan, how long it lasts and where it came from (free days, a plan key, a purchase), Stripe customer and subscription ids, subscription status | billing | until you delete your account; Stripe keeps payment records as long as tax and accounting law requires [CHECK] |
 | Web sign-in sessions, sign-up codes, request nonces | security | minutes to 30 days |
 | Server logs (IP address, time, request path without the part after `?`) | security and running the service | [N] days [CHECK] |
 

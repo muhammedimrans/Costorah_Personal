@@ -6,6 +6,7 @@
 //! an expiry. `costorah-cloud stats` prints counts for watching the beta (accounts, active laptops, plans, phone
 //! approvals). Nothing in either touches what people's agents do; the cloud never has that.
 
+use crate::plans::Grant;
 use crate::{internal, now, sha, ApiError, AppState, R};
 use axum::http::StatusCode;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -87,6 +88,14 @@ fn short_id(h: &[u8]) -> String {
 
 /// Make `count` codes, each good for `uses` sign-ups within `days` days. Returns the codes (shown once).
 pub fn create(c: &Connection, count: u32, uses: u32, days: u32, note: &str, t: i64) -> Result<Vec<String>, String> {
+    create_with(c, count, uses, days, note, None, t)
+}
+
+/// The same, with a plan for every account that uses the code: a plan key.
+pub fn create_with(c: &Connection, count: u32, uses: u32, days: u32, note: &str, grant: Option<&Grant>, t: i64) -> Result<Vec<String>, String> {
+    if grant.and_then(|g| g.days).is_some_and(|d| !(1..=3650).contains(&d)) {
+        return Err("a plan can last 1-3650 days".into());
+    }
     if count == 0 || count > 1000 || uses == 0 || uses > 10_000 || days == 0 || days > 3650 {
         return Err("count 1-1000, uses 1-10000, days 1-3650".into());
     }
@@ -95,8 +104,8 @@ pub fn create(c: &Connection, count: u32, uses: u32, days: u32, note: &str, t: i
     for _ in 0..count {
         let code = new_code();
         c.execute(
-            "INSERT INTO invites (code_hash, created_at, expires_at, uses_left, note) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![hash(&code), t, t + i64::from(days) * 86400, uses, note],
+            "INSERT INTO invites (code_hash, created_at, expires_at, uses_left, note, plan, plan_days) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![hash(&code), t, t + i64::from(days) * 86400, uses, note, grant.map(|g| g.plan.name()), grant.and_then(|g| g.days)],
         )
         .map_err(|e| e.to_string())?;
         out.push(code);
@@ -105,14 +114,14 @@ pub fn create(c: &Connection, count: u32, uses: u32, days: u32, note: &str, t: i
 }
 
 pub fn list(c: &Connection, t: i64) -> Result<Vec<Value>, String> {
-    let mut q = c.prepare("SELECT code_hash, created_at, expires_at, uses_left, used, note FROM invites ORDER BY created_at, code_hash").map_err(|e| e.to_string())?;
+    let mut q = c.prepare("SELECT code_hash, created_at, expires_at, uses_left, used, note, plan, plan_days FROM invites ORDER BY created_at, code_hash").map_err(|e| e.to_string())?;
     let rows = q
         .query_map([], |r| {
             let h: Vec<u8> = r.get(0)?;
             let exp: i64 = r.get(2)?;
             let left: i64 = r.get(3)?;
             Ok(json!({ "id": short_id(&h), "created_at": r.get::<_, i64>(1)?, "expires_at": exp, "uses_left": left, "used": r.get::<_, i64>(4)?,
-                "note": r.get::<_, String>(5)?, "active": left > 0 && exp > t }))
+                "note": r.get::<_, String>(5)?, "plan": r.get::<_, Option<String>>(6)?, "plan_days": r.get::<_, Option<i64>>(7)?, "active": left > 0 && exp > t }))
         })
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
@@ -148,6 +157,16 @@ pub fn consume(c: &Connection, code: &str, t: i64) -> R<bool> {
     }
     let n = c.execute("UPDATE invites SET uses_left=uses_left-1, used=used+1 WHERE code_hash=?1 AND uses_left>0 AND expires_at>?2", params![hash(code), t]).map_err(internal)?;
     Ok(n == 1)
+}
+
+/// Use up one use of a code, and say what it gives: its stored hash, and the plan if it is a plan key.
+pub fn take(c: &Connection, code: &str, t: i64) -> R<Option<(Vec<u8>, Option<Grant>)>> {
+    if !consume(c, code, t)? {
+        return Ok(None);
+    }
+    let h = hash(code);
+    let (plan, days): (Option<String>, Option<i64>) = c.query_row("SELECT plan, plan_days FROM invites WHERE code_hash=?1", [&h], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    Ok(Some((h, plan.as_deref().and_then(crate::plans::grantable).map(|plan| Grant { plan, days }))))
 }
 
 pub fn need_invite() -> ApiError {
@@ -189,6 +208,7 @@ pub fn stats(c: &Connection, t: i64) -> Result<Value, String> {
         "laptops": n("SELECT COUNT(*) FROM devices", &[])?,
         "laptops_seen_7d": n("SELECT COUNT(*) FROM devices WHERE last_seen>?1", &[&week])?,
         "plans": plans,
+        "with_a_plan_key": n("SELECT COUNT(*) FROM accounts WHERE grant_plan IS NOT NULL AND (grant_until IS NULL OR grant_until>?1)", &[&t])?,
         "phone_approvals_7d": n("SELECT COUNT(*) FROM approvals WHERE created_at>?1", &[&week])?,
         "phone_approvals_answered_7d": n("SELECT COUNT(*) FROM approvals WHERE created_at>?1 AND status IN ('approved','denied')", &[&week])?,
         "invites_active": n("SELECT COUNT(*) FROM invites WHERE uses_left>0 AND expires_at>?1", &[&t])?,

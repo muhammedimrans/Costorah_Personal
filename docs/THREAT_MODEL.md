@@ -123,6 +123,7 @@ compromised phone or passkey provider.
 | Threat | Defence | Tested in |
 |---|---|---|
 | Forged webhook grants a plan | HMAC-SHA256 signature with the endpoint secret, 5 minute tolerance, each event handled once | `webhook_signatures`, `plans_checkout_and_webhooks` |
+| A plan key is guessed, shared or stolen | 60 random bits; only its hash is stored; a number of uses and an end date; one use for each account; the operator can stop it and take plans back. It opens features only, never another account. Whoever is given a key can pass it on until its uses are gone | `plan_keys` |
 | A checkout that is not paid yet grants a plan | the plan is granted only when `payment_status` is `paid` or `no_payment_required` | `plans_checkout_and_webhooks` |
 | Live payments by mistake | live keys refused unless `COSTORAH_STRIPE_LIVE=yes`; live-mode events refused on a test server | `only_test_keys_unless_live` |
 | Card data on our server | never: Stripe Checkout and the billing portal handle it |

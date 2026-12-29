@@ -1,8 +1,8 @@
 //! Phase 5: plans and Stripe billing.
 //!
-//! Billing is optional. A cloud started without Stripe settings (a self-hosted one, and every test) puts every account
-//! on the `unlimited` plan. With Stripe settings, accounts start on Free and move to Pro or Power through Stripe
-//! Checkout; Stripe tells us about changes through a signed webhook. Card details never reach this server.
+//! Billing is optional. A cloud started without Stripe settings and without `COSTORAH_PLANS=on` (a self-hosted one, and
+//! most tests) puts every account on the `unlimited` plan. With them, accounts start with free days of Pro, then are on
+//! Free (`plans.rs`), and move to Pro or Power with a key from the operator or through Stripe Checkout; Stripe tells us about changes through a signed webhook. Card details never reach this server.
 //!
 //! Only Stripe *test* keys are accepted unless `COSTORAH_STRIPE_LIVE=yes` is set on purpose.
 //!
@@ -14,12 +14,12 @@
 use super::*;
 use hmac::{Hmac, Mac};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Plan {
     Free,
     Pro,
     Power,
-    /// no billing configured (self-hosted): everything on
+    /// no plans on this server (self-hosted), or a key from the operator: everything on
     Unlimited,
 }
 
@@ -158,11 +158,7 @@ impl Stripe {
 
 /// The plan an account is on now.
 pub fn plan_of(st: &AppState, c: &Connection, account: &str) -> R<Plan> {
-    if st.billing.is_none() {
-        return Ok(Plan::Unlimited);
-    }
-    let p: Option<String> = c.query_row("SELECT plan FROM accounts WHERE id=?1", [account], |r| r.get(0)).optional().map_err(internal)?;
-    Ok(p.as_deref().and_then(Plan::parse).unwrap_or(Plan::Free))
+    plans::standing(st.plans, c, account, now()).map(|s| s.plan).map_err(internal)
 }
 
 fn payment_required(msg: String) -> ApiError {
@@ -193,14 +189,17 @@ pub fn check_phone(st: &AppState, c: &Connection, account: &str) -> R<()> {
 async fn billing_get(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
     let c = st.db();
-    let plan = plan_of(&st, &c, &account)?;
-    let (status, until): (Option<String>, Option<i64>) = c.query_row("SELECT plan_status, plan_until FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    let now_on = plans::standing(st.plans, &c, &account, now()).map_err(internal)?;
+    let plan = now_on.plan;
+    let status: Option<String> = c.query_row("SELECT plan_status FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     let used: i64 = c.query_row("SELECT COUNT(*) FROM devices WHERE account_id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     let customer: Option<String> = c.query_row("SELECT stripe_customer FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     Ok(Json(json!({
-        "enabled": st.billing.is_some(),
+        "enabled": st.plans.is_some(),
+        // paid, key, trial or free
+        "why": now_on.why,
         "test_mode": st.billing.as_ref().map(|b| !b.live),
-        "plan": plan.name(), "status": status, "until": until,
+        "plan": plan.name(), "status": status, "until": now_on.until,
         "devices": { "used": used, "limit": plan.devices() },
         "phone": plan.phone(),
         "can_manage": customer.is_some(),

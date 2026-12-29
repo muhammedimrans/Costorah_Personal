@@ -678,6 +678,12 @@ and `COSTORAH_STRIPE_PRICE_POWER`; then accounts start on Free and upgrade throu
 webhook at `/v1/stripe/webhook` (events: `checkout.session.completed`, `customer.subscription.*`). Only test keys are
 accepted unless `COSTORAH_STRIPE_LIVE=yes`. Leave `COSTORAH_STRIPE_PRICE_POWER` out to sell only Pro.
 
+Without Stripe, `COSTORAH_PLANS=on` switches the same plans on. With either, every account first has 7 free days of Pro
+(`COSTORAH_TRIAL_DAYS`), counted from its sign-up, or for older accounts from the first start with plans. Then it is on Free and
+gets an e-mail. `costorah-cloud key create --plan unlimited --uses 20` makes a plan key: it gives its plan to an account that enters it
+under **Account and plan**, and works as an invite code too. `costorah-cloud account plan EMAIL pro --for-days 365` gives a plan directly,
+and `none` takes it back.
+
 Sign-up is open to anyone unless you set `COSTORAH_SIGNUP=invite` (an invite code is needed) or `closed`. Make codes
 on the server with `costorah-cloud invite create --count 10 --days 28` (also `invite list`, `invite revoke`), and see
 counts with `costorah-cloud stats`. [docs/LAUNCH.md](LAUNCH.md) has the beta and launch checklist.

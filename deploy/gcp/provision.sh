@@ -107,6 +107,8 @@ COSTORAH_CLOUD_LISTEN=127.0.0.1:8787
 COSTORAH_CLOUD_DB=$DATA/costorah-cloud.db
 COSTORAH_CLOUD_KEY=$DATA/costorah-cloud.key
 COSTORAH_SIGNUP=$SIGNUP
+# on: accounts get 7 free days of Pro and are then on Free, unless they have a plan. Off: everything is free for everybody.
+COSTORAH_PLANS=off
 # stderr: sign-up codes go to the log (journalctl -u costorah-cloud). sudo costorah-mail-setup sets up real mail.
 COSTORAH_MAIL=stderr
 ENV
@@ -122,12 +124,17 @@ fi
 say "Helper commands: costorah-admin and costorah-mail-setup"
 cat >/usr/local/sbin/costorah-admin <<'ADMIN'
 #!/bin/sh
-# Operator commands of the cloud (invite create/list/revoke, stats), run as the costorah user.
+# Operator commands of the cloud (invites, plan keys, an account's plan, counts), run as the costorah user.
 #   sudo costorah-admin invite create --count 5 --days 28
 #   sudo costorah-admin stats
 set -eu
 if [ "$#" -eq 0 ]; then
-  echo "usage: sudo costorah-admin invite create [--count N] [--uses N] [--days N] [--note TEXT] | invite list | invite revoke CODE | stats" >&2
+  cat >&2 <<'USAGE'
+usage: sudo costorah-admin invite create [--count N] [--uses N] [--days N] [--note TEXT] | invite list | invite revoke CODE
+       sudo costorah-admin key create --plan pro|power|unlimited [--for-days N] [--uses N] [--days N] [--note TEXT] | key list | key revoke KEY
+       sudo costorah-admin account plan EMAIL pro|power|unlimited [--for-days N] | account plan EMAIL none
+       sudo costorah-admin stats
+USAGE
   exit 2
 fi
 cd /var/lib/costorah

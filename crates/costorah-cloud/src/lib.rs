@@ -43,6 +43,7 @@ pub mod billing;
 pub mod db;
 pub mod mail;
 pub mod phone;
+pub mod plans;
 pub mod push;
 pub mod recovery;
 mod web;
@@ -172,8 +173,10 @@ pub struct AppState {
     pub events: tokio::sync::watch::Sender<u64>,
     pub vapid: p256::ecdsa::SigningKey,
     pub pusher: push::Pusher,
-    /// Phase 5: Stripe billing; None puts every account on the unlimited plan (self-hosted)
+    /// Phase 5: Stripe billing
     pub billing: Option<billing::Stripe>,
+    /// the plans are on: with Stripe, or with `COSTORAH_PLANS=on`; None puts every account on the unlimited plan
+    pub plans: Option<plans::Plans>,
     /// Phase 6: who may sign up (open, invite or closed)
     pub signup: beta::Signup,
     pub limits: Limits,
@@ -235,7 +238,7 @@ impl AppState {
         };
         let vapid = push::vapid_key(&server_key.to_bytes());
         let (events, _) = tokio::sync::watch::channel(0u64);
-        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, signup: beta::Signup::Open, limits: Limits::from_env(), saves: Mutex::default(), checking: Arc::new(tokio::sync::Semaphore::new(1)), asked: Mutex::default(), client_salt: rand_bytes() })
+        Ok(AppState { cfg, db: Mutex::new(db), webauthn, server_key, mailer, secure, events, vapid, pusher: push::Pusher::from_env(None), billing: None, plans: None, signup: beta::Signup::Open, limits: Limits::from_env(), saves: Mutex::default(), checking: Arc::new(tokio::sync::Semaphore::new(1)), asked: Mutex::default(), client_salt: rand_bytes() })
     }
 
     pub fn with_pusher(mut self, p: push::Pusher) -> AppState {
@@ -255,7 +258,16 @@ impl AppState {
 
     pub fn with_billing(mut self, b: Option<billing::Stripe>) -> AppState {
         self.billing = b;
+        // whoever sells plans has plans; `with_plans` adds the free days
+        self.plans = self.plans.or(self.billing.as_ref().map(|_| plans::Plans { since: 0, trial_days: 0 }));
         self
+    }
+
+    /// Switch the plans on with this many free days for everybody, or off (None).
+    pub fn with_plans(mut self, trial_days: Option<i64>, t: i64) -> Result<AppState, String> {
+        let p = plans::switch(&self.db(), trial_days, t)?;
+        self.plans = p;
+        Ok(self)
     }
 
     /// The database. A crash in another request while it held the lock does not take the server down with it: an open
@@ -514,13 +526,17 @@ struct Ceremony {
     account: Option<String>,
     handle: Option<String>,
     state: String,
+    /// the plan of the key used for this sign-up, and the key's hash
+    grant: Option<(plans::Grant, Vec<u8>)>,
 }
 
 /// Take a ceremony (single use): it is deleted whether or not it then succeeds.
 fn take_ceremony(c: &Connection, id: &str, kind: &str) -> R<Ceremony> {
     let row = c
-        .query_row("SELECT email, account_id, user_handle, state_json FROM ceremonies WHERE id=?1 AND kind=?2 AND expires_at>?3", params![id, kind, now()], |r| {
-            Ok(Ceremony { email: r.get(0)?, account: r.get(1)?, handle: r.get(2)?, state: r.get(3)? })
+        .query_row("SELECT email, account_id, user_handle, state_json, grant_plan, grant_days, grant_code FROM ceremonies WHERE id=?1 AND kind=?2 AND expires_at>?3", params![id, kind, now()], |r| {
+            let grant = r.get::<_, Option<String>>(4)?.as_deref().and_then(plans::grantable).zip(r.get::<_, Option<Vec<u8>>>(6)?);
+            let days = r.get(5)?;
+            Ok(Ceremony { email: r.get(0)?, account: r.get(1)?, handle: r.get(2)?, state: r.get(3)?, grant: grant.map(|(plan, code)| (plans::Grant { plan, days }, code)) })
         })
         .optional()
         .map_err(internal)?;
@@ -563,7 +579,7 @@ struct EmailReq {
 }
 
 async fn signup_mode(State(st): St) -> Json<Value> {
-    Json(json!({ "mode": st.signup.name(), "plans": st.billing.as_ref().map(|b| b.offered()).unwrap_or_default(), "billing": st.billing.is_some() }))
+    Json(json!({ "mode": st.signup.name(), "plans": st.billing.as_ref().map(|b| b.offered()).unwrap_or_default(), "billing": st.billing.is_some(), "trial_days": st.plans.map(|p| p.trial_days).unwrap_or(0) }))
 }
 
 /// May this client have a code sent to an address now? `key` is the address's row in `email_codes` and `email_sends`.
@@ -680,23 +696,22 @@ async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Json<Value>
         return Err(bad("this address already has an account; sign in instead"));
     }
     // the invite is used up here, once the address is proven (a sign-up abandoned at the passkey step still uses it)
-    match st.signup {
-        beta::Signup::Open => {}
+    let used = match st.signup {
+        beta::Signup::Open => None,
         beta::Signup::Closed => return Err(beta::closed()),
-        beta::Signup::Invite => {
-            let ok = match r.invite.as_deref() {
-                Some(code) => beta::consume(&c, code, now())?,
-                None => false,
-            };
-            if !ok {
-                return Err(ApiError(StatusCode::FORBIDDEN, "That invite code is wrong, used up or expired.".into()));
-            }
-        }
-    }
+        beta::Signup::Invite => match r.invite.as_deref() {
+            Some(code) => Some(beta::take(&c, code, now())?.ok_or_else(|| ApiError(StatusCode::FORBIDDEN, "That invite code is wrong, used up or expired.".into()))?),
+            None => return Err(ApiError(StatusCode::FORBIDDEN, "That invite code is wrong, used up or expired.".into())),
+        },
+    };
     c.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
     let handle = Uuid::new_v4();
     let (ccr, reg) = st.webauthn.start_passkey_registration(handle, &email, &email, None).map_err(internal)?;
     let id = save_ceremony(&st, &c, "", "signup", Some(&email), None, Some(&handle.to_string()), &reg)?;
+    // a plan key: the new account gets its plan when it is made
+    if let Some((hash, Some(g))) = used {
+        c.execute("UPDATE ceremonies SET grant_plan=?1, grant_days=?2, grant_code=?3 WHERE id=?4", params![g.plan.name(), g.days, hash, id]).map_err(internal)?;
+    }
     Ok(Json(json!({ "ceremony": id, "options": ccr })))
 }
 
@@ -725,6 +740,10 @@ async fn signup_finish(State(st): St, Json(r): Json<RegFinish>) -> R<Response> {
         return Err(bad("this address already has an account; sign in instead"));
     }
     store_passkey(&c, &account, &pk, &passkey_name(r.name.as_deref()))?;
+    if let Some((g, code)) = cer.grant {
+        plans::note_use(&c, &code, &account, now())?;
+        plans::give(&c, &account, &g, now())?;
+    }
     // shown once, on the page that follows: the way back in if every passkey is lost
     let codes = recovery::new_codes(&c, &account)?;
     let cookie = start_session(&st, &c, &account)?;
@@ -1485,6 +1504,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/badge-96.png", get(web::badge_96))
         .merge(phone::routes())
         .merge(billing::routes())
+        .merge(plans::routes())
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .layer(axum::middleware::from_fn_with_state(st.clone(), security_headers))
         .with_state(st)
