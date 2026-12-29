@@ -1,6 +1,6 @@
 //! Account recovery: getting back in after losing every passkey.
 //!
-//! At sign-up the person gets ten recovery codes, shown once. The cloud keeps only a hash of each. To recover, the
+//! With the first passkey the person gets ten recovery codes, shown once. The cloud keeps only a hash of each. To recover, the
 //! person needs both a recovery code and a one-time code sent to the account's e-mail address; then they make a new
 //! passkey. Recovery removes the passkeys from before (unless the person keeps them), signs out every other web session
 //! and e-mails the owner.

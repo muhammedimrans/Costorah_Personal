@@ -36,9 +36,6 @@ pub const COLUMNS: &[(&str, &str)] = &[
     ("accounts", "trial_mail INTEGER NOT NULL DEFAULT 0"),
     ("invites", "plan TEXT"),
     ("invites", "plan_days INTEGER"),
-    ("ceremonies", "grant_plan TEXT"),
-    ("ceremonies", "grant_days INTEGER"),
-    ("ceremonies", "grant_code BLOB"),
 ];
 
 pub const DAY: i64 = 86400;

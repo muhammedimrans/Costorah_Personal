@@ -120,7 +120,7 @@ cargo build --release
   <section class="wrap grid g2">
     <div class="card">
       <ol class="list">
-        <li><strong>Create your account</strong> at app.costorah.com with your e-mail and a passkey. During the beta, sign-up may ask for an invite code.</li>
+        <li><strong>Create your account</strong> at app.costorah.com. We send a code to your e-mail; then you make a passkey, right away or later. During the beta, sign-up may ask for an invite code.</li>
         <li><strong>Connect your laptop.</strong> <code>login</code> prints a code and opens the approval page.
 <pre class="code" tabindex="0"><code>aineb-agent login --server https://app.costorah.com</code></pre></li>
         <li><strong>Compare the fingerprint.</strong> Approve only if the page shows the same key fingerprint as your terminal.</li>
@@ -133,7 +133,7 @@ cargo build --release
       <h3>Good to know</h3>
       <ul class="list on-dark">
         <li>On an iPhone, add the page to your Home Screen first (Share, then Add to Home Screen), then open it from there.</li>
-        <li>Save the ten recovery codes you get at sign-up. With one of them and a code sent to your e-mail, you can get back in after losing every passkey.</li>
+        <li>Save the ten recovery codes you get with your first passkey. With one of them and a code sent to your e-mail, you can get back in after losing every passkey.</li>
         <li>Lost a device? Remove its passkey under Account and plan. That signs out your other browsers too.</li>
         <li>A passkey you add later can approve on a laptop only after you confirm it there: <code>aineb-agent approvers</code>.</li>
         <li>If neither your phone nor the local dashboard answers in 60 seconds, your agent's own prompt asks (Cursor, Codex, Gemini CLI and OpenCode refuse the step instead). You choose the time under Settings on the dashboard, from 15 seconds to 2 minutes.</li>

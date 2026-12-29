@@ -1,7 +1,8 @@
 //! Signing in with a code by e-mail, for a browser that has none of the account's passkeys.
 //!
 //! A mailbox is easier to take over than a passkey, so this sign-in opens less: the person can look at everything, refuse
-//! a request, turn the kill switch on and use a plan key. Everything `fresh_session_write` and `passkey_session_write` guard (connecting and
+//! a request, turn the kill switch on and use a plan key. An account starts this way: until it
+//! has its first passkey, that session may make it (and only then do laptops, rules and approvals open). Everything `fresh_session_write` and `passkey_session_write` guard (connecting and
 //! removing laptops, rules, passkeys, recovery codes, deleting the account, billing) asks for a passkey first, and
 //! approving, putting files back and switching the kill switch off are signed by a passkey anyway. Such a session ends
 //! after a day. The owner can switch this way in off.

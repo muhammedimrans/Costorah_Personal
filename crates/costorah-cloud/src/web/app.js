@@ -36,7 +36,7 @@ async function api(method, path, body) {
   try { v = await r.json(); } catch (_) {}
   // some changes need a sign-in from the last few minutes: ask for the passkey here, then try once more
   if (r.status === 403 && v.sign_in_again && me) {
-    await passkeySession(me.email);
+    if (me.passkeys.length) await passkeySession(me.email); else await firstPasskey();
     r = await fetch(path, opt);
     v = {};
     try { v = await r.json(); } catch (_) {}
@@ -181,8 +181,9 @@ async function refresh() {
   for (const w of $$("[data-who]")) w.textContent = me ? me.email : "";
   const onDevicePage = location.pathname === "/device";
   if (!me) {
-    for (const id of ["code-form", "mail-form", "recover-form"]) $(id).hidden = true;
+    for (const id of ["code-form", "key-step", "mail-form", "recover-form"]) $(id).hidden = true;
     $("signin-form").hidden = false;
+    authTitle();
     show("welcome");
     return;
   }
@@ -198,8 +199,10 @@ async function refresh() {
   for (const c of $$("[data-login-cmd]")) c.textContent = loginCommand();
   renderDevices(me.devices);
   renderPasskeys(me.passkeys);
-  $("by-mail").hidden = !me.by_mail;
+  $("no-key").hidden = !!me.passkeys.length;
+  $("by-mail").hidden = !me.by_mail || !me.passkeys.length;
   $("mail-login").checked = !!me.email_login;
+  $("mail-login").disabled = !me.passkeys.length;
   $("sessions").textContent = me.sessions > 1
     ? "Signed in on this browser and " + (me.sessions - 1) + " other" + (me.sessions > 2 ? "s" : "") + "."
     : "Signed in on this browser only.";
@@ -396,6 +399,28 @@ async function signIn(ev) {
   } catch (e) { say(e.message, true); }
 }
 
+// "Send a new code" opens again after a minute, which is what the server allows.
+let againTimer = 0;
+function waitForNext() {
+  const open = Date.now() + 61000;
+  clearInterval(againTimer);
+  const tick = () => {
+    const left = Math.ceil((open - Date.now()) / 1000);
+    for (const b of $$("[data-again]")) {
+      b.disabled = left > 0;
+      b.textContent = left > 0 ? "Send a new code (in " + left + " s)" : "Send a new code";
+    }
+    if (left <= 0) clearInterval(againTimer);
+  };
+  againTimer = setInterval(tick, 1000);
+  tick();
+}
+
+function authTitle(text) {
+  $("auth-title").textContent = text || "Sign in";
+  $("auth-sub").hidden = !!text;
+}
+
 function mailMode(on) {
   $("signin-form").hidden = on;
   $("mail-form").hidden = !on;
@@ -408,6 +433,7 @@ async function mailSend() {
     await api("POST", "/v1/login/email/start", { email: $("email").value });
     $("mail-email").textContent = $("email").value;
     $("mail-code").value = "";
+    waitForNext();
     mailMode(true);
     $("mail-code").focus();
   } catch (e) { say(e.message, true); }
@@ -459,7 +485,10 @@ async function signUpEmail() {
     await api("POST", "/v1/signup/email", { email, invite: inviteCode() });
     $("code-email").textContent = email;
     $("signin-form").hidden = true;
+    authTitle("Create your account");
     $("code-form").hidden = false;
+    $("code").value = "";
+    waitForNext();
     $("code").focus();
   } catch (e) { say(e.message, true); }
 }
@@ -468,13 +497,44 @@ async function signUpCode(ev) {
   ev.preventDefault();
   say("");
   try {
-    const s = await api("POST", "/v1/signup/verify", { email: $("email").value, code: $("code").value, invite: inviteCode() });
-    const cred = await navigator.credentials.create(creationOptions(s.options));
-    const r = await api("POST", "/v1/signup/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
-    say("Account created.");
+    await api("POST", "/v1/signup/verify", { email: $("email").value, code: $("code").value, invite: inviteCode() });
+    $("code").value = "";
+    $("code-form").hidden = true;
+    authTitle("Your account is ready");
+    $("key-step").hidden = false;
+    $("key-now").focus();
+  } catch (e) { say(e.message, true); }
+}
+
+// The account's first passkey, right after signing up or later. This browser is then signed in with it.
+async function createPasskey(options) {
+  try { return await navigator.credentials.create(options); }
+  catch (e) {
+    throw e && e.name === "NotAllowedError" ? new Error("No passkey was made. Try again and choose this device or your phone. If Windows asks for a USB key, switch on a PIN first: Settings > Accounts > Sign-in options.") : e;
+  }
+}
+let newCodesToShow = null;
+function showNewCodes() {
+  showCodes(newCodesToShow);
+  newCodesToShow = null;
+}
+async function firstPasskey() {
+  const s = await api("POST", "/v1/passkeys/start", {});
+  const cred = await createPasskey(creationOptions(s.options));
+  const r = await api("POST", "/v1/passkeys/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
+  me = await api("GET", "/v1/me");
+  $("no-key").hidden = true;
+  // the codes stand on the overview; the page that connects a laptop goes there when it is done
+  newCodesToShow = r.recovery_codes;
+  if (location.pathname !== "/device") { location.hash = "#/overview"; showNewCodes(); }
+}
+async function makeFirst(signingUp) {
+  say("");
+  try {
+    await firstPasskey();
     location.hash = "#/overview";
     await refresh();
-    showCodes(r.recovery_codes);
+    say(signingUp ? "Welcome. Your passkey is ready." : "Your passkey is ready.");
   } catch (e) { say(e.message, true); }
 }
 
@@ -529,7 +589,7 @@ async function recoverFinish(ev) {
   say("");
   try {
     const s = await api("POST", "/v1/recover/verify", { email: $("rec-email").value, code: $("rec-code").value, recovery_code: $("rec-recovery").value });
-    const cred = await navigator.credentials.create(creationOptions(s.options));
+    const cred = await createPasskey(creationOptions(s.options));
     const r = await api("POST", "/v1/recover/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName(), keep_passkeys: $("rec-keep").checked });
     recoverMode(false);
     $("rec-code").value = ""; $("rec-recovery").value = ""; $("rec-keep").checked = false;
@@ -555,6 +615,11 @@ async function answerDevice(approve) {
   try {
     await api("POST", "/v1/device/approve", { user_code: $("user-code").value, approve });
     $("device-info").hidden = true;
+    if (newCodesToShow) {
+      history.replaceState(null, "", "/#/overview");
+      await refresh();
+      showNewCodes();
+    }
     say(approve ? "Approved. Your terminal will finish in a few seconds." : "Denied.");
   } catch (e) { say(e.message, true); }
 }
@@ -595,7 +660,7 @@ async function deleteAccount() {
 async function addPasskey() {
   try {
     const s = await api("POST", "/v1/passkeys/start", {});
-    const cred = await navigator.credentials.create(creationOptions(s.options));
+    const cred = await createPasskey(creationOptions(s.options));
     const r = await api("POST", "/v1/passkeys/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
     await refresh();
     const added = me && me.passkeys.find((p) => p.cred_id === r.cred_id);
@@ -872,6 +937,7 @@ async function sha256(parts) {
 
 // Sign `challenge` with one of the account's passkeys. The passkey must check the person (PIN, face, fingerprint).
 async function passkeySign(challenge, rpId, credentials) {
+  if (!(credentials || []).length) throw new Error("Make your passkey first, under Account and plan.");
   const pk = { challenge, rpId, userVerification: "required", timeout: 60000,
     allowCredentials: credentials.map((id) => {
       const known = ((me && me.passkeys) || []).find((k) => k.cred_id === id);
@@ -1184,6 +1250,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("recover-open").addEventListener("click", () => recoverMode(true));
   $("mail-send").addEventListener("click", mailSend);
   $("mail-form").addEventListener("submit", mailFinish);
+  $("mail-again").addEventListener("click", mailSend);
+  $("code-again").addEventListener("click", signUpEmail);
+  $("code-close").addEventListener("click", () => { $("code-form").hidden = true; $("signin-form").hidden = false; authTitle(); });
+  $("key-now").addEventListener("click", () => makeFirst(true));
+  $("key-later").addEventListener("click", () => { location.hash = "#/overview"; refresh(); });
+  $("no-key-make").addEventListener("click", () => makeFirst(false));
   $("mail-close").addEventListener("click", () => mailMode(false));
   $("by-mail-key").addEventListener("click", usePasskey);
   $("mail-login").addEventListener("change", mailLogin);

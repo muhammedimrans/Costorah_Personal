@@ -76,9 +76,11 @@ impl T {
         let code: String = mail.split_whitespace().find(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_digit())).unwrap().into();
         let (s, v) = self.post("/v1/signup/verify", json!({ "email": email, "code": code })).await;
         assert_eq!(s, StatusCode::OK, "{v}");
+        let (s, v) = self.post("/v1/passkeys/start", json!({})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
         let ccr = serde_json::from_value(v["options"].clone()).unwrap();
         let cred = auth.do_registration(Url::parse(ORIGIN).unwrap(), ccr).unwrap();
-        let (s, v) = self.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "test key" })).await;
+        let (s, v) = self.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "test key" })).await;
         assert_eq!(s, StatusCode::OK, "{v}");
         assert!(self.cookie.is_some());
         v
@@ -237,14 +239,15 @@ async fn device_enrolment_and_signed_policy() {
         "limits": [{ "tool": "mcp__stripe__*", "per_call": 5, "per_day": 20, "currency": "USD", "minor_units": true }] });
     let (s, v) = t.req("PUT", "/v1/policy", Some(pol.clone()), &[]).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    assert_eq!(v["version"], 1);
+    // the first passkey was the first change
+    assert_eq!(v["version"], 2);
 
     // the device fetches it, signed by the cloud
     let (s, v) = t.signed(&key, &dev, "GET", "/v1/device/policy", None, "0123456789abcdef0123456789abcdef").await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let sp: Signed = serde_json::from_value(v).unwrap();
     let p: PolicyPayload = serde_json::from_slice(&sp.open(&t.st.server_pubkey(), "policy").unwrap()).unwrap();
-    assert_eq!((p.version, p.device.as_str(), p.rules.len(), p.limits.len()), (1, dev.as_str(), 1, 1));
+    assert_eq!((p.version, p.device.as_str(), p.rules.len(), p.limits.len()), (2, dev.as_str(), 1, 1));
 
     // replaying the same signed request is refused; so is a wrong key, and an unsigned request
     let (s, _) = t.signed(&key, &dev, "GET", "/v1/device/policy", None, "0123456789abcdef0123456789abcdef").await;
@@ -769,8 +772,9 @@ async fn plan_keys() {
     let code = mailed_code(&t, "khan@example.com");
     let (s, v) = t.post("/v1/signup/verify", json!({ "email": "khan@example.com", "code": code, "invite": owner })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
+    let v = t.post("/v1/passkeys/start", json!({})).await.1;
     let cred = a.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
-    assert_eq!(t.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "k" })).await.0, StatusCode::OK);
+    assert_eq!(t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "k" })).await.0, StatusCode::OK);
     let b = t.get("/v1/billing").await.1;
     assert_eq!((b["plan"].as_str(), b["why"].as_str(), b["phone"].as_bool()), (Some("unlimited"), Some("key"), Some(true)));
     assert!(b["devices"]["limit"].is_null() && b["until"].is_null());
@@ -799,9 +803,10 @@ async fn plan_keys() {
     let mut b2 = soft();
     assert_eq!(t.post("/v1/signup/email", json!({ "email": "bo@example.com", "invite": inv })).await.0, StatusCode::OK);
     let code = mailed_code(&t, "bo@example.com");
-    let v = t.post("/v1/signup/verify", json!({ "email": "bo@example.com", "code": code, "invite": inv })).await.1;
+    assert_eq!(t.post("/v1/signup/verify", json!({ "email": "bo@example.com", "code": code, "invite": inv })).await.0, StatusCode::OK);
+    let v = t.post("/v1/passkeys/start", json!({})).await.1;
     let cred = b2.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
-    assert_eq!(t.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "b" })).await.0, StatusCode::OK);
+    assert_eq!(t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "b" })).await.0, StatusCode::OK);
     assert_eq!(t.get("/v1/billing").await.1["plan"], "free");
     let stopped = make(&t, 1, Plan::Power, None);
     assert_eq!(beta::revoke(&t.st.db(), &stopped).unwrap(), 1);
@@ -882,6 +887,63 @@ async fn sign_in_with_a_code_by_mail() {
     assert_eq!(code(&t), good, "no new mail");
 }
 
+/// The code is enough for an account; the passkey comes now or later. Until then nothing that a passkey guards opens, and
+/// once there is one, a code by e-mail cannot add another.
+#[tokio::test]
+async fn sign_up_first_and_the_passkey_later() {
+    let mut t = T::new();
+    t.post("/v1/signup/email", json!({ "email": "ana@example.com" })).await;
+    let code = mailed_code(&t, "ana@example.com");
+    // a wrong code, then the right one
+    let (s, v) = t.post("/v1/signup/verify", json!({ "email": "ana@example.com", "code": "12" })).await;
+    assert_eq!((s, v["error"].as_str().unwrap().contains("send a new code")), (StatusCode::BAD_REQUEST, true));
+    assert_eq!(t.post("/v1/signup/verify", json!({ "email": "ana@example.com", "code": code })).await.0, StatusCode::OK);
+    let me = t.get("/v1/me").await.1;
+    assert_eq!((me["passkeys"].as_array().unwrap().len(), me["by_mail"].as_bool()), (0, Some(true)));
+    let k = SigningKey::from_bytes(&[71u8; 32]);
+    let pk = b64(&k.verifying_key().to_bytes());
+    let (_, dc) = t.post("/v1/device/code", json!({ "public_key": pk, "name": "one", "platform": "linux", "proof": cloudproto::sign_b64(&k, &cloudproto::code_message(&pk, "one", "linux")) })).await;
+    let approve = json!({ "user_code": dc["user_code"], "approve": true });
+    assert_eq!(t.post("/v1/device/approve", approve.clone()).await.1["sign_in_again"], true, "a laptop needs a passkey first");
+    assert_eq!(t.req("PUT", "/v1/policy", Some(json!({ "rules": [], "limits": [] })), &[]).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(t.post("/v1/account/email-login", json!({ "on": false })).await.0, StatusCode::FORBIDDEN, "nobody locks himself out");
+    assert_eq!(t.post("/v1/login/start", json!({ "email": "ana@example.com" })).await.0, StatusCode::BAD_REQUEST);
+
+    // back on another day, with a code
+    let thief_or_owner = t.cookie.take();
+    t.post("/v1/login/email/start", json!({ "email": "ana@example.com" })).await;
+    let code: String = t.mailer.last_to("ana@example.com").unwrap().lines().next().unwrap().chars().filter(|c| c.is_ascii_digit()).collect();
+    assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "ana@example.com", "code": code })).await.0, StatusCode::OK);
+    // another session starts making a passkey too, but does not finish yet
+    let mine = std::mem::replace(&mut t.cookie, thief_or_owner.clone());
+    let (_, other) = t.post("/v1/passkeys/start", json!({})).await;
+    t.cookie = mine;
+    let (s, v) = t.post("/v1/passkeys/start", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let mut a = soft();
+    let cred = a.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+    let (s, v) = t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred })).await;
+    assert_eq!((s, v["recovery_codes"].as_array().unwrap().len()), (StatusCode::OK, 10));
+    assert!(t.mailer.last_to("ana@example.com").unwrap().contains("first passkey"));
+    // this browser is signed in with the passkey now
+    assert_eq!(t.get("/v1/me").await.1["by_mail"], false);
+    assert_eq!(t.post("/v1/device/approve", approve).await.0, StatusCode::OK);
+    // the other one came too late
+    t.cookie = thief_or_owner;
+    let mut b = soft();
+    let cred = b.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(other["options"].clone()).unwrap()).unwrap();
+    assert_eq!(t.post("/v1/passkeys/finish", json!({ "ceremony": other["ceremony"], "credential": cred })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(t.post("/v1/passkeys/start", json!({})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(t.req("DELETE", "/v1/account", Some(json!({ "email": "ana@example.com" })), &[]).await.0, StatusCode::FORBIDDEN);
+
+    // an account that never got a passkey can be deleted
+    t.cookie = None;
+    t.post("/v1/signup/email", json!({ "email": "bo@example.com" })).await;
+    let code = mailed_code(&t, "bo@example.com");
+    assert_eq!(t.post("/v1/signup/verify", json!({ "email": "bo@example.com", "code": code })).await.0, StatusCode::OK);
+    assert_eq!(t.req("DELETE", "/v1/account", Some(json!({ "email": "bo@example.com" })), &[]).await.0, StatusCode::OK);
+}
+
 /// Five wrong tries end a code, also for somebody who then has the right one.
 #[tokio::test]
 async fn guessing_a_mailed_code() {
@@ -935,10 +997,11 @@ async fn private_beta_needs_an_invite() {
     assert_eq!(t.post("/v1/signup/verify", json!({ "email": "ana@example.com", "code": mail })).await.0, StatusCode::FORBIDDEN, "verify needs the invite too");
     let (s, v) = t.post("/v1/signup/verify", json!({ "email": "ana@example.com", "code": mail, "invite": code })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
+    let v = t.post("/v1/passkeys/start", json!({})).await.1;
     let mut auth = soft();
     let ccr = serde_json::from_value(v["options"].clone()).unwrap();
     let cred = auth.do_registration(Url::parse(ORIGIN).unwrap(), ccr).unwrap();
-    assert_eq!(t.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred })).await.0, StatusCode::OK);
+    assert_eq!(t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred })).await.0, StatusCode::OK);
 
     // the one use is gone: the next person needs another code
     t.cookie = None;

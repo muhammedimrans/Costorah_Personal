@@ -83,9 +83,11 @@ impl T {
         let code: String = mail.split_whitespace().find(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_digit())).unwrap().into();
         let (s, v) = self.post("/v1/signup/verify", json!({ "email": email, "code": code })).await;
         assert_eq!(s, StatusCode::OK, "{v}");
+        let (s, v) = self.post("/v1/passkeys/start", json!({})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
         let ccr = serde_json::from_value(v["options"].clone()).unwrap();
         let cred = auth.do_registration(Url::parse(ORIGIN).unwrap(), ccr).unwrap();
-        let (s, v) = self.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "test key" })).await;
+        let (s, v) = self.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": "test key" })).await;
         assert_eq!(s, StatusCode::OK, "{v}");
         assert!(self.cookie.is_some());
     }
@@ -423,11 +425,13 @@ async fn c8_invite_abuse() {
         let c: String = mail.split_whitespace().find(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_digit())).unwrap().into();
         let (s, v) = t.post("/v1/signup/verify", json!({ "email": em, "code": c, "invite": code })).await;
         if s == StatusCode::OK {
+            // the account exists now, before any passkey
+            let _ = v;
+            let (_, v) = t.post("/v1/passkeys/start", json!({})).await;
             let mut au = soft();
             let ccr = serde_json::from_value(v["options"].clone()).unwrap();
             let cred = au.do_registration(Url::parse(ORIGIN).unwrap(), ccr).unwrap();
-            t.cookie = None;
-            if t.post("/v1/signup/finish", json!({ "ceremony": v["ceremony"], "credential": cred })).await.0 == StatusCode::OK {
+            if t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred })).await.0 == StatusCode::OK {
                 finished += 1;
             }
             t.cookie = None;
