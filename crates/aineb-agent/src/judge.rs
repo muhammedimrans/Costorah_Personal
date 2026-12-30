@@ -43,6 +43,11 @@ fn builtin(tool: &str, input: &Value, c: &Context) -> Assessment {
         a.raise(v, why);
     }
     if let Some(cmd) = input["command"].as_str().filter(|_| matches!(tool, "Bash" | "PowerShell")) {
+        if let Some(why) = crate::drops::sent(cmd, c.cwd, c.egress) {
+            a.outbound = true;
+            a.effect_at_least(Effect::WriteIrreversible);
+            a.raise(Verdict::Ask, why);
+        }
         // refused without a question: the agent has another way
         if let Some(what) = typed::waits_for_commands(cmd, c.cwd) {
             a.raise(Verdict::Deny, format!("starts {what} and leaves it waiting for commands, and Costorah cannot see what is typed into it. Give each command by itself instead (`bash -c`, `powershell -Command`, `python -c`, `psql -c`, `ssh HOST COMMAND`, or a script file)"));

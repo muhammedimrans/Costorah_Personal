@@ -78,6 +78,10 @@ pub fn outside(tool: &str, input: &Value, cwd: &str, root: Option<&Path>, state:
     let home = HOME.get_or_init(|| crate::pattern(r"(?i)expanduser|\bhomedir\b|\bhome\s*\(\)|\bhome_dir\b|\bHOME\b|USERPROFILE|UserProfile|Dir\.home").unwrap());
     let quoted = QUOTED.get_or_init(|| crate::pattern(r#"'([^'\n]{1,240})'|"([^"\n]{1,240})""#).unwrap());
     let plain = PLAIN.get_or_init(|| crate::pattern(r"(?:~|\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%|\b[A-Za-z]:)?(?:[/\\]+[\w.@+,()\x20-]*[\w@+)-])+").unwrap());
+    static UP: OnceLock<Regex> = OnceLock::new();
+    static HERE: OnceLock<Regex> = OnceLock::new();
+    let up = UP.get_or_init(|| crate::pattern(r#""[^"\n]*?((?:\.{1,2}[/\\])*\.\.(?:[/\\][^"\n;]*)?)"|'[^'\n]*?((?:\.{1,2}[/\\])*\.\.(?:[/\\][^'\n;]*)?)'|[@=<(\s]((?:\.{1,2}[/\\])*\.\.[/\\][^\s'"<>|;&,)]*)"#).unwrap());
+    let here = HERE.get_or_init(|| crate::pattern(r"(?i)(?:\$\{?PWD\}?|\$\(\s*pwd\s*\)|%CD%)[/\\]").unwrap());
     let user = crate::state::home().to_string_lossy().into_owned();
     // a program between double quotes, as PowerShell passes it on: `python -c "... 'Documents' ..."`
     static OUTER: OnceLock<Regex> = OnceLock::new();
@@ -103,6 +107,12 @@ pub fn outside(tool: &str, input: &Value, cwd: &str, root: Option<&Path>, state:
                     b.push(p.clone());
                 }
                 f.name(&p, "", true);
+            }
+        }
+        // `-F file=@../../Documents/a.pdf`, `D=../notes`, `<../a.txt`: a sign of the program stands before the name
+        for c in up.captures_iter(&here.replace_all(t, "./")).take(100) {
+            for b in &bases {
+                f.name(c.get(1).or(c.get(2)).or(c.get(3)).map_or("", |m| m.as_str()), b, true);
             }
         }
         for m in plain.find_iter(t).take(200) {

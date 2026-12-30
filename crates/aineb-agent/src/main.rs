@@ -15,6 +15,7 @@ mod copies;
 mod tools;
 mod cloud;
 mod doctor;
+mod drops;
 mod egress;
 mod export;
 mod feedback;
