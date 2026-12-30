@@ -340,7 +340,7 @@ matters. v0.1.4 does not check Cursor's own write and delete tools, and v0.1.3 a
 ## 💳 Plans
 
 Protecting your laptop is **free**, with no account. During the beta, everything else is free too; paid plans aren't on sale yet.
-When they start, every account first gets 7 days of Pro for free. After that you choose a plan or stay on Free. Nothing is charged by itself.
+When they start, every account first gets 30 days of Pro for free. After that you choose a plan or stay on Free. Nothing is charged by itself.
 
 | | Free | Pro (coming) | Power (later) |
 |---|---|---|---|

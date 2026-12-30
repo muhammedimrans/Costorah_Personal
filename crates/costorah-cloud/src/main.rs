@@ -12,7 +12,7 @@
 //!   COSTORAH_MAIL_FROM      From address of sign-up e-mails (default Costorah <no-reply@HOST>)
 //!   COSTORAH_PLANS          on: accounts are on Free, Pro or Power (needed only without Stripe, which switches it on too).
 //!                           Otherwise every account has every feature
-//!   COSTORAH_TRIAL_DAYS     free days of Pro for each account when the plans are on (default 7, 0 for none). Accounts from
+//!   COSTORAH_TRIAL_DAYS     free days of Pro for each account when the plans are on (default 30, 0 for none). Accounts from
 //!                           before get them from the first start with plans
 //!   COSTORAH_STRIPE_SECRET  Stripe secret key; without it nothing can be bought here
 //!   COSTORAH_STRIPE_WEBHOOK_SECRET, COSTORAH_STRIPE_PRICE_PRO, COSTORAH_STRIPE_PRICE_POWER

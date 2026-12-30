@@ -708,24 +708,24 @@ fn plans_state(mode: costorah_cloud::beta::Signup, db: &str, days: i64) -> T {
     T { app: router(st.clone()), st, mailer, cookie: None }
 }
 
-/// Seven free days of Pro, then Free, with one mail; nothing is taken from the laptops that are there.
+/// Thirty free days of Pro, then Free, with one mail; nothing is taken from the laptops that are there.
 #[tokio::test]
 async fn free_days_and_their_mails() {
-    use costorah_cloud::{beta::Signup, now, plans::mails};
+    use costorah_cloud::{beta::Signup, now, plans::{mails, TRIAL_DAYS}};
     const DAY: i64 = 86400;
-    let mut t = plans_state(Signup::Open, ":memory:", 7);
-    assert_eq!(t.get("/v1/signup/mode").await.1["trial_days"], 7);
+    let mut t = plans_state(Signup::Open, ":memory:", TRIAL_DAYS);
+    assert_eq!(t.get("/v1/signup/mode").await.1["trial_days"], 30);
     let mut a = soft();
     t.signup("ana@example.com", &mut a).await;
     let b = t.get("/v1/billing").await.1;
     assert_eq!((b["enabled"].as_bool(), b["plan"].as_str(), b["why"].as_str(), b["phone"].as_bool()), (Some(true), Some("pro"), Some("trial"), Some(true)));
     let left = b["until"].as_i64().unwrap() - now();
-    assert!((7 * DAY - 60..=7 * DAY).contains(&left), "{left}");
+    assert!((TRIAL_DAYS * DAY - 60..=TRIAL_DAYS * DAY).contains(&left), "{left}");
     let (k1, k2) = (SigningKey::from_bytes(&[31u8; 32]), SigningKey::from_bytes(&[32u8; 32]));
     t.enroll(&k1, "one").await;
     t.enroll(&k2, "two").await;
     // a new account is not told that its days began (its page says so), and nothing is sent before they end
-    assert_eq!(mails(&t.st, now()) + mails(&t.st, now() + 7 * DAY - 120), 0);
+    assert_eq!(mails(&t.st, now()) + mails(&t.st, now() + TRIAL_DAYS * DAY - 120), 0);
 
     // an account from before the plans: a mail when the days begin
     t.st.db().execute("INSERT INTO accounts (id, email, user_handle, created_at) VALUES ('acc_old', 'old@example.com', '', 1000)", []).unwrap();
@@ -733,13 +733,13 @@ async fn free_days_and_their_mails() {
     assert!(t.mailer.last_to("old@example.com").unwrap().contains("free of charge until"));
     assert_eq!(mails(&t.st, now()), 0, "once");
 
-    // seven days later
-    assert_eq!(mails(&t.st, now() + 7 * DAY), 2);
+    // thirty days later
+    assert_eq!(mails(&t.st, now() + TRIAL_DAYS * DAY), 2);
     for who in ["ana@example.com", "old@example.com"] {
         let m = t.mailer.last_to(who).unwrap();
-        assert!(m.contains("7 free days of Costorah Pro are over") && m.contains("Nothing was charged") && m.contains("keeps protecting"), "{m}");
+        assert!(m.contains("30 free days of Costorah Pro are over") && m.contains("Nothing was charged") && m.contains("keeps protecting"), "{m}");
     }
-    assert_eq!(mails(&t.st, now() + 8 * DAY), 0, "once");
+    assert_eq!(mails(&t.st, now() + (TRIAL_DAYS + 1) * DAY), 0, "once");
 }
 
 /// What an account can do when it has no free days (left).

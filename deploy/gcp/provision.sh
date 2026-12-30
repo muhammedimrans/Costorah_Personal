@@ -107,7 +107,7 @@ COSTORAH_CLOUD_LISTEN=127.0.0.1:8787
 COSTORAH_CLOUD_DB=$DATA/costorah-cloud.db
 COSTORAH_CLOUD_KEY=$DATA/costorah-cloud.key
 COSTORAH_SIGNUP=$SIGNUP
-# on: accounts get 7 free days of Pro and are then on Free, unless they have a plan. Off: everything is free for everybody.
+# on: accounts get 30 free days of Pro and are then on Free, unless they have a plan. Off: everything is free for everybody.
 COSTORAH_PLANS=off
 # stderr: sign-up codes go to the log (journalctl -u costorah-cloud). sudo costorah-mail-setup sets up real mail.
 COSTORAH_MAIL=stderr

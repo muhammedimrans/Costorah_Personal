@@ -168,7 +168,7 @@ A plan key works in two ways: as the invite code of a new account, and under **A
 account that exists (shown once the plans are on). Each account can use a key once.
 
 **To switch the plans on,** put `COSTORAH_PLANS=on` in `/etc/costorah/cloud.env` and restart the server. From that moment every
-account that exists has 7 free days of Pro, and every new one 7 days from its sign-up (`COSTORAH_TRIAL_DAYS` changes the
+account that exists has 30 free days of Pro, and every new one 30 days from its sign-up (`COSTORAH_TRIAL_DAYS` changes the
 number). After that it is on Free and gets an e-mail that says so. Before you do it:
 
 - Real mail must work (`sudo costorah-mail-setup`). Otherwise nobody hears about it, and the server's log says so.
