@@ -175,7 +175,7 @@ impl Finder<'_> {
         let home = crate::state::home();
         let home = home.canonicalize().map(crate::state::plain_path).unwrap_or(home);
         let own = p.strip_prefix(&home).map_or_else(|_| crate::papers::elsewhere(&format!("{}/x", p.to_string_lossy().trim_end_matches(['/', '\\'])), true), |r| r.components().next().is_some_and(|c| !c.as_os_str().to_string_lossy().starts_with('.')));
-        if !own || !self.worth(&p) || !self.seen.insert(p.to_string_lossy().into_owned()) {
+        if !own || !self.worth(&p) || !self.seen.insert(slashes(&p.to_string_lossy())) {
             return;
         }
         let (mut todo, mut n) = (vec![p], 0);
@@ -208,7 +208,7 @@ impl Finder<'_> {
     }
 
     fn take(&mut self, p: PathBuf) {
-        if self.out.len() < MOST && self.worth(&p) && self.seen.insert(format!("f\0{}", p.display())) && std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+        if self.out.len() < MOST && self.worth(&p) && self.seen.insert(format!("f\0{}", slashes(&p.to_string_lossy()))) && std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
             self.out.push(p);
         }
     }
