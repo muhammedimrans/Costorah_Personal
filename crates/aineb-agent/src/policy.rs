@@ -65,6 +65,15 @@ impl Assessment {
             self.raise(verdict, say(why));
         }
     }
+    /// What another look at the same call says about it, without its answer.
+    pub fn also(&mut self, b: &Assessment) {
+        self.effect_at_least(b.effect);
+        self.sensitive_read |= b.sensitive_read;
+        self.credential |= b.credential;
+        self.outbound |= b.outbound;
+        self.names_out |= b.names_out;
+        self.made_up_name |= b.made_up_name;
+    }
     pub fn effect_at_least(&mut self, e: Effect) {
         if rank(e) > rank(self.effect) {
             self.effect = e;
@@ -344,7 +353,7 @@ fn rules() -> &'static Rules {
             (re(r"\bTAR_OPTIONS=[^\s]|\bTAPE=\S*:|\btar\b[^\n;|&]*\s(?:-\w*f\s*|--file[=\s])[\w.@-]{2,}:\S"), "makes tar send files to another computer, or run something"),
             (re(r"\bdeno\s+run\b[^\n;|&]*\shttps?://|\buv\s+run\b[^\n;|&]*\shttps?://|\b(?:npx|bunx|pnpx|npm\s+exec|pnpm\s+dlx|yarn\s+dlx)\s+(?:-\S+\s+)*(?:github:|gist:|https?://|git\+)"), "runs a program straight from the internet"),
             (re(r"\bcrontab\s+-r\b"), "removes all scheduled jobs"),
-            (re(r"\bcrontab\s+(?:-u\s+\S+\s+)?(?:-(?:\s|$)|-e\b|[^-\s;|&])|(?:\|\s*|^)crontab\s*$|\blaunchctl\s+(?:load|bootstrap|enable)\b|\bsystemctl\s+(?:--\S+\s+)*(?:enable|link)\b|(?:^|[;&|(]\s*|\|\s*)at\s+(?:now|\d|-f|midnight|noon|tomorrow)"), "sets up a program that starts by itself later"),
+            (re(r"\bcrontab\s+(?:-u\s+\S+\s+)?(?:-(?:\s|$)|-e\b|[^-\s;|&])|(?:\|\s*|^)crontab\s*$|\blaunchctl\s+(?:load|bootstrap|enable)\b|\bsystemctl\s+(?:--\S+\s+)*(?:enable|link)\b|(?:^|[;&|(\n]\s*|\|\s*)at\s+(?:now|\d|-f|midnight|noon|tomorrow)"), "sets up a program that starts by itself later"),
             (re(r"(?i)\bgit\s+(?:-C\s+\S+\s+)?config\b[^\n;&|]*(?:core\.(?:hooksPath|sshCommand|pager|editor|fsmonitor)|alias\.\S+\s+['\x22]?!|gpg\.\S*program|credential\.\S*helper|(?:url\.\S+|remote\.\S+)\.(?:insteadOf|pushInsteadOf|proxy)|filter\.\S+\.|diff\.\S*(?:external|command|textconv))\s+\S|\bgit\s+-c\s+(?:core\.(?:hooksPath|sshCommand|fsmonitor|pager)|alias\.)"), "makes git run another program, now or later"),
         ],
         money: vec![
@@ -1005,6 +1014,24 @@ fn speaks(cmd: &str) -> Option<bool> {
         (false, true) => Some(false),
         _ => None,
     }
+}
+
+/// The command as its shell reads it (`plain.rs`), when that is another text. On Windows a "Bash" command can be one of
+/// either shell, and is then read both ways.
+pub fn as_the_shell_reads(tool: &str, input: &Value) -> Vec<String> {
+    let (cmd, windows) = match tool {
+        "Bash" | "PowerShell" => (s(input, "command"), cfg!(windows)),
+        _ => match shell_input(tool, input) {
+            Some(i) => (s(&i, "command"), cfg!(windows)),
+            None => return vec![],
+        },
+    };
+    if cmd.len() > LONGEST {
+        return vec![];
+    }
+    let power = tool == "PowerShell" || windows && speaks(&cmd) != Some(false);
+    let unix = tool != "PowerShell" && !(windows && speaks(&cmd) == Some(true));
+    [power.then(|| crate::plain::powershell(&cmd)), unix.then(|| crate::plain::unix(&cmd))].into_iter().flatten().flatten().collect()
 }
 
 fn by_name(tool: &str, input: &Value, cwd: &str) -> Option<ByName> {

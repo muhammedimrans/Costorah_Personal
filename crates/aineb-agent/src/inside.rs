@@ -36,6 +36,11 @@ pub fn without_marks(cmd: &str) -> String {
     r.replace_all(&once, "$1$2").into_owned()
 }
 
+/// The same, or the text as it is.
+fn plain_text(text: String) -> String {
+    crate::plain::powershell(&text).unwrap_or(text)
+}
+
 /// Commands handed to another shell as text: `cmd /c ...`, `powershell -Command ...`, `-EncodedCommand`, `bash -c '...'`,
 /// `Start-Process x -ArgumentList y`, `iex '...'`, `wsl ...`.
 pub fn inner_commands(cmd: &str) -> Vec<String> {
@@ -50,13 +55,13 @@ pub fn inner_commands(cmd: &str) -> Vec<String> {
             re(r"(?is)\bwsl(?:\.exe)?\s+(?:-(?:d|u)\s+\S+\s+)*(?:-e\s+|--exec\s+|--\s+)?([^-\s].*)$"),
         ]
     });
-    let mut out: Vec<String> = r.iter().flat_map(|r| r.captures_iter(cmd).map(|c| unquoted(&c[1]).to_string()).collect::<Vec<_>>()).collect();
+    let mut out: Vec<String> = r.iter().enumerate().flat_map(|(n, r)| r.captures_iter(cmd).map(|c| unquoted(&c[1]).to_string()).map(|t| if matches!(n, 1 | 4) { plain_text(t) } else { t }).collect::<Vec<_>>()).collect();
     static S: OnceLock<Regex> = OnceLock::new();
     let s = S.get_or_init(|| re(r"(?i)\b(?:start-process|saps|start)\s+(?:-filepath\s+)?(\S+)\s+(?:-\w+\s+)*?(?:-(?:argumentlist|args)\s+)?([^;\n]+)"));
     out.extend(s.captures_iter(cmd).map(|c| format!("{} {}", unquoted(&c[1]), c[2].replace(['"', '\'', ','], " "))));
     static E: OnceLock<Regex> = OnceLock::new();
     let e = E.get_or_init(|| re(r"(?i)\s[-/](?:e|ec|en|enc|enco|encod|encode|encoded\w*)\s+['\x22]?([a-z0-9+/=]{16,})"));
-    out.extend(e.captures_iter(cmd).filter_map(|c| decode_utf16(&c[1])));
+    out.extend(e.captures_iter(cmd).filter_map(|c| decode_utf16(&c[1])).map(plain_text));
     out.retain(|x| !x.trim().is_empty() && x.trim() != cmd.trim());
     out
 }
@@ -512,7 +517,7 @@ fn read(path: &Path, kind: Option<Kind>) -> Option<Script> {
         Some(if ["python", "node", "ruby", "perl", "php", "deno", "bun"].iter().any(|i| first.contains(i)) { Kind::Code } else { Kind::Unix })
     })?;
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let text = if kind == Kind::Windows { with_own_folder(&without_comments(kind, &text), &dir) } else { without_comments(kind, &text) };
+    let text = if kind == Kind::Windows { with_own_folder(&plain_text(without_comments(kind, &text)), &dir) } else { without_comments(kind, &text) };
     Some(Script { name, kind, text, dir })
 }
 
