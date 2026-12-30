@@ -949,6 +949,7 @@ mod tests {
 
     /// The person's browser reads what the laptop encrypted; the server, a browser nobody signed for and one that signed out do not.
     #[test]
+    #[cfg(unix)]
     fn only_the_persons_browsers_can_read() {
         use aineb_core::passkey::TestPasskey;
         use aineb_core::sealed::{open, reader_challenge, Reader, TestReader};

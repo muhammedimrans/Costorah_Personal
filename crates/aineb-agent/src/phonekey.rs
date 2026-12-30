@@ -87,6 +87,7 @@ impl PhoneKey {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub fn open(&self, place: &[u8], text: &str) -> Option<String> {
         sealed::open(&self.bytes()?, place, text)
     }
