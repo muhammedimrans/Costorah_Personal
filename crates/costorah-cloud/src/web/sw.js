@@ -24,7 +24,11 @@ self.addEventListener("push", (e) => {
             tag = "costorah-undo"; url = "/#/undo"; stay = false;
           } else {
             const m = await fetch("/v1/me", { credentials: "same-origin" });
-            if (m.ok && ((await m.json()).passkeys || []).some((k) => k.waits_until)) {
+            const keys = m.ok ? (await m.json()).passkeys || [] : [];
+            if (keys.some((k) => k.leaves_at)) {
+              title = "Costorah: a passkey is being removed"; body = "Was it you? Open to check, or to keep it.";
+              tag = "costorah-passkey"; url = "/#/overview";
+            } else if (keys.some((k) => k.waits_until)) {
               title = "Costorah: a passkey was added"; body = "Someone signed in with a code by e-mail and added it. Was it you? Open to check.";
               tag = "costorah-passkey"; url = "/#/overview";
             }

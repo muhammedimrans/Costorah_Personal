@@ -92,6 +92,18 @@ fn unused(c: &Connection, account: &str, code: &str) -> R<Option<Vec<u8>>> {
     Ok(found.map(|_| h))
 }
 
+/// Use up a code to remove a passkey at once. Codes from the last 24 hours do not count: whoever just made them could
+/// otherwise go around the 24 hours that the owner has to stop a removal.
+pub(crate) fn use_old_code(c: &Connection, account: &str, code: &str) -> R<()> {
+    let h = unused(c, account, code)?.ok_or_else(|| bad("that recovery code is wrong or used up"))?;
+    let made: i64 = c.query_row("SELECT created_at FROM recovery_codes WHERE account_id=?1 AND code_hash=?2", params![account, h], |r| r.get(0)).map_err(internal)?;
+    if made > now() - LEAVE_SECS {
+        return Err(bad("your recovery codes were made less than 24 hours ago, so they cannot remove a passkey at once yet"));
+    }
+    c.execute("UPDATE recovery_codes SET used_at=?3 WHERE account_id=?1 AND code_hash=?2", params![account, h, now()]).map_err(internal)?;
+    Ok(())
+}
+
 pub(crate) async fn status(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
     let c = st.db();
@@ -100,7 +112,7 @@ pub(crate) async fn status(State(st): St, headers: HeaderMap) -> R<Json<Value>> 
 
 /// New codes need a fresh sign-in: with a session alone (a browser left open) someone could make codes of their own.
 pub(crate) async fn regenerate(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
-    let account = fresh_session_write(&st, &headers, "making new recovery codes")?;
+    let account = owner_session_write(&st, &headers, "making new recovery codes")?;
     let (codes, email) = {
         let c = st.db();
         let codes = new_codes(&c, &account)?;

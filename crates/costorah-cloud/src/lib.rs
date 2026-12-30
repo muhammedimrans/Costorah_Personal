@@ -21,7 +21,8 @@
 //! | GET  | /v1/me | web session | account, passkeys, devices |
 //! | POST | /v1/passkeys/start, /v1/passkeys/finish | web session | add another passkey |
 //! | POST | /v1/passkeys/{id}/confirm | web session (signed in in the last 10 minutes) | a passkey added with a code by e-mail counts fully at once |
-//! | DELETE | /v1/passkeys/{id} | web session (signed in in the last 10 minutes) | remove a passkey, never the last one; signs out other browsers |
+//! | DELETE | /v1/passkeys/{id} | web session (signed in in the last 10 minutes) | remove a passkey, in 24 hours, or at once with `{recovery_code}`; never the last one; signs out other browsers |
+//! | POST | /v1/passkeys/{id}/keep | web session (signed in in the last 10 minutes) | stop its removal |
 //! | POST | /v1/sessions/end | web session (signed in in the last 10 minutes) | sign out every other browser |
 //! | GET  | /v1/devices | web session | |
 //! | PATCH | /v1/devices/{id} | web session | rename |
@@ -501,8 +502,18 @@ fn passkey_session(st: &AppState, headers: &HeaderMap, what: &str, max_age: i64)
         c.query_row("SELECT account_id, created_at, by_mail FROM sessions WHERE token_hash=?1 AND expires_at>?2", params![h, now()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(internal)?;
     let (account, created, by_mail) = row.ok_or_else(unauth)?;
     // a code by e-mail is never enough here, however new
-    if by_mail != maillogin::BY_PASSKEY || created < now() - max_age {
+    if !matches!(by_mail, maillogin::BY_PASSKEY | maillogin::BY_MAILED_PASSKEY) || created < now() - max_age {
         return Err(ApiError(StatusCode::FORBIDDEN, format!("{FRESH_FIRST}{what}")));
+    }
+    Ok(account)
+}
+
+/// What could lock the owner out (removing passkeys, new recovery codes, deleting the account, the way of signing in) asks for
+/// more than a fresh sign-in: a passkey that a code by e-mail added cannot do it until the owner confirmed it, however old it is.
+fn owner_session_write(st: &AppState, headers: &HeaderMap, what: &str) -> R<String> {
+    let account = fresh_session_write(st, headers, what)?;
+    if maillogin::session_kind(st, headers)? != maillogin::BY_PASSKEY {
+        return Err(ApiError(StatusCode::FORBIDDEN, format!("This passkey was added with a code by e-mail. Before {what}, confirm it with a passkey you had before, or get back in with a recovery code (sign out, then \"Lost your passkey?\").")));
     }
     Ok(account)
 }
@@ -528,9 +539,14 @@ fn may_add_passkey(st: &AppState, headers: &HeaderMap) -> R<(String, Adding)> {
     if no_passkey_yet(st, &account)? {
         return Ok((account, Adding::First));
     }
-    if maillogin::session_kind(st, headers)? != maillogin::BY_PASSKEY {
-        maillogin::may_add(st, headers, &account)?;
-        return Ok((account, Adding::WithMail));
+    match maillogin::session_kind(st, headers)? {
+        maillogin::BY_PASSKEY => {}
+        // it hands on no more than it has
+        maillogin::BY_MAILED_PASSKEY => return Ok((fresh_session_write(st, headers, "adding another one")?, Adding::WithMail)),
+        _ => {
+            maillogin::may_add(st, headers, &account)?;
+            return Ok((account, Adding::WithMail));
+        }
     }
     Ok((fresh_session_write(st, headers, "adding another one")?, Adding::WithPasskey))
 }
@@ -540,7 +556,7 @@ fn start_session(st: &AppState, c: &Connection, account: &str) -> R<HeaderValue>
 }
 
 fn start_session_with(st: &AppState, c: &Connection, account: &str, by_mail: i64) -> R<HeaderValue> {
-    let secs = if by_mail != maillogin::BY_PASSKEY { maillogin::SESSION_SECS } else { SESSION_SECS };
+    let secs = if matches!(by_mail, maillogin::BY_CODE | maillogin::BY_WAITING_PASSKEY) { maillogin::SESSION_SECS } else { SESSION_SECS };
     let tok = b64(&rand_bytes::<32>());
     let h = sha(&[b"costorah-session", tok.as_bytes()]);
     c.execute("INSERT INTO sessions (token_hash, account_id, created_at, expires_at, by_mail) VALUES (?1, ?2, ?3, ?4, ?5)", params![h, account, now(), now() + secs, by_mail]).map_err(internal)?;
@@ -824,6 +840,7 @@ fn finish_assertion(st: &AppState, c: &Connection, account: &str, state: &Passke
 
 async fn login_finish(State(st): St, headers: HeaderMap, Json(r): Json<AuthFinish>) -> R<Response> {
     let c = st.db();
+    db::sweep(&c, now());
     let cer = take_ceremony(&c, &r.ceremony, "login")?;
     let account = cer.account.ok_or_else(|| internal("login ceremony without account"))?;
     let auth: PasskeyAuthentication = serde_json::from_str(&cer.state).map_err(internal)?;
@@ -832,8 +849,10 @@ async fn login_finish(State(st): St, headers: HeaderMap, Json(r): Json<AuthFinis
     if let Some(tok) = cookie_value(&headers, st.cookie_name()) {
         c.execute("DELETE FROM sessions WHERE token_hash=?1 AND account_id=?2", params![sha(&[b"costorah-session", tok.as_bytes()]), account]).map_err(internal)?;
     }
-    let waits = maillogin::waits(&c, &r.credential)?;
-    let cookie = start_session_with(&st, &c, &account, if waits { maillogin::BY_WAITING_PASSKEY } else { maillogin::BY_PASSKEY })?;
+    let id: &[u8] = r.credential.raw_id.as_ref();
+    let cookie = start_session_with(&st, &c, &account, maillogin::kind_of(&c, id)?)?;
+    // when this passkey is removed, the browsers it signed in go with it
+    c.execute("UPDATE sessions SET cred_id=?1 WHERE rowid=last_insert_rowid()", [id]).map_err(internal)?;
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": cer.email }))).into_response())
 }
 
@@ -873,7 +892,7 @@ async fn account_delete(State(st): St, headers: HeaderMap, Json(r): Json<DeleteA
     // without a passkey there is none to ask for
     let mut account = session_write(&st, &headers)?;
     if !no_passkey_yet(&st, &account)? {
-        account = fresh_session_write(&st, &headers, "deleting your account")?;
+        account = owner_session_write(&st, &headers, "deleting your account")?;
     }
     let (email, sub): (String, Option<String>) =
         st.db().query_row("SELECT email, stripe_sub FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
@@ -928,8 +947,8 @@ async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let (email, mail_login): (String, bool) = c.query_row("SELECT email, mail_login FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
     let tok = cookie_value(&headers, st.cookie_name()).unwrap_or_default();
     let (kind, since): (i64, i64) = c.query_row("SELECT by_mail, created_at FROM sessions WHERE token_hash=?1", [sha(&[b"costorah-session", tok.as_bytes()])], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
-    let (by_mail, new_key, code_fresh) = (kind != maillogin::BY_PASSKEY, kind == maillogin::BY_WAITING_PASSKEY, kind == maillogin::BY_CODE && since >= now() - FRESH_AUTH_SECS);
-    let mut q = c.prepare("SELECT cred_id, name, created_at, last_used, transports, wait_until FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let (by_mail, new_key, code_fresh) = (matches!(kind, maillogin::BY_CODE | maillogin::BY_WAITING_PASSKEY), kind == maillogin::BY_WAITING_PASSKEY, kind == maillogin::BY_CODE && since >= now() - FRESH_AUTH_SECS);
+    let mut q = c.prepare("SELECT cred_id, name, created_at, last_used, transports, wait_until, mailed, leaves_at FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
     let approvers = phone::approver_keys(&c, &account)?;
     let passkeys = q
         .query_map([&account], |r| {
@@ -939,13 +958,14 @@ async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
             Ok(json!({ "name": r.get::<_, String>(1)?, "created_at": r.get::<_, i64>(2)?, "last_used": r.get::<_, Option<i64>>(3)?,
                 "cred_id": id, "can_approve": k.is_some(), "fingerprint": k.map(|k| k.fingerprint()), "alg": k.map(|k| k.alg.clone()),
                 "key": k.map(|k| k.key.clone()), "transports": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(Value::Null),
-                "waits_until": Some(r.get::<_, i64>(5)?).filter(|w| *w > now()) }))
+                "waits_until": Some(r.get::<_, i64>(5)?).filter(|w| *w > now()),
+                "added_by_mail": r.get::<_, bool>(6)?, "leaves_at": Some(r.get::<_, i64>(7)?).filter(|w| *w > 0) }))
         })
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
     let sessions: i64 = c.query_row("SELECT COUNT(*) FROM sessions WHERE account_id=?1 AND expires_at>?2", params![account, now()], |r| r.get(0)).map_err(internal)?;
-    Ok(Json(json!({ "email": email, "account": account, "sessions": sessions, "by_mail": by_mail, "new_passkey": new_key, "code_fresh": code_fresh, "email_login": mail_login, "rp_id": st.cfg.origin.host_str().unwrap_or(""), "passkeys": passkeys, "devices": devices_json(&c, &account)? })))
+    Ok(Json(json!({ "email": email, "account": account, "sessions": sessions, "by_mail": by_mail, "new_passkey": new_key, "owner": kind == maillogin::BY_PASSKEY, "code_fresh": code_fresh, "email_login": mail_login, "rp_id": st.cfg.origin.host_str().unwrap_or(""), "passkeys": passkeys, "devices": devices_json(&c, &account)? })))
 }
 
 async fn passkey_add_start(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
@@ -1010,33 +1030,75 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
     Ok(res)
 }
 
-/// Take a passkey away. It no longer signs in, and laptops stop accepting its approvals with the next signed policy.
-/// Every other browser is signed out too, because one of them may have signed in with it.
-async fn passkey_remove(State(st): St, headers: HeaderMap, Path(id): Path<String>) -> R<Json<Value>> {
-    let account = fresh_session_write(&st, &headers, "removing a passkey")?;
+/// So long a removed passkey can still sign in and stop its removal.
+pub const LEAVE_SECS: i64 = 86400;
+
+#[derive(Deserialize, Default)]
+struct RemoveReq {
+    #[serde(default)]
+    recovery_code: Option<String>,
+}
+
+/// Take a passkey away. It approves nothing from now on, but for 24 hours it still signs in and can stop this: whoever got
+/// into the account cannot lock the owner out in one step. At once goes a passkey that a code by e-mail added and nobody
+/// confirmed, and any other one with a recovery code that is older than a day (a lost or stolen device).
+/// Every other browser is signed out, because one of them may have signed in with it.
+async fn passkey_remove(State(st): St, headers: HeaderMap, Path(id): Path<String>, body: axum::body::Bytes) -> R<Json<Value>> {
+    let account = owner_session_write(&st, &headers, "removing a passkey")?;
+    let r: RemoveReq = if body.is_empty() { RemoveReq::default() } else { serde_json::from_slice(&body).map_err(|_| bad("that is not a request this page sends"))? };
     let cred = unb64(&id).ok_or_else(|| bad("no such passkey"))?;
-    let c = st.db();
-    let name: Option<String> = c.query_row("SELECT name FROM passkeys WHERE cred_id=?1 AND account_id=?2", params![cred, account], |r| r.get(0)).optional().map_err(internal)?;
-    let name = name.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such passkey".into()))?;
-    // in one step, so two requests at once cannot remove the last two
-    let n = c
-        .execute("DELETE FROM passkeys WHERE cred_id=?1 AND account_id=?2 AND (wait_until>?3 OR EXISTS (SELECT 1 FROM passkeys o WHERE o.account_id=?2 AND o.cred_id<>?1 AND o.wait_until<=?3))", params![cred, account, now()])
-        .map_err(internal)?;
-    if n == 0 {
-        return Err(bad("this is your only passkey that counts fully; add another one first, or confirm the new one"));
+    let mut c = st.db();
+    let tx = c.transaction().map_err(internal)?;
+    let row: Option<(String, bool, i64)> = tx.query_row("SELECT name, mailed, leaves_at FROM passkeys WHERE cred_id=?1 AND account_id=?2", params![cred, account], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(internal)?;
+    let (name, mailed, leaves) = row.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such passkey".into()))?;
+    let another: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM passkeys WHERE account_id=?1 AND cred_id<>?2 AND mailed=0 AND leaves_at=0)", params![account, cred], |r| r.get(0)).map_err(internal)?;
+    if !mailed && !another {
+        return Err(bad("this is the only passkey that can manage your account; add or confirm another one first"));
     }
-    let ended = end_other_sessions(&st, &c, &headers, &account)?;
-    c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
-    let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
+    let code = r.recovery_code.as_deref().filter(|c| !c.trim().is_empty());
+    if let Some(code) = code.filter(|_| !mailed) {
+        recovery::use_old_code(&tx, &account, code)?;
+    }
+    let now_gone = mailed || code.is_some();
+    let leaves_at = if leaves > 0 { leaves } else { now() + LEAVE_SECS };
+    if now_gone {
+        tx.execute("DELETE FROM passkeys WHERE cred_id=?1 AND account_id=?2", params![cred, account]).map_err(internal)?;
+    } else {
+        tx.execute("UPDATE passkeys SET leaves_at=?3 WHERE cred_id=?1 AND account_id=?2", params![cred, account, leaves_at]).map_err(internal)?;
+    }
+    let ended = end_other_sessions(&st, &tx, &headers, &account)?;
+    tx.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
+    let email = email_of(&tx, &account)?;
+    tx.commit().map_err(internal)?;
     drop(c);
     st.bump();
-    let body = format!(
-        "The passkey \"{name}\" was just removed from your Costorah account. It no longer signs in or approves anything, and every other browser was signed out.\n\nIf this was not you, someone else can sign in to your account: recover it with one of your recovery codes, which removes their passkeys, and turn the kill switch on."
-    );
-    if let Err(e) = st.mailer.send(&st.cfg.mail_from, &email, "A passkey was removed from your Costorah account", &body) {
-        eprintln!("costorah-cloud: could not send the removed-passkey notice: {e}");
+    let body = if now_gone {
+        format!("The passkey \"{name}\" was just removed from your Costorah account. It no longer signs in or approves anything, and every other browser was signed out.\n\nIf this was not you, someone else can sign in to your account: recover it with one of your recovery codes, which removes their passkeys, and turn the kill switch on.")
+    } else {
+        format!("The passkey \"{name}\" is being removed from your Costorah account. It approves nothing any more, and every other browser was signed out. In 24 hours it is gone.\n\nIf this was not you, sign in on {} with \"{name}\" now and choose Keep. Then remove passkeys you do not know, and turn the kill switch on.", st.origin_str())
+    };
+    notice(&st, &email, if now_gone { "A passkey was removed from your Costorah account" } else { "A passkey is being removed from your Costorah account" }, &body);
+    if !now_gone {
+        phone::notify_phones(st.clone(), account);
     }
-    Ok(Json(json!({ "ok": true, "signed_out": ended })))
+    Ok(Json(json!({ "ok": true, "signed_out": ended, "leaves_at": (!now_gone).then_some(leaves_at) })))
+}
+
+/// Stop the removal of a passkey.
+async fn passkey_keep(State(st): St, headers: HeaderMap, Path(id): Path<String>, Json(_r): Json<Value>) -> R<Json<Value>> {
+    let account = owner_session_write(&st, &headers, "keeping a passkey")?;
+    let cred = unb64(&id).ok_or_else(|| bad("no such passkey"))?;
+    let c = st.db();
+    if c.execute("UPDATE passkeys SET leaves_at=0 WHERE cred_id=?1 AND account_id=?2 AND leaves_at>0", params![cred, account]).map_err(internal)? == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "this passkey is not being removed".into()));
+    }
+    c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
+    let name: String = c.query_row("SELECT name FROM passkeys WHERE cred_id=?1", [&cred], |r| r.get(0)).map_err(internal)?;
+    let email = email_of(&c, &account)?;
+    drop(c);
+    st.bump();
+    notice(&st, &email, "A passkey of your Costorah account stays", &format!("The removal of the passkey \"{name}\" was stopped. It approves again.\n\nIf this was not you, sign in with your own passkey and remove it at once with a recovery code."));
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// End every session of the account but the one that asks. Returns how many.
@@ -1540,6 +1602,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/v1/passkeys/start", post(passkey_add_start))
         .route("/v1/passkeys/finish", post(passkey_add_finish))
         .route("/v1/passkeys/{id}/confirm", post(maillogin::confirm))
+        .route("/v1/passkeys/{id}/keep", post(passkey_keep))
         .route("/v1/passkeys/{id}", axum::routing::delete(passkey_remove))
         .route("/v1/sessions/end", post(sessions_end))
         .route("/v1/devices", get(devices))

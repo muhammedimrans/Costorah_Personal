@@ -10,8 +10,9 @@
 //! In the first 10 minutes such a session may also add a passkey, for a new computer or phone while the old one is not at
 //! hand. That passkey signs in at once, but for 24 hours it opens no more than the code did, and it approves nothing: so a
 //! stranger in the mailbox gets nothing at once, and the owner is told by e-mail, on the phone and on the page. The
-//! owner ends the wait with a passkey that counts (`confirm`), or removes the new one. After that, laptops still ask the
-//! person there before they take its approvals.
+//! owner ends the wait with a passkey that counts (`confirm`), or removes the new one. Laptops still ask the person there
+//! before they take its approvals. **It can never lock the owner out:** until it is confirmed, it removes no passkey, makes no
+//! recovery codes, deletes no account and does not change how the owner signs in, also after the 24 hours.
 //!
 //! The code is the only proof here, so it has 8 digits: with 5 tries for a code and 20 codes a day for an address,
 //! guessing succeeds about once in a million days.
@@ -38,6 +39,8 @@ pub const BY_PASSKEY: i64 = 0;
 pub const BY_CODE: i64 = 1;
 /// with a passkey that still waits
 pub const BY_WAITING_PASSKEY: i64 = 2;
+/// with a passkey that a code by e-mail added, after its wait, and that the owner has not confirmed
+pub const BY_MAILED_PASSKEY: i64 = 3;
 
 pub(crate) fn session_kind(st: &AppState, headers: &HeaderMap) -> R<i64> {
     let tok = cookie_value(headers, st.cookie_name()).ok_or_else(unauth)?;
@@ -72,31 +75,35 @@ pub(crate) fn may_add(st: &AppState, headers: &HeaderMap, account: &str) -> R<()
 /// The passkey that was just stored waits. Returns until when.
 pub(crate) fn let_wait(c: &Connection, cred: &[u8]) -> R<i64> {
     let until = now() + WAIT_SECS;
-    c.execute("UPDATE passkeys SET wait_until=?1 WHERE cred_id=?2", params![until, cred]).map_err(internal)?;
+    c.execute("UPDATE passkeys SET wait_until=?1, mailed=1 WHERE cred_id=?2", params![until, cred]).map_err(internal)?;
     Ok(until)
 }
 
-/// Does the passkey that made this signature still wait?
-pub(crate) fn waits(c: &Connection, cred: &PublicKeyCredential) -> R<bool> {
-    let id: &[u8] = cred.raw_id.as_ref();
-    Ok(c.query_row("SELECT wait_until>?2 FROM passkeys WHERE cred_id=?1", params![id, now()], |r| r.get(0)).optional().map_err(internal)?.unwrap_or(true))
+/// What a sign-in with this passkey opens.
+pub(crate) fn kind_of(c: &Connection, cred: &[u8]) -> R<i64> {
+    let row: Option<(i64, bool)> = c.query_row("SELECT wait_until, mailed FROM passkeys WHERE cred_id=?1", [cred], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
+    Ok(match row.ok_or_else(unauth)? {
+        (w, _) if w > now() => BY_WAITING_PASSKEY,
+        (_, true) => BY_MAILED_PASSKEY,
+        _ => BY_PASSKEY,
+    })
 }
 
 pub(crate) fn added_notice(st: &AppState, name: &str) -> String {
     format!(
-        "A passkey named \"{name}\" was just added to your Costorah account, after a sign-in with a code by e-mail.\n\nIt signs in now. For 24 hours it opens no more than such a code does: no approvals, no changes to rules or laptops. You can end the wait on {} under Account and plan, with a passkey you had before. Your laptops ask you once more before they take its approvals (aineb-agent approvers).\n\nIf this was not you, somebody can read your e-mail. Sign in with your own passkey, remove \"{name}\", switch off signing in by e-mail, and change the password of your mailbox.",
+        "A passkey named \"{name}\" was just added to your Costorah account, after a sign-in with a code by e-mail.\n\nIt signs in now. For 24 hours it opens no more than such a code does: no approvals, no changes to rules or laptops. After that it still cannot remove your other passkeys, make recovery codes or delete your account, until you confirm it on {} with a passkey you had before. Your laptops ask you once more before they take its approvals (aineb-agent approvers).\n\nIf this was not you, somebody can read your e-mail. Sign in with your own passkey, remove \"{name}\", switch off signing in by e-mail, and change the password of your mailbox.",
         st.origin_str()
     )
 }
 
 /// The owner, signed in with a passkey that counts, says that a waiting one is theirs.
 pub(crate) async fn confirm(State(st): St, headers: HeaderMap, Path(id): Path<String>, Json(_r): Json<Value>) -> R<Json<Value>> {
-    let account = fresh_session_write(&st, &headers, "confirming a passkey")?;
+    let account = owner_session_write(&st, &headers, "confirming a passkey")?;
     let cred = unb64(&id).ok_or_else(|| bad("no such passkey"))?;
     let c = st.db();
-    let n = c.execute("UPDATE passkeys SET wait_until=0 WHERE cred_id=?1 AND account_id=?2 AND wait_until>0", params![cred, account]).map_err(internal)?;
+    let n = c.execute("UPDATE passkeys SET wait_until=0, mailed=0 WHERE cred_id=?1 AND account_id=?2 AND mailed=1", params![cred, account]).map_err(internal)?;
     if n == 0 {
-        return Err(ApiError(StatusCode::NOT_FOUND, "no passkey of yours with this name waits".into()));
+        return Err(ApiError(StatusCode::NOT_FOUND, "this passkey needs no confirming".into()));
     }
     c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
     let email = email_of(&c, &account)?;
@@ -191,13 +198,13 @@ struct SwitchReq {
 }
 
 async fn switch(State(st): St, headers: HeaderMap, Json(r): Json<SwitchReq>) -> R<Json<Value>> {
-    let account = fresh_session_write(&st, &headers, "changing how you sign in")?;
+    let account = owner_session_write(&st, &headers, "changing how you sign in")?;
     let c = st.db();
     c.execute("UPDATE accounts SET mail_login=?1 WHERE id=?2", params![r.on, account]).map_err(internal)?;
     if !r.on {
         c.execute("DELETE FROM sessions WHERE account_id=?1 AND by_mail<>0", [&account]).map_err(internal)?;
         // and with it the passkeys that such a code added and nobody has confirmed
-        c.execute("DELETE FROM passkeys WHERE account_id=?1 AND wait_until>?2", params![account, now()]).map_err(internal)?;
+        c.execute("DELETE FROM passkeys WHERE account_id=?1 AND mailed=1", [&account]).map_err(internal)?;
     }
     Ok(Json(json!({ "ok": true, "on": r.on })))
 }

@@ -288,7 +288,9 @@ function renderPasskeys(list) {
   pk.replaceChildren();
   for (const p of list) {
     let sub = "added " + new Date(p.created_at * 1000).toLocaleDateString();
-    if (p.waits_until) sub += " with a code by e-mail · counts fully from " + when(p.waits_until);
+    if (p.leaves_at) sub += " · being removed, gone " + when(p.leaves_at) + " · approves nothing";
+    else if (p.waits_until) sub += " with a code by e-mail · counts fully from " + when(p.waits_until);
+    else if (p.added_by_mail) sub += " with a code by e-mail · not confirmed: cannot remove passkeys or delete the account";
     else if (!p.can_approve) sub += " · signs in only, cannot approve";
     // each laptop trusts the passkeys there were when it was connected; a later one waits for the person there
     else if (list.length > 1) sub += " · approves on laptops that trust it (aineb-agent approvers)";
@@ -297,9 +299,10 @@ function renderPasskeys(list) {
       el("span", { class: "sub", text: sub }),
       p.fingerprint ? el("span", { class: "sub mono", text: "fingerprint " + p.fingerprint }) : null);
     // the last one cannot be removed: nobody could sign in any more
-    const yes = p.waits_until && !me.by_mail ? el("button", { type: "button", class: "btn btn-plain", text: "Confirm", "aria-label": "Confirm " + p.name, onclick: () => confirmPasskey(p) }) : null;
-    const rm = list.length > 1 ? el("button", { type: "button", class: "btn btn-quiet danger", text: "Remove", "aria-label": "Remove " + p.name, onclick: () => removePasskey(p) }) : null;
-    pk.append(el("li", {}, txt, rm || yes ? el("div", { class: "acts" }, yes, rm) : null));
+    const keep = p.leaves_at && me.owner ? el("button", { type: "button", class: "btn btn-plain", text: "Keep", "aria-label": "Keep " + p.name, onclick: () => keepPasskey(p) }) : null;
+    const yes = p.added_by_mail && me.owner ? el("button", { type: "button", class: "btn btn-plain", text: "Confirm", "aria-label": "Confirm " + p.name, onclick: () => confirmPasskey(p) }) : null;
+    const rm = list.length > 1 ? el("button", { type: "button", class: "btn btn-quiet danger", text: p.leaves_at ? "Remove now" : "Remove", "aria-label": (p.leaves_at ? "Remove now: " : "Remove ") + p.name, onclick: () => removePasskey(p) }) : null;
+    pk.append(el("li", {}, txt, rm || yes || keep ? el("div", { class: "acts" }, keep, yes, rm) : null));
   }
 }
 
@@ -309,13 +312,27 @@ function when(t) {
 
 // The owner's own browser tells about a passkey that a code by e-mail added: theirs, or a stranger's in the mailbox?
 function renderWaiting(me) {
-  const list = me.by_mail ? [] : me.passkeys.filter((p) => p.waits_until);
+  const leaving = me.passkeys.filter((p) => p.leaves_at);
+  $("leaving-keys").hidden = !leaving.length;
+  $("leaving-keys-list").replaceChildren(...leaving.map((p) => el("li", {},
+    el("span", { class: "txt" }, el("span", { class: "name", text: p.name }), el("span", { class: "sub", text: "gone " + when(p.leaves_at) })),
+    me.owner ? el("div", { class: "acts" }, el("button", { type: "button", class: "btn btn-go", text: "Keep it", "aria-label": "Keep " + p.name, onclick: () => keepPasskey(p) })) : null)));
+  const list = me.owner ? me.passkeys.filter((p) => p.added_by_mail) : [];
   $("new-keys").hidden = !list.length;
   $("new-keys-list").replaceChildren(...list.map((p) => el("li", {},
-    el("span", { class: "txt" }, el("span", { class: "name", text: p.name }), el("span", { class: "sub", text: "counts fully from " + when(p.waits_until) })),
+    el("span", { class: "txt" }, el("span", { class: "name", text: p.name }), el("span", { class: "sub", text: p.waits_until ? "opens rules, laptops and approvals from " + when(p.waits_until) : "opens rules, laptops and approvals" })),
     el("div", { class: "acts" },
       el("button", { type: "button", class: "btn btn-go", text: "It is mine", "aria-label": p.name + " is mine", onclick: () => confirmPasskey(p) }),
       el("button", { type: "button", class: "btn btn-quiet danger", text: "Not mine, remove", "aria-label": p.name + " is not mine, remove it", onclick: () => removePasskey(p) })))));
+}
+
+async function keepPasskey(p) {
+  say("");
+  try {
+    await api("POST", "/v1/passkeys/" + encodeURIComponent(p.cred_id) + "/keep", {});
+    await refresh();
+    say(p.name + " stays. If you did not start its removal, look for passkeys you do not know and remove them.");
+  } catch (e) { say(e.message, true); }
 }
 
 async function confirmPasskey(p) {
@@ -675,11 +692,18 @@ async function answerDevice(approve) {
 
 async function removePasskey(p) {
   say("");
-  if (!confirm("Remove " + p.name + "? It can no longer sign in or approve anything, and your other browsers are signed out.")) return;
+  let body = {};
+  if (p.leaves_at) {
+    const code = prompt("Remove " + p.name + " now, without waiting? Type one of your recovery codes. It is used up.");
+    if (!code) return;
+    body = { recovery_code: code };
+  } else if (!confirm(p.added_by_mail
+    ? "Remove " + p.name + " now? It can no longer sign in, and your other browsers are signed out."
+    : "Remove " + p.name + "? It approves nothing from now on, and your other browsers are signed out. For 24 hours it can still sign in and stop this, in case somebody else is doing it.\n\nIs the device lost or stolen? Choose OK, then \"Remove now\" with a recovery code.")) return;
   try {
-    await api("DELETE", "/v1/passkeys/" + encodeURIComponent(p.cred_id));
+    const r = await api("DELETE", "/v1/passkeys/" + encodeURIComponent(p.cred_id), body);
     await refresh();
-    say("Passkey removed. Your other browsers were signed out.");
+    say(r.leaves_at ? "It is gone " + when(r.leaves_at) + ". Until then it approves nothing and can stop its removal." : "Passkey removed. Your other browsers were signed out.");
   } catch (e) { say(e.message, true); }
 }
 
