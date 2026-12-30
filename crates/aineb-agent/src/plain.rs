@@ -137,10 +137,10 @@ pub fn unix(text: &str) -> Option<String> {
     (out != text).then_some(out)
 }
 
-/// What a shell gets to run as a text: `bash <<END ... END`.
+/// What a shell gets to run as a text: `bash <<END ... END`, `eval "$(cat <<END ... END)"`.
 pub fn for_a_shell(text: &str) -> Vec<String> {
     static R: OnceLock<Regex> = OnceLock::new();
-    let r = R.get_or_init(|| crate::pattern(r#"(?m)\b(?:ba|z|da|k)?sh\b[^\n<]*<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.!-]+))[^\n]*\n"#).unwrap());
+    let r = R.get_or_init(|| crate::pattern(r#"(?m)(?:\b(?:ba|z|da|k)?sh\b[^\n<]*|(?:^|[\s;|&(])(?:eval|source|\.|(?:ba|z|da|k)?sh)\s[^\n]*)<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.!-]+))[^\n]*\n"#).unwrap());
     r.captures_iter(text)
         .take(8)
         .filter_map(|m| {
@@ -374,6 +374,7 @@ mod tests {
         assert_eq!(for_powershell("iex @'\r\nri -r `\n src\n'@; Get-Date"), ["ri -r `\n src"]);
         assert!(for_powershell("$t = @'\nri -r src\n'@").is_empty());
         assert!(for_a_shell("cat <<E\nx\nE\nbash <<< 'x'").is_empty());
+        assert_eq!(for_a_shell("# a \\\ncat <<'E'\nit's\nE\neval \"$(cat <<'E'\nbash -c 'b'\nE\n)\""), ["bash -c 'b'"]);
     }
 
     #[test]
