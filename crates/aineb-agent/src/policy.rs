@@ -1031,7 +1031,14 @@ pub fn as_the_shell_reads(tool: &str, input: &Value) -> Vec<String> {
     }
     let power = tool == "PowerShell" || windows && speaks(&cmd) != Some(false);
     let unix = tool != "PowerShell" && !(windows && speaks(&cmd) == Some(true));
-    [power.then(|| crate::plain::powershell(&cmd)), unix.then(|| crate::plain::unix(&cmd))].into_iter().flatten().flatten().collect()
+    let mut out: Vec<String> = [power.then(|| crate::plain::powershell(&cmd)), unix.then(|| crate::plain::unix(&cmd))].into_iter().flatten().flatten().collect();
+    if unix {
+        for t in crate::plain::for_a_shell(&cmd) {
+            out.extend(crate::plain::unix(&t));
+            out.push(t);
+        }
+    }
+    out
 }
 
 fn by_name(tool: &str, input: &Value, cwd: &str) -> Option<ByName> {

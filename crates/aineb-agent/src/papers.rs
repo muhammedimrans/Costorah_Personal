@@ -10,7 +10,7 @@ fn rules() -> &'static [Regex; 8] {
     R.get_or_init(|| {
         [
             // a program that talks to other computers, where a command can stand
-            r"(?i)(?:^|[|&(;`{\n]|\b(?:sudo|xargs|time|nohup|env|command|exec|do|then)\b(?:\s+-\S+)*)\s*(?:[\w./\\~-]*[/\\])?(curl|wget|ncat|netcat|nc|socat|telnet|scp|sftp|rsync|ssh|lftp|ftp|tftp|aws|gsutil|gcloud|azcopy|az|rclone|s3cmd|b2|mc|mailx|mail|mutt|swaks|sendmail|gh|glab|gist|hf|huggingface-cli|transfer|croc|wormhole|ffsend|https?|xh|pastebinit|telegram-send|slack|discord\w*|surge|vercel|netlify|irm|iwr|invoke-restmethod|invoke-webrequest|send-mailmessage|start-bitstransfer|(?:npx|bunx|pnpx|uvx|pipx\s+run)\s+(?:-\S+\s+)*\S*(?:transfer|upload|share|paste|gist|send|surge|vercel|netlify|gh-pages)\S*)(?:\.exe)?(?:\s|$)",
+            r"(?i)(?:^|[|&(){;`!\n]|\b(?:sudo|xargs|time|nohup|env|command|exec|do|then|if|elif|else|while|until)\b(?:\s+-\S+)*)\s*(?:[\w./\\~-]*[/\\])?(curl|wget|ncat|netcat|nc|socat|telnet|scp|sftp|rsync|ssh|lftp|ftp|tftp|aws|gsutil|gcloud|azcopy|az|rclone|s3cmd|b2|mc|mailx|mail|mutt|swaks|sendmail|gh|glab|gist|hf|huggingface-cli|transfer|croc|wormhole|ffsend|https?|xh|pastebinit|telegram-send|slack|discord\w*|surge|vercel|netlify|irm|iwr|invoke-restmethod|invoke-webrequest|send-mailmessage|start-bitstransfer|(?:npx|bunx|pnpx|uvx|pipx\s+run)\s+(?:-\S+\s+)*\S*(?:transfer|upload|share|paste|gist|send|surge|vercel|netlify|gh-pages)\S*)(?:\.exe)?(?:\s|$)",
             r"(?i)(?://|@|\s|^)(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/\s]|$)",
             r"(?i)[a-z][a-z0-9+]*://[\w.\[-]+|\b[\w.-]+@[\w.-]+:",
             // where something is written to, and what a program signs in with
@@ -54,6 +54,10 @@ pub fn sent(cmd: &str, cwd: &str) -> Option<String> {
         }
         let program = net.captures(&part).map(|c| c[1].to_ascii_lowercase());
         let sends = program.is_some() || other.is_match(&part) || crate::inside::code_sends(&part) || runs_a_sender(&part, cwd);
+        // `echo "$(curl ...)"`: what stands in there is a line of its own
+        if let Some(why) = crate::plain::inner(&part).iter().find_map(|t| sent(&format!("{at}{t}"), cwd)) {
+            return Some(why);
+        }
         let near = only_here(&part);
         let known = goes_on.iter().find(|(n, _)| part.contains(n.as_str())).map(|(_, p)| p.clone());
         if (sends || push.is_match(&part)) && !near {

@@ -17,7 +17,8 @@ pub fn unix(text: &str) -> Option<String> {
         _ => 0,
     };
     let mut out = String::with_capacity(text.len());
-    // what is open: `"`, or `(` (also `$(` inside quotes, where the words are commands again)
+    // what is open: `"`, `(`, and `$(` (here `s`) or a backtick inside quotes, where the words are commands again. Those are
+    // written as if the quotes ended before them: `"a $(b)"` as `"a "$(b)""`
     let mut open: Vec<char> = vec![];
     // `<<END`: the lines that follow are a text, up to END
     let mut texts: Vec<String> = vec![];
@@ -44,9 +45,19 @@ pub fn unix(text: &str) -> Option<String> {
                 i += 1;
             }
             '$' if c.get(i + 1) == Some(&'(') => {
-                open.push('(');
-                out.push_str("$(");
+                open.push(if quoted { 's' } else { '(' });
+                out.push_str(if quoted { "\"$(" } else { "$(" });
                 i += 2;
+            }
+            '`' if quoted || open.last() == Some(&'`') => {
+                if quoted {
+                    open.push('`');
+                    out.push_str("\"`");
+                } else {
+                    open.pop();
+                    out.push_str("`\"");
+                }
+                i += 1;
             }
             '\'' if quoted => {
                 out.push(' ');
@@ -75,10 +86,11 @@ pub fn unix(text: &str) -> Option<String> {
                 i += 1;
             }
             ')' => {
-                if open.last() == Some(&'(') {
+                let inside = open.last() == Some(&'s');
+                if inside || open.last() == Some(&'(') {
                     open.pop();
                 }
-                out.push(')');
+                out.push_str(if inside { ")\"" } else { ")" });
                 i += 1;
             }
             '#' if i == 0 || c[i - 1].is_whitespace() || ";(|&".contains(c[i - 1]) => i = (i..c.len()).find(|&k| newline(k) > 0).unwrap_or(c.len()),
@@ -109,7 +121,9 @@ pub fn unix(text: &str) -> Option<String> {
                         k = stop + 1;
                     }
                     if let Some(stop) = found {
-                        out.extend(c[i..stop].iter().map(|&x| if matches!(x, '"' | '\'') { ' ' } else { x }));
+                        // (a shell may get it to run: there too a line can go on)
+                        let t: String = c[i..stop].iter().map(|&x| if matches!(x, '"' | '\'') { ' ' } else { x }).collect();
+                        out.push_str(&t.replace("\\\n", ""));
                         i = stop;
                     }
                 }
@@ -123,101 +137,199 @@ pub fn unix(text: &str) -> Option<String> {
     (out != text).then_some(out)
 }
 
+/// What a shell gets to run as a text: `bash <<END ... END`.
+pub fn for_a_shell(text: &str) -> Vec<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let r = R.get_or_init(|| crate::pattern(r#"(?m)\b(?:ba|z|da|k)?sh\b[^\n<]*<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.!-]+))[^\n]*\n"#).unwrap());
+    r.captures_iter(text)
+        .take(8)
+        .filter_map(|m| {
+            let end = (1..4).find_map(|n| m.get(n))?.as_str();
+            let lines: Vec<&str> = text[m.get(0)?.end()..].lines().take_while(|l| l.trim() != end).collect();
+            Some(lines.join("\n")).filter(|t| !t.trim().is_empty())
+        })
+        .collect()
+}
+
+/// The commands in `$(...)` and between backticks.
+pub fn inner(text: &str) -> Vec<String> {
+    let c: Vec<char> = text.chars().collect();
+    let (mut out, mut i) = (vec![], 0);
+    while i < c.len() && out.len() < 20 {
+        let end = match (c[i], c.get(i + 1)) {
+            ('$', Some('(')) => {
+                let mut deep = 0;
+                (i + 1..c.len()).find(|&k| {
+                    deep += match c[k] {
+                        '(' => 1,
+                        ')' => -1,
+                        _ => 0,
+                    };
+                    deep == 0
+                })
+            }
+            ('`', _) => (i + 1..c.len()).find(|&k| c[k] == '`'),
+            _ => None,
+        };
+        if let Some(e) = end {
+            let from = if c[i] == '$' { i + 2 } else { i + 1 };
+            let t: String = c[from..e].iter().collect();
+            if t.len() < text.len() && !t.trim().is_empty() {
+                out.push(t);
+            }
+            i = if c[i] == '$' { i + 1 } else { e };
+        }
+        i += 1;
+    }
+    out
+}
+
 /// A PowerShell text without what its shell takes away before it reads the commands: a backtick at the end of a line (the
 /// line goes on), comments, `` `" `` inside a text in quotes, and a single `'` or `"` in the other kind of quotes. Curly
-/// quotes count as straight ones there. Nothing when there is none of that. When the quotes do
-/// not add up, only the lines are put together, all of them.
+/// quotes count as straight ones there, and `"a $(b c)"` is written `"a "$(b c)""`. Nothing when there is none of that. When
+/// the quotes do not add up, only the lines are put together, all of them.
 pub fn powershell(text: &str) -> Option<String> {
-    static R: OnceLock<Regex> = OnceLock::new();
-    let r = R.get_or_init(|| crate::pattern(r"`(?:\r\n|\r|\n)").unwrap());
     if !text.contains(|c: char| matches!(c, '`' | '#' | '\'' | '"' | '\u{2018}'..='\u{201e}')) {
         return None;
     }
     let c: Vec<char> = text.chars().collect();
-    let kind = |x: char| match x {
+    let mut out = String::with_capacity(text.len() + 8);
+    if commands(&c, 0, &mut out, 0) != Some(c.len()) {
+        static R: OnceLock<Regex> = OnceLock::new();
+        out = R.get_or_init(|| crate::pattern(r"`(?:\r\n|\r|\n)").unwrap()).replace_all(text, " ").into_owned();
+    }
+    (out != text).then_some(out)
+}
+
+/// 1 for `'`, 2 for `"`, with the curly ones
+fn quote(x: char) -> u8 {
+    match x {
         '\'' | '\u{2018}'..='\u{201b}' => 1,
         '"' | '\u{201c}'..='\u{201e}' => 2,
         _ => 0,
-    };
-    let newline = |i: usize| match (c.get(i), c.get(i + 1)) {
+    }
+}
+
+/// How many characters the line end at `i` has.
+fn newline(c: &[char], i: usize) -> usize {
+    match (c.get(i), c.get(i + 1)) {
         (Some('\r'), Some('\n')) => 2,
         (Some('\r' | '\n'), _) => 1,
         _ => 0,
-    };
-    let end = |from: usize, a: char, b: char| (from..c.len()).find(|&k| c[k] == a && c.get(k + 1) == Some(&b)).map(|k| k + 2);
-    let (mut out, mut i) = (String::with_capacity(text.len()), 0);
+    }
+}
+
+/// A single quote among these opens nothing, but who reads the text next may think so.
+fn without_lone_quotes(t: &str) -> String {
+    let odd = |q| t.chars().filter(|x| quote(*x) == q).count() % 2 == 1;
+    let (one, two) = (odd(1), odd(2));
+    t.chars().map(|x| if one && quote(x) == 1 || two && quote(x) == 2 { ' ' } else { x }).collect()
+}
+
+/// PowerShell commands from `i` on, up to the end, or inside `$(...)` up to its `)`. Where it stopped; None when a quote stays
+/// open.
+fn commands(c: &[char], mut i: usize, out: &mut String, depth: u8) -> Option<usize> {
+    let mut open = 0usize;
     while i < c.len() {
-        let from = i;
         let word_starts = i == 0 || c[i - 1].is_whitespace() || ";(){}|&,".contains(c[i - 1]);
-        i = match c[i] {
-            '`' if newline(i + 1) > 0 => {
+        match c[i] {
+            '`' if newline(c, i + 1) > 0 => {
                 out.push(' ');
-                i += 1 + newline(i + 1);
-                continue;
+                i += 1 + newline(c, i + 1);
             }
             // `` r`i `` is `ri`; `` `n `` and a few others are a character of their own
-            '`' if c.get(i + 1).is_some_and(|x| x.is_ascii_alphanumeric() && !"0abefnrtuv".contains(*x) || *x == '-') => {
-                i += 1;
-                continue;
+            '`' if c.get(i + 1).is_some_and(|x| x.is_ascii_alphanumeric() && !"0abefnrtuv".contains(*x) || *x == '-') => i += 1,
+            '`' => {
+                out.extend(&c[i..(i + 2).min(c.len())]);
+                i += 2;
             }
-            '`' => (i + 2).min(c.len()),
             '<' if c.get(i + 1) == Some(&'#') => {
                 out.push(' ');
-                i = end(i + 2, '#', '>').unwrap_or(c.len());
-                continue;
+                i = (i + 2..c.len()).find(|&k| c[k] == '#' && c.get(k + 1) == Some(&'>')).map_or(c.len(), |k| k + 2);
             }
-            '#' if word_starts => {
-                i = (i..c.len()).find(|&k| newline(k) > 0).unwrap_or(c.len());
-                continue;
-            }
+            '#' if word_starts => i = (i..c.len()).find(|&k| newline(c, k) > 0).unwrap_or(c.len()),
             // a text over several lines ends with its quote at the start of a line
-            '@' if c.get(i + 1).is_some_and(|q| kind(*q) > 0) && newline(i + 2) > 0 => match (i + 3..c.len()).find(|&k| newline(k - 1) > 0 && kind(c[k]) == kind(c[i + 1]) && c.get(k + 1) == Some(&'@')) {
-                Some(k) => {
-                    // `it's` in there opens nothing, but who reads this next may think so
-                    let odd = |q| c[i + 2..k].iter().filter(|x| kind(**x) == q).count() % 2 == 1;
-                    let (one, two) = (odd(1), odd(2));
-                    out.extend(&c[i..i + 2]);
-                    out.extend(c[i + 2..k].iter().map(|&x| if one && kind(x) == 1 || two && kind(x) == 2 { ' ' } else { x }));
-                    out.extend(&c[k..k + 2]);
-                    i = k + 2;
-                    continue;
-                }
-                None => return Some(r.replace_all(text, " ").into_owned()).filter(|t| t != text),
-            },
-            q if kind(q) > 0 => {
-                out.push(if kind(q) == 1 { '\'' } else { '"' });
-                let inside = out.len();
-                let mut k = i + 1;
-                while k < c.len() && kind(c[k]) != kind(q) {
-                    if c[k] == '`' && c.get(k + 1).is_some_and(|x| kind(*x) == 2) && kind(q) == 2 {
-                        out.push(' ');
-                        k += 2;
-                    } else if c[k] == '`' && kind(q) == 2 && k + 1 < c.len() {
-                        out.extend(&c[k..k + 2]);
-                        k += 2;
-                    } else {
-                        out.push(c[k]);
-                        k += 1;
-                    }
-                }
-                if k >= c.len() {
-                    return Some(r.replace_all(text, " ").into_owned()).filter(|t| t != text);
-                }
-                // the same for `"it's"`
-                if out[inside..].chars().filter(|x| kind(*x) == 3 - kind(q)).count() % 2 == 1 {
-                    let t: String = out[inside..].chars().map(|x| if kind(x) == 3 - kind(q) { ' ' } else { x }).collect();
-                    out.truncate(inside);
-                    out.push_str(&t);
-                }
-                out.push(if kind(q) == 1 { '\'' } else { '"' });
-                i = k + 1;
-                continue;
+            '@' if c.get(i + 1).is_some_and(|q| quote(*q) > 0) && newline(c, i + 2) > 0 => {
+                let k = (i + 3..c.len()).find(|&k| newline(c, k - 1) > 0 && quote(c[k]) == quote(c[i + 1]) && c.get(k + 1) == Some(&'@'))?;
+                out.extend(&c[i..i + 2]);
+                out.push_str(&without_lone_quotes(&c[i + 2..k].iter().collect::<String>()));
+                out.extend(&c[k..k + 2]);
+                i = k + 2;
             }
-            _ => i + 1,
-        };
-        out.extend(&c[from..i]);
+            x if quote(x) == 1 => {
+                let k = (i + 1..c.len()).find(|&k| quote(c[k]) == 1)?;
+                out.push('\'');
+                out.push_str(&without_lone_quotes(&c[i + 1..k].iter().collect::<String>()));
+                out.push('\'');
+                i = k + 1;
+            }
+            x if quote(x) == 2 => i = in_quotes(c, i + 1, out, depth)?,
+            x => {
+                match x {
+                    '(' => open += 1,
+                    ')' if depth > 0 && open == 0 => return Some(i),
+                    ')' => open = open.saturating_sub(1),
+                    _ => {}
+                }
+                out.push(x);
+                i += 1;
+            }
+        }
     }
-    (out != text).then_some(out)
+    (depth == 0).then_some(c.len())
+}
+
+/// The text behind a `"`, up to the character after the one that ends it.
+fn in_quotes(c: &[char], mut i: usize, out: &mut String, depth: u8) -> Option<usize> {
+    let mut parts: Vec<(String, bool)> = vec![(String::new(), false)];
+    loop {
+        let last = |p: &mut Vec<(String, bool)>, t: &[char]| {
+            if p.last().is_none_or(|l| l.1) {
+                p.push((String::new(), false));
+            }
+            p.last_mut().unwrap().0.extend(t);
+        };
+        match *c.get(i)? {
+            x if quote(x) == 2 => break,
+            '`' if c.get(i + 1).is_some_and(|x| quote(*x) == 2) => {
+                last(&mut parts, &[' ']);
+                i += 2;
+            }
+            '`' => {
+                last(&mut parts, &c[i..(i + 2).min(c.len())]);
+                i += 2;
+            }
+            '$' if c.get(i + 1) == Some(&'(') && depth < 8 => {
+                let mut t = String::new();
+                let k = commands(c, i + 2, &mut t, depth + 1)?;
+                // `$($x.Name)` is a value, not a command
+                if t.trim_start().starts_with(['$', '[', '(']) && !t.contains([';', '|', '&', '\n']) {
+                    last(&mut parts, &format!("$({t})").chars().collect::<Vec<_>>());
+                } else {
+                    parts.push((t, true));
+                }
+                i = k + 1;
+            }
+            x => {
+                last(&mut parts, &[x]);
+                i += 1;
+            }
+        }
+    }
+    let text = without_lone_quotes(&parts.iter().filter(|p| !p.1).map(|p| p.0.as_str()).collect::<String>());
+    let mut text = text.chars();
+    out.push('"');
+    for (t, runs) in &parts {
+        if *runs {
+            out.push_str("\"$(");
+            out.push_str(t);
+            out.push_str(")\"");
+        } else {
+            out.extend(text.by_ref().take(t.chars().count()));
+        }
+    }
+    out.push('"');
+    Some(i + 1)
 }
 
 #[cfg(test)]
@@ -230,7 +342,8 @@ mod tests {
         assert_eq!(u("env \\\n | \\\n curl x").as_deref(), Some("env  |  curl x"));
         assert_eq!(u("echo \"it's\"; rm -r src # it's done").as_deref(), Some("echo \"it s\"; rm -r src "));
         assert_eq!(u("echo it\\'s '5\" wide' \"5\\\" x\"").as_deref(), Some("echo it s '5  wide' \"5  x\""));
-        assert_eq!(u("echo \"$(date +\"%H\" # it's\n)\" && x").as_deref(), Some("echo \"$(date +\"%H\" \n)\" && x"));
+        assert_eq!(u("echo \"$(date +\"%H\" # it's\n)\" && x").as_deref(), Some("echo \"\"$(date +\"%H\" \n)\"\" && x"));
+        assert_eq!(u("echo \"a $(b \"c d\") `e f` g\"").as_deref(), Some("echo \"a \"$(b \"c d\")\" \"`e f`\" g\""));
         assert_eq!(u("cat <<'E' > a\nit's\nE\nx").as_deref(), Some("cat <<'E' > a\nit s\nE\nx"));
         assert_eq!(u("echo $'it\\'s' x").as_deref(), Some("echo $'it\\ s' x"));
         for same in ["ls -la", "echo 'a b' \"c $x\"", "echo a#b $((1<<2))\nx", "a <<E\nno end", "cat <<< 'x'", "f() { ls; }", "case x in a) ls;; esac"] {
@@ -239,6 +352,14 @@ mod tests {
         for t in ["\\", "\"\\", "'", "$'\\", "<<", "<<E", "<<E\n", "\"$(", "))", "#"] {
             u(t);
         }
+    }
+
+    #[test]
+    fn commands_inside_are_found() {
+        assert_eq!(inner("echo \"$(a $(b c))\" `d e` $x (f)"), ["a $(b c)", "b c", "d e"]);
+        assert!(inner("$( ` $(").is_empty());
+        assert_eq!(for_a_shell("a\nssh h && bash -s <<'E' x\nb c\n E\nd\nsh <<-X\n\te\nX"), ["b c", "\te"]);
+        assert!(for_a_shell("cat <<E\nx\nE\nbash <<< 'x'").is_empty());
     }
 
     #[test]
@@ -253,12 +374,16 @@ mod tests {
         assert_eq!(p("$t=@'\nit's\n'@\nr`i -r src").as_deref(), Some("$t=@'\nit s\n'@\nri -r src"));
         assert_eq!(p("echo \"it's\"; x").as_deref(), Some("echo \"it s\"; x"));
         assert_eq!(p("echo \"it's 'ok'\" 'b'").as_deref(), Some("echo \"it s  ok \" 'b'"));
+        assert_eq!(p("echo \"a $(ri -r \"x y\") b\"").as_deref(), Some("echo \"a \"$(ri -r \"x y\")\" b\""));
+        for same in ["echo \"$($x.Name) $([int]$n)\"", "echo \"$x\" 'a b'"] {
+            assert_eq!(p(same), None, "{same:?}");
+        }
         // quotes that do not add up
         assert_eq!(p("echo don't `\n b").as_deref(), Some("echo don't   b"));
         for t in ["`", "\"`", "'", "@'\n", "<#", "#", "\u{201c}`\u{201d}"] {
             p(t);
         }
-        assert!(crate::inside::inner_commands("powershell -Command 'ri `\n -r `\n src'").contains(&"ri   -r   src".to_string()));
+        assert!(crate::inside::inner_commands("powershell -Command 'ri `\n -r `\n src'").iter().any(|t| t.ends_with("ri   -r   src")));
     }
 
 }

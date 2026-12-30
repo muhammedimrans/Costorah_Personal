@@ -36,9 +36,12 @@ pub fn without_marks(cmd: &str) -> String {
     r.replace_all(&once, "$1$2").into_owned()
 }
 
-/// The same, or the text as it is.
+/// The text, and behind it the way PowerShell reads it, when that is another one.
 fn plain_text(text: String) -> String {
-    crate::plain::powershell(&text).unwrap_or(text)
+    match crate::plain::powershell(&text) {
+        Some(t) => format!("{text}\n{t}"),
+        None => text,
+    }
 }
 
 /// Commands handed to another shell as text: `cmd /c ...`, `powershell -Command ...`, `-EncodedCommand`, `bash -c '...'`,
