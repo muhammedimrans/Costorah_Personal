@@ -12,7 +12,7 @@
 //! The remote kill switch is never behind a plan: stopping your agents always works.
 
 use super::*;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Plan {

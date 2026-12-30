@@ -18,10 +18,10 @@ macos-extensions = []
 
 [dependencies]
 aineb-core = { path = "../aineb-core" }
-ed25519-dalek = { version = "=2.1.1", features = ["rand_core"] }
+ed25519-dalek = { version = "=3.0.0", features = ["rand_core"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 base64 = "0.22"
 rand = "0.9"
 regex = "1"
