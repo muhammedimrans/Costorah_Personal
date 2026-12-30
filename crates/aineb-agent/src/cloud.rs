@@ -136,6 +136,8 @@ pub fn platform() -> &'static str {
         "macos"
     } else if cfg!(target_os = "linux") {
         "linux"
+    } else if cfg!(windows) {
+        "windows"
     } else {
         "other"
     }

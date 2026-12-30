@@ -783,6 +783,7 @@ fn main() {
                     println!("{w} passkey(s) on your account wait for you to confirm them here: `aineb-agent approvers`.");
                 }
                 let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
+                println!("Key of this laptop: {} (the web page shows the same under Laptops).", aineb_core::cloudproto::fingerprint(k.device.verifying_key().as_bytes()));
                 match cloud::heartbeat(&state::state_dir(), &k) {
                     Ok(v) => {
                         println!("The cloud answers.");

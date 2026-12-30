@@ -244,6 +244,10 @@ function seenText(d) {
   return "last seen " + new Date(d.last_seen * 1000).toLocaleString();
 }
 
+// Up to 0.1.5 a Windows laptop called itself "other", and no other system had a release.
+const SYSTEMS = { windows: "Windows", other: "Windows", macos: "Mac", linux: "Linux" };
+const systemName = (p) => SYSTEMS[p] || p;
+
 function renderDevices(list) {
   const ul = $("devices");
   ul.replaceChildren();
@@ -252,7 +256,7 @@ function renderDevices(list) {
     const dot = el("span", { class: "dot" + (isOnline(d) ? " on" : ""), title: seenText(d) });
     const txt = el("div", { class: "txt" },
       el("span", { class: "name", text: d.name }),
-      el("span", { class: "sub", text: d.platform + " · " + seenText(d) }),
+      el("span", { class: "sub", text: systemName(d.platform) + " · " + seenText(d) }),
       el("span", { class: "sub mono", text: "key " + d.fingerprint }));
     const ren = el("button", { type: "button", class: "btn btn-quiet", text: "Rename", onclick: async () => {
       const n = prompt("New name", d.name);
@@ -672,7 +676,7 @@ async function lookupDevice(ev) {
   try {
     const d = await api("GET", "/v1/device/pending?code=" + encodeURIComponent($("user-code").value));
     $("dev-name").textContent = d.name;
-    $("dev-platform").textContent = d.platform;
+    $("dev-platform").textContent = systemName(d.platform);
     $("dev-fp").textContent = d.fingerprint;
     $("device-info").hidden = false;
   } catch (e) { $("device-info").hidden = true; say(e.message, true); }
