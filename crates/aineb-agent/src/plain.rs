@@ -151,6 +151,18 @@ pub fn for_a_shell(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The same in PowerShell: `iex @'...'@`, `@'...'@ | powershell -`.
+pub fn for_powershell(text: &str) -> Vec<String> {
+    static R: OnceLock<[Regex; 2]> = OnceLock::new();
+    let [runs, body] = R.get_or_init(|| {
+        [r"(?i)\b(?:iex|invoke-expression|powershell|pwsh|scriptblock)\b", r#"(?s)@['\x{2018}-\x{201b}]\r?\n(.*?)\n['\x{2018}-\x{201b}]@|@["\x{201c}-\x{201e}]\r?\n(.*?)\n["\x{201c}-\x{201e}]@"#].map(|p| crate::pattern(p).unwrap())
+    });
+    if !text.contains('@') || !runs.is_match(text) {
+        return vec![];
+    }
+    body.captures_iter(text).take(8).filter_map(|m| m.get(1).or(m.get(2))).map(|m| m.as_str().to_string()).filter(|t| !t.trim().is_empty()).collect()
+}
+
 /// The commands in `$(...)` and between backticks.
 pub fn inner(text: &str) -> Vec<String> {
     let c: Vec<char> = text.chars().collect();
@@ -359,6 +371,8 @@ mod tests {
         assert_eq!(inner("echo \"$(a $(b c))\" `d e` $x (f)"), ["a $(b c)", "b c", "d e"]);
         assert!(inner("$( ` $(").is_empty());
         assert_eq!(for_a_shell("a\nssh h && bash -s <<'E' x\nb c\n E\nd\nsh <<-X\n\te\nX"), ["b c", "\te"]);
+        assert_eq!(for_powershell("iex @'\r\nri -r `\n src\n'@; Get-Date"), ["ri -r `\n src"]);
+        assert!(for_powershell("$t = @'\nri -r src\n'@").is_empty());
         assert!(for_a_shell("cat <<E\nx\nE\nbash <<< 'x'").is_empty());
     }
 

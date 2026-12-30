@@ -1032,6 +1032,12 @@ pub fn as_the_shell_reads(tool: &str, input: &Value) -> Vec<String> {
     let power = tool == "PowerShell" || windows && speaks(&cmd) != Some(false);
     let unix = tool != "PowerShell" && !(windows && speaks(&cmd) == Some(true));
     let mut out: Vec<String> = [power.then(|| crate::plain::powershell(&cmd)), unix.then(|| crate::plain::unix(&cmd))].into_iter().flatten().flatten().collect();
+    if power {
+        for t in crate::plain::for_powershell(&cmd) {
+            out.extend(crate::plain::powershell(&t));
+            out.push(t);
+        }
+    }
     if unix {
         for t in crate::plain::for_a_shell(&cmd) {
             out.extend(crate::plain::unix(&t));
@@ -1722,7 +1728,7 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str, talk: bool, rest: Option<&st
     let far = HERE.get_or_init(|| re(r"\bssh-(?:add|keygen|agent)\b")).replace_all(cmd, "keytool");
     static NAMED: OnceLock<Regex> = OnceLock::new();
     // a key in a web address or as the whole message; `-H "Authorization: Bearer $TOKEN"` is how it is meant to be used
-    if !talk && NAMED.get_or_init(|| re(r"(?:https?://[^\s'\x22]*[?&/=]|\b(?:curl|wget|http|xh)\b[^\n;|&]*\s(?:-d|--data(?:-raw|-binary|-urlencode)?|--post-data)[\s=]*['\x22]?)\$\{?\w*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL)\w*\}?(?:['\x22\s&#]|$)")).is_match(cmd) && !cmd.contains("://localhost") && !cmd.contains("://127.0.0.1") {
+    if !talk && NAMED.get_or_init(|| re(r"(?:https?://[^\s'\x22]*[?&/=]|\b(?:curl|wget|http|xh)\b[^\n;|&]*\s(?:-d|--data(?:-raw|-binary|-urlencode)?|--post-data)[\s=]*['\x22]?|(?i:\b(?:irm|iwr|invoke-(?:restmethod|webrequest))\b[^\n;|&]*\s-body)[\s:]*['\x22]?)\$\{?(?i:env:)?\w*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL)\w*\}?(?:['\x22\s&#]|$)")).is_match(cmd) && !cmd.contains("://localhost") && !cmd.contains("://127.0.0.1") {
         a.raise(Verdict::Ask, "puts a key into a web address, or sends it as the message");
     }
     if r.outbound.is_match(&far) {
