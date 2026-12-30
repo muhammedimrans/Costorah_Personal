@@ -1,6 +1,6 @@
 //! Phase 5: plans and Stripe billing.
 //!
-//! Billing is optional. A cloud started without Stripe settings and without `COSTORAH_PLANS=on` (a self-hosted one, and
+//! Billing is optional. A cloud started without Stripe settings and without `COSTORAH_PLANS=on` (a local one for tests, and
 //! most tests) puts every account on the `unlimited` plan. With them, accounts start with free days of Pro, then are on
 //! Free (`plans.rs`), and move to Pro or Power with a key from the operator or through Stripe Checkout; Stripe tells us about changes through a signed webhook. Card details never reach this server.
 //!
@@ -19,7 +19,7 @@ pub enum Plan {
     Free,
     Pro,
     Power,
-    /// no plans on this server (self-hosted), or a key from the operator: everything on
+    /// no plans on this server, or a key from the operator: everything on
     Unlimited,
 }
 

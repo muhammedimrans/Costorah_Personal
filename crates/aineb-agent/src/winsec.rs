@@ -7,7 +7,7 @@
 //!   * `elevated`: does this program run as administrator?
 //!   * `hide_console`: the background service started at login detaches from its console window.
 //!
-//! Untested on a real Windows PC beyond the Windows CI runner.
+//! Used on a real Windows 11 PC too.
 
 use std::io;
 use std::os::windows::ffi::OsStrExt;

@@ -87,7 +87,7 @@ const ALL_CLIENTS: i64 = 4;
 
 /// Volume limits. They stop one person from sending floods of e-mail or filling the database; per-address
 /// limits also cap how many sign-up codes anyone can guess for one address. The reverse proxy in front of the server
-/// limits how fast one client may ask (see docs/LAUNCH.md) and names the client in X-Forwarded-For, so that one client
+/// limits how fast one client may ask (deploy/gcp/provision.sh) and names the client in X-Forwarded-For, so that one client
 /// uses up only its own share here. Each can be set with an environment variable.
 #[derive(Clone, Debug)]
 pub struct Limits {

@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install · Costorah Personal</title>
-  <meta name="description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Grok Build, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
+  <meta name="description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Grok Build, Codex CLI, Gemini CLI or OpenCode, and add your phone for approvals.">
   <meta name="theme-color" content="#121315">
   <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Install · Costorah Personal">
-  <meta property="og:description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Grok Build, Codex CLI, Gemini CLI or OpenCode, add your phone for approvals, or run your own cloud.">
+  <meta property="og:description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Grok Build, Codex CLI, Gemini CLI or OpenCode, and add your phone for approvals.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles-b8694a0e4b.css">
@@ -43,7 +43,7 @@
 <main id="main">
   <section class="wrap page-hero">
     <h1>Up and running on your laptop.</h1>
-    <p class="lead">Costorah works on its own, with no account. Add your phone when you want approvals and the remote kill switch. Run your own cloud if you'd rather not use ours.</p>
+    <p class="lead">Costorah works on its own, with no account. Add your phone when you want approvals and the remote kill switch.</p>
   </section>
 
   <section class="wrap grid g3">
@@ -59,17 +59,17 @@
       <p class="muted">Make an account, connect your laptop and get approvals and the kill switch on your phone.</p>
       <span class="more">Connect your phone</span>
     </a>
-    <a class="card dark card-link" href="#self-host">
+    <a class="card dark card-link" href="/plans#work">
       <p class="n">3</p>
-      <h2>Run your own cloud</h2>
-      <p class="muted-on-dark">One binary and a SQLite file, on a server you control.</p>
-      <span class="more">Set up your server</span>
+      <h2>Using it at work?</h2>
+      <p class="muted-on-dark">It is the same app and the same account, with nothing to host. A business needs our written permission first.</p>
+      <span class="more">How that works</span>
     </a>
   </section>
 
   <section class="wrap block-title" id="laptop">
     <h2 class="section-title">On your laptop</h2>
-    <p class="muted">macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything. It has been tested live on Linux. The macOS version passes the automatic tests but has not been tried on a real Mac yet. The Windows version was <a href="/security#windows">tested on a real Windows 11 PC</a> with real agents and is still a preview.</p>
+    <p class="muted">macOS (Apple silicon or Intel), Linux (x86_64 or arm64, any distribution) or Windows 10 and 11 (64-bit). Nothing to compile and no administrator rights: the installer downloads a prebuilt program, checks its signature and checksum, and starts a guided setup that explains each step and asks before it changes anything. It runs with real agents on Windows 11 and on Linux. The macOS version passes the automatic tests but has not been tried on a real Mac yet.</p>
   </section>
   <section class="wrap grid g-wide">
     <div class="card">
@@ -120,7 +120,7 @@ cargo build --release
   <section class="wrap grid g2">
     <div class="card">
       <ol class="list">
-        <li><strong>Create your account</strong> at app.costorah.com. We send a code to your e-mail; then you make a passkey, right away or later. During the beta, sign-up may ask for an invite code.</li>
+        <li><strong>Create your account</strong> at app.costorah.com. We send a code to your e-mail; then you make a passkey, right away or later. For now, a new account needs an invite code.</li>
         <li><strong>Connect your laptop.</strong> <code>login</code> prints a code and opens the approval page.
 <pre class="code" tabindex="0"><code>aineb-agent login --server https://app.costorah.com</code></pre></li>
         <li><strong>Compare the fingerprint.</strong> Approve only if the page shows the same key fingerprint as your terminal.</li>
@@ -139,27 +139,6 @@ cargo build --release
         <li>If neither your phone nor the local dashboard answers in 60 seconds, your agent's own prompt asks (Cursor, Codex, Gemini CLI and OpenCode refuse the step instead). You choose the time under Settings on the dashboard, from 15 seconds to 2 minutes.</li>
         <li><code>aineb-agent logout</code> disconnects the laptop. Local protection stays on.</li>
       </ul>
-    </div>
-  </section>
-
-  <section class="wrap block-title" id="self-host">
-    <h2 class="section-title">Run your own cloud</h2>
-    <p class="muted">For testing or a small group. The laptop agent stays the same and points at your server with <code>login --server</code>.</p>
-  </section>
-  <section class="wrap grid g2">
-    <div class="card">
-      <h3>Anywhere</h3>
-      <p class="muted">One binary and a SQLite file. Put any TLS reverse proxy in front of it.</p>
-<pre class="code" tabindex="0"><code>COSTORAH_CLOUD_ORIGIN=https://cloud.example.com \
-COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
-  cargo run --release -p costorah-cloud</code></pre>
-      <p class="small muted">It listens on <code>127.0.0.1:8787</code>. Sign-up is open unless you set <code>COSTORAH_SIGNUP=invite</code> or <code>closed</code>. All settings are in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#costorah-cloud-optional">full guide</a>.</p>
-    </div>
-    <div class="card">
-      <h3>On Google Cloud</h3>
-      <p class="muted">A script for Google Cloud Shell sets up one small VM with nginx, a Let's Encrypt certificate and mail for sign-up codes. It's meant for testing and a small beta, not production.</p>
-<pre class="code" tabindex="0"><code>deploy/gcp/deploy.sh</code></pre>
-      <p class="small muted">It asks before creating anything Google bills for. <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/deploy/gcp/README.md">Read the guide</a></p>
     </div>
   </section>
 
@@ -194,7 +173,7 @@ COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
   <div class="wrap foot">
     <div class="foot-brand">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span>Costorah <span class="brand-sub">Personal</span></span></a>
-      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Linux and macOS, with Windows in preview.</p>
+      <p class="muted small">A local guard for the AI agents on your own laptop. Early release for Windows, Linux and macOS.</p>
     </div>
     <div>
       <p class="foot-h">Product</p>

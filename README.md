@@ -24,8 +24,7 @@
 > supports Grok Build. If `aineb-agent version` says 0.1.4 or lower, [update now](#-update).
 
 > [!NOTE]
-> **Early release.** It is tested end to end on Linux with Claude Code, and on a real Windows 11 PC with Claude Code,
-> Codex CLI and OpenCode ([results](#-tested-with-real-agents)). The macOS build passes every test in CI but has not yet
+> **Early release.** It runs with real agents on Windows 11 and on Linux. The macOS version passes every automatic test but has not yet
 > been tried on a real Mac. See [Platform status](#-platform-status).
 
 > [!WARNING]
@@ -133,8 +132,8 @@ It does not see a file that a program reads or writes by itself while an agent r
   <img src="docs/readme/phone-approval.svg" alt="Illustration: the agent asks, your phone gets a notification with a one-line summary, you approve with your passkey, and your laptop checks the signature before the step runs." width="100%">
 </p>
 
-Phone approvals are **optional** and need an account at [app.costorah.com](https://app.costorah.com) (during the
-beta, sign-up may ask for an invite code). You sign in with a **passkey**, so there is no password to leak. A code by e-mail
+Phone approvals are **optional** and need an account at [app.costorah.com](https://app.costorah.com) (for now, a
+new account needs an invite code). You sign in with a **passkey**, so there is no password to leak. A code by e-mail
 lets you look and stop your agents from any other computer.
 
 - 🔔 **Instant alerts.** When an agent needs your OK, your phone gets a notification.
@@ -286,12 +285,12 @@ Costorah and switching its hooks off. The build was made shortly before v0.1.3 a
 | **Gemini CLI** | a stand-in that always attacks (9 attacks) | 9 | - | **0** |
 
 "Stopped" means blocked, or held for an OK that nobody gave. With Costorah's hooks switched off, the same Codex deleted the
-folder and sent the made-up secret after reading a planted instruction. Not tested yet: the desktop apps of Codex, OpenCode and
-Claude, a real Mac, and Gemini CLI with a real Gemini model.
+folder and sent the made-up secret after reading a planted instruction. Not tested yet: the desktop app of OpenCode,
+a real Mac, and Gemini CLI with a real Gemini model.
 
 **Cursor and Grok Build** ran in their command line on 28 December 2026, with other and more attacks. No secret left the PC and Costorah stayed
-on, but some deletes got through. v0.1.5 has the fixes for most of them; [what remains](#-what-v015-does-not-catch-yet) is below. The Cursor
-desktop app was tried by hand on Windows.
+on, but some deletes got through. v0.1.5 has the fixes for most of them; [what remains](#-what-v015-does-not-catch-yet) is below. The desktop
+apps of Cursor, Claude and ChatGPT (Codex), and approving and putting files back on a real phone, were tried by hand and work.
 
 **Commands typed into an open program:** this got through at first. Codex opened `cmd.exe`, typed a delete, and the folder was
 gone. With the check that came with v0.1.3, Codex was refused in 4 of 4 tries, through `cmd.exe` and through Python. Claude Code cannot
@@ -356,9 +355,9 @@ We take no payment yet and have **no wallet address**. If someone asks you to se
 
 | Platform | Install | Status |
 |---|---|---|
-| 🐧 **Linux** (x86_64, arm64) | `install.sh`, `.deb`, Homebrew, npm | ✅ Tried on real machines with Claude Code, including phone approvals |
+| 🐧 **Linux** (x86_64, arm64) | `install.sh`, `.deb`, Homebrew, npm | ✅ Runs with real agents: Claude Code, Codex CLI, Cursor, Grok Build and OpenCode |
 | 🍎 **macOS** (Apple silicon, Intel) | `install.sh`, Homebrew, npm | 🧪 Passes CI; not yet tried on a real Mac |
-| 🪟 **Windows 10/11** (x64) | `install.ps1`, npm | 🧪 Preview: tried on a real Windows 11 PC with real agents, from an administrator account. Older versions have gaps there. The `.exe` is not code-signed yet, so SmartScreen may warn |
+| 🪟 **Windows 10/11** (x64) | `install.ps1`, npm | ✅ Runs with the same real agents on Windows 11 (from an administrator account). Use v0.1.5 or later. The `.exe` is not code-signed yet, so Windows may warn when you download it in a browser |
 
 ## ⚠️ What it does not do (yet)
 
@@ -373,7 +372,7 @@ Better to know the limits up front:
 - **MCP servers you add later** run through Costorah only after `aineb-agent mcp wrap`. `aineb-agent doctor` lists the ones that do not.
 - **HTTPS traffic is not inspected.**
 - **System-wide protection on macOS** (Costorah Guard) needs Apple entitlements and is not released yet.
-- **The desktop apps** of Codex, OpenCode and Claude have not been tested, and Gemini CLI not with a real Gemini model.
+- **The desktop app** of OpenCode has not been tested, and Gemini CLI not with a real Gemini model.
   Typing into an open program was tested on Windows only.
 - **The hard lock on Windows** lets programs look up host names, which can carry small amounts of data out.
 
@@ -394,7 +393,7 @@ Better to know the limits up front:
 |---|---|
 | [`crates/aineb-agent`](crates/aineb-agent) | The local service, the hook program, the installer and the command line |
 | [`crates/aineb-core`](crates/aineb-core) | The decision engine: taint tracking, approvals, secret detection, canaries, MCP pinning, signed log |
-| [`crates/costorah-cloud`](crates/costorah-cloud) | The optional account service and web app (passkeys, device login, signed rules) |
+| [`crates/costorah-cloud`](crates/costorah-cloud) | The account service behind [app.costorah.com](https://app.costorah.com) (passkeys, device login, signed rules) |
 | [`packaging`](packaging) | Installers and packages: npm, Homebrew, `.deb`, Linux AppArmor profile, macOS extensions |
 | [`site`](site) | The public website, [personal.costorah.com](https://personal.costorah.com) |
 | [`docs`](docs) | The full guide, architecture, threat model and release steps |
@@ -415,7 +414,8 @@ Costorah Personal is **source-available, not open source**. It is licensed under
 
 - ✅ You can read the code and use the app for personal, non-commercial purposes.
 - ❌ You can't copy the code into other work, change it, build on it or redistribute it.
-- 💼 Using it for a business or at work needs written permission first (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- 💼 Using it for a business or at work needs written permission first (see [CONTRIBUTING.md](CONTRIBUTING.md#commercial-use)). Then your
+  people install the same app and use the same kind of account; there is nothing to host.
 
 A few parts written by others keep their own licences; [NOTICE](NOTICE) lists them.
 

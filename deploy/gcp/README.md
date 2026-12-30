@@ -1,23 +1,16 @@
-# Test deployment on Google Cloud
+# How we run app.costorah.com
 
-This puts the Costorah cloud (accounts, passkeys, laptop login, phone approvals) on one small Google Cloud VM at a
-name you own, such as `https://app.costorah.com`, for **testing and the private beta**. It is not a production setup:
-one VM, no failover, and the database is a single SQLite file.
+These are the maintainer's notes for the account server behind [app.costorah.com](https://app.costorah.com) (accounts, passkeys,
+laptop login, phone approvals). **You don't need any of this to use Costorah:** install the app and, if you like, make an
+account at app.costorah.com. We don't offer or support running your own server.
 
-Only the cloud part runs here. The laptop agent (`aineb-agent`) still runs on each tester's own machine and talks to
-this server with `aineb-agent login --server https://app.costorah.com`.
+It is one small Google Cloud VM: no failover, and the database is a single SQLite file. Only the account server runs here. The
+app (`aineb-agent`) runs on each person's own computer and connects with `aineb-agent login --server https://app.costorah.com`.
 
 ```
-tester's browser / laptop ──HTTPS──> [Cloudflare DNS, optional proxy] ──> VM: nginx :443 ──> costorah-cloud 127.0.0.1:8787
+person's browser / laptop──HTTPS──> [Cloudflare DNS, optional proxy] ──> VM: nginx :443 ──> costorah-cloud 127.0.0.1:8787
                                                                               (TLS, per-IP limit)   (SQLite on its own disk)
 ```
-
-## Why not Cloudflare Pages
-
-Pages builds static web sites with `npm run build`. The Costorah cloud is a Rust server with a database, so Pages
-has nothing to build (that is the `package.json` error) and could not run it anyway. Keep Cloudflare for DNS (and,
-if you like, its proxy) in front of the VM. A separate marketing or features site can still live on Pages at
-`costorah.com` or `www.costorah.com`; `app.costorah.com` must point at the VM.
 
 ## What the script creates
 
@@ -114,12 +107,12 @@ Turning the orange-cloud proxy on afterwards is optional:
   answered on both port 80 and 443.
 - Passkeys are tied to `app.costorah.com` (the WebAuthn relying party is the host of `COSTORAH_CLOUD_ORIGIN`), not
   to the IP or to whether the proxy is on. If you later move the app to another name, existing passkeys stop working
-  there and testers make new ones.
+  there and people make new ones.
 
 ## E-mail for sign-up codes
 
 Until mail is set up, the cloud writes each sign-up code to its log instead of sending it (fine for your own first
-test: `sudo journalctl -u costorah-cloud | grep -A3 "mail to"`). For testers, set up sending:
+test: `sudo journalctl -u costorah-cloud | grep -A3 "mail to"`). For everybody else, set up sending:
 
 ```sh
 gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID -- -t sudo costorah-mail-setup
@@ -132,7 +125,7 @@ Any SMTP relay works (for example Brevo, Mailgun, Amazon SES, or Google Workspac
 must be one the provider lets you send as; set up its SPF/DKIM records for `costorah.com` in Cloudflare as the
 provider describes, or the codes land in spam.
 
-## Running the beta
+## Day to day
 
 ```sh
 # on the VM (gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --project=PROJECT_ID)
@@ -173,6 +166,19 @@ number). After that it is on Free and gets an e-mail that says so. Before you do
 
 Setting it to `off` again gives everybody everything back. The free days then start anew when it is switched on the next time.
 
+### Settings
+
+In `/etc/costorah/cloud.env`; restart the server after a change.
+
+| Setting | What it does |
+|---|---|
+| `COSTORAH_SIGNUP` | `invite` (a code is needed, as now), `open` (anyone) or `closed` (nobody new) |
+| `COSTORAH_PLANS`, `COSTORAH_TRIAL_DAYS` | Free, Pro and Power with free days first; off means everything for everybody |
+| `COSTORAH_MAIL` | how codes are sent; `costorah-mail-setup` fills it in |
+| `COSTORAH_PUSH_HOSTS` | more push services than those of the browsers (Google, Mozilla, Microsoft, Apple) |
+| `COSTORAH_MAX_*` | limits against floods, see `Limits` in `crates/costorah-cloud/src/lib.rs` |
+| `COSTORAH_STRIPE_SECRET`, `COSTORAH_STRIPE_WEBHOOK_SECRET`, `COSTORAH_STRIPE_PRICE_PRO`, `COSTORAH_STRIPE_PRICE_POWER` | payments with Stripe, off without them. The webhook is `/v1/stripe/webhook` (events `checkout.session.completed`, `customer.subscription.*`). Test keys only, unless `COSTORAH_STRIPE_LIVE=yes` |
+
 ## Backups
 
 - **Automatic:** the data disk is snapshotted every day and each snapshot is kept 7 days
@@ -196,7 +202,8 @@ Setting it to `off` again gives everybody everything back. The free days then st
   vm 'sudo cat /var/lib/costorah/costorah-cloud.key' | gpg --symmetric --cipher-algo AES256 -o costorah-cloud.key.gpg
   ```
 
-  Download both `.gpg` files from Cloud Shell and keep them outside Google Cloud (for example on a USB drive). To
+  Download both `.gpg` files from Cloud Shell and keep them outside Google Cloud (for example on a USB drive). Delete the
+  database copy of the week before each time: the privacy policy promises that deleted accounts leave the backups after 7 days. To
   restore: `gpg -d` the file, put it back at the same path, owned by `costorah` with mode 0600, and start the server.
 - **A missing key stops the server.** If accounts exist but the key file is gone, the server does not start, instead of
   making a new key unnoticed. Put the copy back. Only when there is no copy, start once with
@@ -225,7 +232,9 @@ Cloudflare too.
 
 - The cloud listens only on `127.0.0.1:8787`; nginx is the only thing on the public ports.
 - nginx limits `/v1/signup/*`, `/v1/login/*` and `/v1/device/code` to about 30 requests a minute per client IP
-  (burst 10), answering 429 above that, as `docs/LAUNCH.md` asks. The cloud's own caps (`COSTORAH_MAX_*`) still apply.
+  (burst 10), answering 429 above that. The cloud's own caps (`COSTORAH_MAX_*`) still apply.
 - Requests to any other host name, or to the bare IP, are dropped.
 - The server sends HSTS with a one-year lifetime, so browsers only ever use HTTPS for this name.
-- nginx's log leaves out everything after `?` in an address, because invite and laptop codes travel there.
+- **No visitor log.** nginx writes no access log, and of errors only those that stop it, because the others carry IP addresses. For
+  the limits, the client's address is kept in memory, and scrambled for a few minutes in the database. To look into an attack
+  you would have to switch the log on first.

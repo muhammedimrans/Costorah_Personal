@@ -7,7 +7,7 @@ A local guard for the AI agents on your own laptop. It checks every tool call yo
 blocks the destructive and the leaky ones, asks you about the risky ones, and keeps a tamper-evident record of what
 happened. Everything stays on your computer.
 
-Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI, OpenCode and Grok Build (`grok`). macOS, Linux and Windows (preview).
+Status: early. Agents: Claude Code, Cursor, Codex CLI, Gemini CLI, OpenCode and Grok Build (`grok`). Windows, Linux and macOS (not yet tried on a real Mac).
 
 ## Quick start
 
@@ -504,9 +504,9 @@ amount is not clear (more than one amount, or another currency than the limit's)
 when the conversation has read outside content. Payments started at the same time are counted together. Limits set on the
 web can only make things stricter: they never remove a question.
 
-## Windows (preview)
+## Windows
 
-Costorah builds and runs on Windows 10 and 11 (64-bit; Windows on ARM runs the x64 build through its emulation).
+Costorah runs on Windows 10 and 11 (64-bit; Windows on ARM runs the x64 build through its emulation).
 Install it in PowerShell with one command, no administrator rights needed:
 
 ```powershell
@@ -591,7 +591,7 @@ another one. A changed copy could lie about itself, so check a copy you do not t
 `gh attestation verify FILE --repo muhammedimrans/Costorah_Personal`.
 
 An agent built from a checkout instead updates with `scripts/update-agent.sh` (pull, build, restart the service,
-`doctor`); the cloud on Google Cloud updates with `deploy/gcp/update.sh` ([deploy/gcp](../deploy/gcp/README.md)).
+`doctor`).
 
 ## Settings on the dashboard
 
@@ -614,11 +614,12 @@ system's notification settings say.
 
 ## Costorah Cloud (optional)
 
-Everything above works without an account. With one, you can manage your laptops and set rules and spending limits
-on the web:
+Everything above works without an account. The account lives at [app.costorah.com](https://app.costorah.com); there is nothing to host.
+For now, a new account needs an invite code. With an account, you can manage your laptops and set rules and spending
+limits on the web:
 
 ```sh
-aineb-agent login --server https://your-costorah-cloud   # or set COSTORAH_CLOUD
+aineb-agent login --server https://app.costorah.com
 aineb-agent cloud status
 aineb-agent logout
 ```
@@ -680,33 +681,6 @@ not offered there. An alert of the computer's own tells you that a question wait
 needs `notify-send`). `aineb-agent install claude-code` sets Claude Code's hook time limit to 150 seconds so a 120-second
 wait fits, and the running service updates older installs on its own.
 
-To run the cloud yourself (one binary, SQLite):
-
-```sh
-COSTORAH_CLOUD_ORIGIN=https://cloud.example.com COSTORAH_MAIL="command:/usr/sbin/sendmail -t" \
-  cargo run --release -p costorah-cloud
-```
-
-It listens on `127.0.0.1:8787` (`COSTORAH_CLOUD_LISTEN`); put any TLS reverse proxy in front. Database and signing key
-default to `costorah-cloud.db` and `costorah-cloud.key` (`COSTORAH_CLOUD_DB`, `COSTORAH_CLOUD_KEY`). Without
-`COSTORAH_MAIL`, sign-up codes are printed to the log. Push notifications go only to browser push services
-(Google, Mozilla, Microsoft, Apple); add others with `COSTORAH_PUSH_HOSTS`.
-
-Billing is off unless you set `COSTORAH_STRIPE_SECRET`, `COSTORAH_STRIPE_WEBHOOK_SECRET`, `COSTORAH_STRIPE_PRICE_PRO`
-and `COSTORAH_STRIPE_PRICE_POWER`; then accounts start on Free and upgrade through Stripe Checkout. Point the Stripe
-webhook at `/v1/stripe/webhook` (events: `checkout.session.completed`, `customer.subscription.*`). Only test keys are
-accepted unless `COSTORAH_STRIPE_LIVE=yes`. Leave `COSTORAH_STRIPE_PRICE_POWER` out to sell only Pro.
-
-Without Stripe, `COSTORAH_PLANS=on` switches the same plans on. With either, every account first has 7 free days of Pro
-(`COSTORAH_TRIAL_DAYS`), counted from its sign-up, or for older accounts from the first start with plans. Then it is on Free and
-gets an e-mail. `costorah-cloud key create --plan unlimited --uses 20` makes a plan key: it gives its plan to an account that enters it
-under **Account and plan**, and works as an invite code too. `costorah-cloud account plan EMAIL pro --for-days 365` gives a plan directly,
-and `none` takes it back.
-
-Sign-up is open to anyone unless you set `COSTORAH_SIGNUP=invite` (an invite code is needed) or `closed`. Make codes
-on the server with `costorah-cloud invite create --count 10 --days 28` (also `invite list`, `invite revoke`), and see
-counts with `costorah-cloud stats`. [docs/LAUNCH.md](LAUNCH.md) has the beta and launch checklist.
-
 ## What it does
 
 | Worry | What Costorah does |
@@ -725,15 +699,14 @@ When Costorah has no objection, the agent's own permission prompts stay in charg
 Protection is **cooperative**: Costorah sees what goes through the agent's hooks. A program that deliberately goes
 around them is not stopped by the text rules. Costorah reads the scripts a command starts, but not compiled programs,
 nor what a script loads from other files or puts together while it runs. The hard lock (`aineb-run`) does hold those,
-and only for agents started with it. System-wide confinement on macOS (Costorah Guard) needs Apple entitlements and is not part of v1. HTTPS
+and only for agents started with it. System-wide confinement on macOS (Costorah Guard) needs Apple entitlements and is not released yet. HTTPS
 traffic is not inspected.
 
-See [docs/ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and [docs/PLAN.md](PLAN.md) for the build plan.
+See [docs/ARCHITECTURE.md](ARCHITECTURE.md) for the architecture and [docs/PLAN.md](PLAN.md) for what is built and what comes next.
 
 ## Layout
 
-- `crates/aineb-core`: the decision engine (taint, approvals, DLP, canaries, MCP pinning, signed audit), copied from
-  the corporate Costorah AINEB code. Changes are marked `PERSONAL:`.
+- `crates/aineb-core`: the decision engine (taint, approvals, DLP, canaries, MCP pinning, signed audit).
 - `crates/aineb-agent`: the local service, the hook program, the installer and the CLI.
-- `crates/costorah-cloud`: the optional account service and web app (passkeys, device login, signed rules).
-- `site/`: the public website, nine static pages (for Cloudflare Pages); see [docs/WEBSITE.md](WEBSITE.md).
+- `crates/costorah-cloud`: the account service behind app.costorah.com (passkeys, device login, signed rules).
+- `site/`: the public website, ten static pages (on Cloudflare Pages); see [docs/WEBSITE.md](WEBSITE.md).
