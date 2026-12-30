@@ -169,11 +169,12 @@ pub(crate) async fn start(State(st): St, headers: HeaderMap, Json(r): Json<Start
         has_codes
     };
     if send {
-        let sent = st.mailer.send(
+        let sent = st.mailer.send_code(
             &st.cfg.mail_from,
             &email,
             "Your Costorah recovery code",
             &format!("Someone (hopefully you) is recovering your Costorah account. Your code is {code}\n\nIt works for 15 minutes, together with one of your recovery codes. If this was not you, ignore this e-mail: without a recovery code it cannot be used."),
+            &code,
         );
         // not in the answer: only an address with an account can get here
         if let Err(e) = sent {

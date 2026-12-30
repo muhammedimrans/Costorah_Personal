@@ -3,7 +3,7 @@
 //! Three things can lift an account above Free, and the best of them counts:
 //!   paid    a subscription (`billing.rs`)
 //!   key     a plan key made on the server with `costorah-cloud key create`, or `costorah-cloud account plan`
-//!   trial   Pro for `COSTORAH_TRIAL_DAYS` days (7) after signing up. Accounts from before the plans were switched on
+//!   trial   Pro for `COSTORAH_TRIAL_DAYS` days (30) after signing up. Accounts from before the plans were switched on
 //!           get the same days from that moment
 //! After that an account is on Free: the protection on its laptops, laptops already connected and the remote kill
 //! switch stay. Two mails say so: one to the earlier accounts when their days begin, one to everybody when they end.
@@ -39,7 +39,7 @@ pub const COLUMNS: &[(&str, &str)] = &[
 ];
 
 pub const DAY: i64 = 86400;
-pub const TRIAL_DAYS: i64 = 7;
+pub const TRIAL_DAYS: i64 = 30;
 /// Mails sent in one round (one a minute).
 const MAILS: usize = 20;
 
@@ -195,7 +195,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 // ---------- the mails ----------
 
 /// The date in UTC, as in "5 January 2027".
-fn day(t: i64) -> String {
+pub(crate) fn day(t: i64) -> String {
     const M: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     // days since 1970 to a civil date (Howard Hinnant's algorithm)
     let z = t.div_euclid(DAY) + 719_468;

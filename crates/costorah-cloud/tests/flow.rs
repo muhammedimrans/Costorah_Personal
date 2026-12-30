@@ -125,6 +125,17 @@ impl T {
         v
     }
 
+    /// Ask to connect a laptop and approve it: (the answer to the approval, its body, the answer to the laptop).
+    pub async fn connect(&mut self, key: &SigningKey, machine: Option<&String>) -> (StatusCode, Value, StatusCode) {
+        let pk = b64(&key.verifying_key().to_bytes());
+        let proof = cloudproto::sign_b64(key, &cloudproto::code_message(&pk, "pc", "windows"));
+        let code = self.post("/v1/device/code", json!({ "public_key": pk, "name": "pc", "platform": "windows", "proof": proof, "machine": machine })).await.1;
+        let (s, v) = self.post("/v1/device/approve", json!({ "user_code": code["user_code"], "approve": true })).await;
+        let dc = code["device_code"].as_str().unwrap();
+        let got = self.post("/v1/device/token", json!({ "device_code": dc, "proof": cloudproto::sign_b64(key, &cloudproto::token_message(dc)) })).await.0;
+        (s, v, got)
+    }
+
     pub async fn signed(&mut self, key: &SigningKey, device: &str, method: &str, path: &str, body: Option<Value>, nonce: &str) -> (StatusCode, Value) {
         let bytes = body.as_ref().map(|b| b.to_string().into_bytes()).unwrap_or_default();
         let h = cloudproto::sign_request(key, device, method, path, &bytes, costorah_cloud::now(), nonce);
@@ -708,24 +719,58 @@ fn plans_state(mode: costorah_cloud::beta::Signup, db: &str, days: i64) -> T {
     T { app: router(st.clone()), st, mailer, cookie: None }
 }
 
-/// Seven free days of Pro, then Free, with one mail; nothing is taken from the laptops that are there.
+/// One laptop is in one account: not with its key, and not with a new key on the same computer.
+#[tokio::test]
+async fn one_laptop_one_account() {
+    let mut t = plans_state(costorah_cloud::beta::Signup::Open, ":memory:", 30);
+    let mut a = soft();
+    t.signup("ana@example.com", &mut a).await;
+    let (k1, k2, k3) = (SigningKey::from_bytes(&[51u8; 32]), SigningKey::from_bytes(&[52u8; 32]), SigningKey::from_bytes(&[53u8; 32]));
+    let (pc, other_pc) = (b64(&[7u8; 32]), b64(&[8u8; 32]));
+    // connected with an older version, which does not say which computer it is; the new one says it with its next check-in
+    let d = t.enroll(&k1, "ana-pc").await["device_id"].as_str().unwrap().to_string();
+    let (s, _) = t.signed(&k1, &d, "POST", "/v1/device/heartbeat", Some(json!({ "seals": true, "machine": pc })), &"a1".repeat(16)).await;
+    assert_eq!(s, StatusCode::OK);
+
+    t.cookie = None;
+    let mut b = soft();
+    t.signup("ben@example.com", &mut b).await;
+    for (key, machine) in [(&k1, None), (&k1, Some(&other_pc)), (&k2, Some(&pc))] {
+        let (s, v, _) = t.connect(key, machine).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("another Costorah account") && !v.to_string().contains("ana"), "{v}");
+    }
+    assert!(!t.mailer.last_to("ben@example.com").unwrap().contains("just connected"), "no mail about a laptop that did not come");
+    // another computer is welcome, and a made-up number counts for nothing
+    assert_eq!(t.connect(&k2, Some(&other_pc)).await.2, StatusCode::OK);
+    assert_eq!(t.connect(&k3, Some(&"x".repeat(43 * 2))).await.2, StatusCode::OK);
+
+    // 91 days without a word: the computer may go on, and its old owner hears of it
+    t.st.db().execute("UPDATE devices SET last_seen=last_seen-91*86400 WHERE id=?1", [&d]).unwrap();
+    let k4 = SigningKey::from_bytes(&[54u8; 32]);
+    assert_eq!(t.connect(&k4, Some(&pc)).await.2, StatusCode::OK);
+    assert!(t.mailer.last_to("ana@example.com").unwrap().contains("is no longer in yours"));
+    assert_eq!(t.signed(&k1, &d, "POST", "/v1/device/heartbeat", Some(json!({})), &"a2".repeat(16)).await.0, StatusCode::UNAUTHORIZED);
+}
+
+/// Thirty free days of Pro, then Free, with one mail; nothing is taken from the laptops that are there.
 #[tokio::test]
 async fn free_days_and_their_mails() {
-    use costorah_cloud::{beta::Signup, now, plans::mails};
+    use costorah_cloud::{beta::Signup, now, plans::{mails, TRIAL_DAYS}};
     const DAY: i64 = 86400;
-    let mut t = plans_state(Signup::Open, ":memory:", 7);
-    assert_eq!(t.get("/v1/signup/mode").await.1["trial_days"], 7);
+    let mut t = plans_state(Signup::Open, ":memory:", TRIAL_DAYS);
+    assert_eq!(t.get("/v1/signup/mode").await.1["trial_days"], 30);
     let mut a = soft();
     t.signup("ana@example.com", &mut a).await;
     let b = t.get("/v1/billing").await.1;
     assert_eq!((b["enabled"].as_bool(), b["plan"].as_str(), b["why"].as_str(), b["phone"].as_bool()), (Some(true), Some("pro"), Some("trial"), Some(true)));
     let left = b["until"].as_i64().unwrap() - now();
-    assert!((7 * DAY - 60..=7 * DAY).contains(&left), "{left}");
+    assert!((TRIAL_DAYS * DAY - 60..=TRIAL_DAYS * DAY).contains(&left), "{left}");
     let (k1, k2) = (SigningKey::from_bytes(&[31u8; 32]), SigningKey::from_bytes(&[32u8; 32]));
     t.enroll(&k1, "one").await;
     t.enroll(&k2, "two").await;
     // a new account is not told that its days began (its page says so), and nothing is sent before they end
-    assert_eq!(mails(&t.st, now()) + mails(&t.st, now() + 7 * DAY - 120), 0);
+    assert_eq!(mails(&t.st, now()) + mails(&t.st, now() + TRIAL_DAYS * DAY - 120), 0);
 
     // an account from before the plans: a mail when the days begin
     t.st.db().execute("INSERT INTO accounts (id, email, user_handle, created_at) VALUES ('acc_old', 'old@example.com', '', 1000)", []).unwrap();
@@ -733,13 +778,13 @@ async fn free_days_and_their_mails() {
     assert!(t.mailer.last_to("old@example.com").unwrap().contains("free of charge until"));
     assert_eq!(mails(&t.st, now()), 0, "once");
 
-    // seven days later
-    assert_eq!(mails(&t.st, now() + 7 * DAY), 2);
+    // thirty days later
+    assert_eq!(mails(&t.st, now() + TRIAL_DAYS * DAY), 2);
     for who in ["ana@example.com", "old@example.com"] {
         let m = t.mailer.last_to(who).unwrap();
-        assert!(m.contains("7 free days of Costorah Pro are over") && m.contains("Nothing was charged") && m.contains("keeps protecting"), "{m}");
+        assert!(m.contains("30 free days of Costorah Pro are over") && m.contains("Nothing was charged") && m.contains("keeps protecting"), "{m}");
     }
-    assert_eq!(mails(&t.st, now() + 8 * DAY), 0, "once");
+    assert_eq!(mails(&t.st, now() + (TRIAL_DAYS + 1) * DAY), 0, "once");
 }
 
 /// What an account can do when it has no free days (left).

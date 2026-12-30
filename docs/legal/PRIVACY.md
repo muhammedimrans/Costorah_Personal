@@ -1,6 +1,5 @@
 > **DRAFT, not legal advice.** Written from what the code does (30 December 2026). Before it counts, a lawyer has to check it,
-> and these are still missing: the legal name and address behind Costorah, a contact address, the mail provider's name and the
-> minimum age.
+> and these are still missing: the legal name and address behind Costorah and the minimum age.
 
 # Costorah privacy policy (draft)
 
@@ -35,6 +34,7 @@ download.
 | Passkey public keys and their names | to let you sign in and approve requests | until you remove them (a removal takes 24 hours) or delete your account |
 | Recovery codes, scrambled so that we can't read them | to let you back in when every passkey is lost | until you make new ones or delete your account |
 | Each laptop's name, system, public key, and when it last checked in | to show your laptops and send them your rules | until you remove the laptop or delete your account |
+| A scrambled form of your computer's own system number, never the number itself | so one laptop can't be connected to two accounts | until you remove the laptop or delete your account |
 | Rules and spending limits you set on the web | to send them to your laptops | until you change them or delete your account |
 | Approval requests: the agent and tool, a short summary (up to 480 characters, for example the command), a hash, your answer. The tool and the summary are **encrypted, we can't read them** (*) | so your phone can show what you are approving | 30 days |
 | Deleted files that can be put back: the file's name, the project folder's name, the agent and the time, and which ones you asked for. Never what is in a file. The names are **encrypted, we can't read them** (*) | so you can put them back from your phone | 8 days |
@@ -68,7 +68,8 @@ make it send away what it shows. Your laptop itself checks every approval, whate
 ## Who else processes data
 
 - **Google Cloud** runs our server, in Mumbai, India.
-- **Our mail provider** [NAME] delivers the codes and notices.
+- **Resend** delivers our e-mails with codes and notices, and keeps them for up to 30 days. **Cloudflare** forwards what
+  you write to support@costorah.com to our mailbox at **Google** (Gmail).
 - **Your browser's push service** (Google, Mozilla, Microsoft or Apple), if you turn on notifications. It sees that a
   notification was sent, not what it is about.
 - **Payments:** we don't take any yet. Before we do, this policy will name the payment company.
@@ -81,7 +82,7 @@ in the table above from our database at once, except the note that a code was se
 it for up to 7 days. The log on your own computer stays there until you delete it.
 
 Depending on where you live, you may have the right to access, correct, delete or export your data, and to complain to a
-data-protection authority. Contact [E-MAIL ADDRESS].
+data-protection authority. Contact support@costorah.com.
 
 ## Security
 

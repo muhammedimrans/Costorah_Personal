@@ -121,9 +121,20 @@ gcloud compute ssh costorah-vm --zone=asia-south1-a --tunnel-through-iap --proje
 It asks for your mail provider's SMTP server, port, user name, the From address and the password (not shown, not
 sent anywhere but `/etc/msmtprc` on the VM, readable only by root and the `costorah` group), can send a test message,
 and restarts the cloud. **Google Cloud blocks outgoing port 25**, so use the provider's submission port 587 (or 465).
-Any SMTP relay works (for example Brevo, Mailgun, Amazon SES, or Google Workspace's SMTP relay). The From address
-must be one the provider lets you send as; set up its SPF/DKIM records for `costorah.com` in Cloudflare as the
-provider describes, or the codes land in spam.
+The From address must be one the provider lets you send as.
+
+**As `support@costorah.com`, free of charge:**
+
+1. *Receiving, with Cloudflare:* in Email Routing, make `support@costorah.com` and let it forward to your own mailbox.
+   Cloudflare adds the MX records.
+2. *Sending, with Resend:* add the domain `costorah.com` and its DNS records (they sign the mail; without them codes land
+   in spam). Leave receiving off there, Cloudflare does that. The free plan sends 100 e-mails a day.
+3. Make an API key with sending access only, for this domain only.
+4. Run the command above: server `smtp.resend.com`, port `465`, user name `resend`, From `support@costorah.com`,
+   password: the key.
+
+Any other SMTP relay works too. Each e-mail goes out as plain text and as a page with the logo. The logo is inside the
+message, so opening it loads nothing from a server.
 
 ## Day to day
 
@@ -157,7 +168,7 @@ A plan key works in two ways: as the invite code of a new account, and under **A
 account that exists (shown once the plans are on). Each account can use a key once.
 
 **To switch the plans on,** put `COSTORAH_PLANS=on` in `/etc/costorah/cloud.env` and restart the server. From that moment every
-account that exists has 7 free days of Pro, and every new one 7 days from its sign-up (`COSTORAH_TRIAL_DAYS` changes the
+account that exists has 30 free days of Pro, and every new one 30 days from its sign-up (`COSTORAH_TRIAL_DAYS` changes the
 number). After that it is on Free and gets an e-mail that says so. Before you do it:
 
 - Real mail must work (`sudo costorah-mail-setup`). Otherwise nobody hears about it, and the server's log says so.

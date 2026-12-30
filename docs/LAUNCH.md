@@ -71,5 +71,5 @@ Every week: read the reports; a false alarm that comes more than once becomes a 
 1. `COSTORAH_SIGNUP=open` in `/etc/costorah/cloud.env`, then `sudo systemctl restart costorah-cloud`.
 2. Change "needs an invite code" on the website and in the README.
 3. Release and Homebrew are up to date; publish the launch post.
-4. Only when people can pay: your own plan key first, then `COSTORAH_PLANS=on`. Every account then has 7 free days of Pro.
+4. Only when people can pay: your own plan key first, then `COSTORAH_PLANS=on`. Every account then has 30 free days of Pro.
 5. Watch `costorah-admin stats` and `journalctl -u costorah-cloud` for the first day.

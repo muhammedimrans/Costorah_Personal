@@ -1,4 +1,4 @@
-//! Sending the sign-up e-mail, without tying the cloud to one e-mail provider.
+//! Sending e-mails, without tying the cloud to one e-mail provider.
 //!
 //!   COSTORAH_MAIL=stderr                 print the message (development)
 //!   COSTORAH_MAIL=command:/usr/sbin/sendmail -t
@@ -99,6 +99,15 @@ impl Mailer {
     /// Send a message, or with a mail command hand it to the background workers: then an error means only that it was
     /// refused (too many are waiting), and a message that fails later is noted in the server's log.
     pub fn send(&self, from: &str, to: &str, subject: &str, body: &str) -> Result<(), String> {
+        self.post(from, to, subject, body, None)
+    }
+
+    /// The same for a message whose text has a code in it, which is shown large.
+    pub fn send_code(&self, from: &str, to: &str, subject: &str, body: &str, code: &str) -> Result<(), String> {
+        self.post(from, to, subject, body, Some(code))
+    }
+
+    fn post(&self, from: &str, to: &str, subject: &str, body: &str, code: Option<&str>) -> Result<(), String> {
         if !header_safe(to) || !header_safe(subject) || !header_safe(from) {
             return Err("refusing a header with control characters".into());
         }
@@ -112,8 +121,8 @@ impl Mailer {
                 Ok(())
             }
             Mailer::Command(queue) => {
-                let msg = format!("From: {from}\r\nTo: {to}\r\nSubject: {subject}\r\nContent-Type: text/plain; charset=utf-8\r\nMIME-Version: 1.0\r\n\r\n{}\r\n", body.replace('\n', "\r\n"));
-                queue.try_send(msg.into_bytes()).map_err(|e| match e {
+                let msg = crate::letter::message(from, to, subject, body, code, crate::now());
+                queue.try_send(msg).map_err(|e| match e {
                     TrySendError::Full(_) => "too many mails are waiting to be sent".to_string(),
                     TrySendError::Disconnected(_) => "the mail workers have stopped".to_string(),
                 })

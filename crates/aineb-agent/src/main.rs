@@ -15,6 +15,7 @@ mod copies;
 mod tools;
 mod cloud;
 mod doctor;
+mod drops;
 mod egress;
 mod export;
 mod feedback;
@@ -29,6 +30,7 @@ mod judge;
 mod keystore;
 #[cfg(feature = "macos-extensions")]
 mod macext;
+mod machine;
 mod managed;
 mod mcpproxy;
 mod mxcbox;
@@ -764,7 +766,7 @@ fn main() {
         ["logout"] => {
             if cloud::logout(&state::state_dir()).unwrap_or_else(|e| die(&e)) {
                 println!("Disconnected from Costorah Cloud. Rules set on the web no longer apply here; your local protection stays on.");
-                println!("To remove this laptop from your account too, remove it on the web.");
+                println!("It is still in your account: remove it there on the web too. Until then it can't be connected to another account.");
             } else {
                 println!("This laptop was not connected.");
             }
@@ -782,6 +784,7 @@ fn main() {
                     println!("{w} passkey(s) on your account wait for you to confirm them here: `aineb-agent approvers`.");
                 }
                 let k = state::Keys::load_or_create(&state::state_dir()).unwrap_or_else(|e| die(&e));
+                println!("Key of this laptop: {} (the web page shows the same under Laptops).", aineb_core::cloudproto::fingerprint(k.device.verifying_key().as_bytes()));
                 match cloud::heartbeat(&state::state_dir(), &k) {
                     Ok(v) => {
                         println!("The cloud answers.");

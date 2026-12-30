@@ -869,6 +869,7 @@
         ['Service', s.listen + ', version ' + s.version],
         ['State folder', s.state_dir],
       ];
+      if (s.cloud && s.cloud.fingerprint) facts.splice(6, 0, ['Key of this laptop', s.cloud.fingerprint + ' (the web app shows the same under Laptops)']);
       approverList(s.cloud ? s.cloud.approvers : null);
       recoveryCard(s.cloud);
       settingsPage(s);

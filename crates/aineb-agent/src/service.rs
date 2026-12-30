@@ -103,6 +103,8 @@ pub struct Service {
     token: String,
     /// this laptop's audit signing key (public half, hex), named in exports
     device_key: String,
+    /// the same key as the account page shows it under Laptops
+    fingerprint: String,
     /// the token code inside `aineb-run` gets (`state::box_token`): tool-call checks and log events only
     box_token: String,
     rules: RuleFile,
@@ -367,6 +369,7 @@ impl Service {
             killed: AtomicBool::new(killed),
             box_token: crate::state::box_token(&keys.token),
             device_key: aineb_core::canary::hex(keys.device.verifying_key().as_bytes()),
+            fingerprint: aineb_core::cloudproto::fingerprint(keys.device.verifying_key().as_bytes()),
             token: keys.token,
             rules,
             cloud_rules,
@@ -1522,7 +1525,7 @@ impl Service {
             Some(e) => {
                 let st = self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let rec = *self.recovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                json!({ "server": e.server, "email": e.email, "plan": *self.plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "device_id": e.device_id, "policy_version": e.policy_version,
+                json!({ "server": e.server, "email": e.email, "plan": *self.plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner), "device_id": e.device_id, "fingerprint": self.fingerprint, "policy_version": e.policy_version,
                     "web_rules": self.cloud_rules.current().0.len(), "last_sync": st.0, "last_error": st.1,
                     "phone_approvals": self.live().phone_approvals && !crate::cloud::approvers(&self.dir).is_empty(), "kill_seq": e.kill_seq,
                     "approvers": self.approvers_json(),

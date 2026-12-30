@@ -136,6 +136,8 @@ pub fn platform() -> &'static str {
         "macos"
     } else if cfg!(target_os = "linux") {
         "linux"
+    } else if cfg!(windows) {
+        "windows"
     } else {
         "other"
     }
@@ -162,7 +164,7 @@ pub fn login(dir: &Path, o: &LoginOptions, say: &mut dyn FnMut(&str)) -> Result<
     let pk = b64(&keys.device.verifying_key().to_bytes());
     let platform = platform();
     let proof = cloudproto::sign_b64(&keys.device, &cloudproto::code_message(&pk, o.name, platform));
-    let body = json!({ "public_key": pk, "name": o.name, "platform": platform, "proof": proof }).to_string();
+    let body = json!({ "public_key": pk, "name": o.name, "platform": platform, "proof": proof, "machine": crate::machine::id() }).to_string();
     let (code, v) = send(agent().post(&format!("{server}/v1/device/code")), Some(body.as_bytes()))?;
     if code != 200 {
         return Err(format!("the cloud refused the login request: {}", err_text(&v)));
@@ -305,7 +307,7 @@ pub fn sync(dir: &Path, keys: &Keys) -> Result<Synced, String> {
 /// Tell the cloud this laptop is alive. Returns the cloud's answer (its policy version).
 pub fn heartbeat(dir: &Path, keys: &Keys) -> Result<Value, String> {
     let e = load(dir).ok_or("not connected")?;
-    let (code, v) = signed(&e, keys, "POST", "/v1/device/heartbeat", Some(&json!({ "seals": true })))?;
+    let (code, v) = signed(&e, keys, "POST", "/v1/device/heartbeat", Some(&json!({ "seals": true, "machine": crate::machine::id() })))?;
     if code != 200 {
         return Err(format!("cloud: {}", err_text(&v)));
     }

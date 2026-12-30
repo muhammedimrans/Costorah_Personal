@@ -65,7 +65,7 @@ impl Assessment {
             self.raise(verdict, say(why));
         }
     }
-    fn effect_at_least(&mut self, e: Effect) {
+    pub fn effect_at_least(&mut self, e: Effect) {
         if rank(e) > rank(self.effect) {
             self.effect = e;
         }
