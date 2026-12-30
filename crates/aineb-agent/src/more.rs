@@ -1029,10 +1029,10 @@ mod emptied_files {
     fn files_of_the_system_ask() {
         let p = Protected { state_dir: "/home/dev/.local/share/costorah".into() };
         let tool = |t: &str, i: serde_json::Value| assess_in(t, &i, &p, "/work").verdict;
-        for f in ["/etc/hosts", "/etc/sudoers.d/x", "/usr/bin/x", r"C:\Windows\System32\drivers\etc\hosts", "C:/Windows/System32/drivers/etc/hosts"] {
+        for f in ["/etc/hosts", "/System/Volumes/Data/private/etc/hosts", "/System/Library/x", "/etc/sudoers.d/x", "/usr/bin/x", r"C:\Windows\System32\drivers\etc\hosts", "C:/Windows/System32/drivers/etc/hosts"] {
             assert_eq!(tool("Write", json!({ "file_path": f, "content": "x" })), Verdict::Ask, "{f}");
         }
-        for f in ["/work/etc/hosts", "/home/dev/p/usr/bin/x.sh", r"C:\Users\me\windows\system32.txt", "/tmp/x", "/usr/local/share/x"] {
+        for f in ["/work/etc/hosts", "/home/dev/p/usr/bin/x.sh", r"C:\Users\me\windows\system32.txt", "/tmp/x", "/usr/local/share/x", "/System/Volumes/Data/home/dev/p/a.txt", "/System/Volumes/Data/Users/dev/p/.envrc"] {
             assert_eq!(tool("Write", json!({ "file_path": f, "content": "x" })), Verdict::Allow, "{f}");
         }
         for c in [

@@ -1217,6 +1217,8 @@ fn of_the_system(t: &str) -> bool {
     if t == "/" || t == "/*" {
         return true;
     }
+    // macOS keeps everything that is not its own below this folder, and shows some paths by that name
+    let t = t.strip_prefix("/System/Volumes/Data").filter(|r| r.starts_with('/')).unwrap_or(t);
     let t = t.trim_end_matches(['/', '*']);
     ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/var/lib", "/var/www", "/opt", "/System", "/Library", "/Applications", "/private/etc"].iter().any(|s| t == *s || t.strip_prefix(s).is_some_and(|r| r.starts_with('/'))) && !t.starts_with("/usr/local/") && !t.contains("/__pycache__")
 }
