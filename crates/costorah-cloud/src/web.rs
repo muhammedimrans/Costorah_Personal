@@ -6,6 +6,8 @@ use axum::response::IntoResponse;
 
 pub const INDEX: &str = include_str!("web/index.html");
 pub const APP_JS: &str = include_str!("web/app.js");
+/// Reads what a laptop encrypted for this browser.
+pub const SEALED_JS: &str = include_str!("web/sealed.js");
 pub const APP_CSS: &str = include_str!("web/app.css");
 pub const SW_JS: &str = include_str!("web/sw.js");
 pub const MANIFEST: &str = include_str!("web/manifest.webmanifest");
@@ -26,6 +28,9 @@ pub async fn index() -> impl IntoResponse {
 }
 pub async fn app_js() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], APP_JS)
+}
+pub async fn sealed_js() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], SEALED_JS)
 }
 pub async fn app_css() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], APP_CSS)

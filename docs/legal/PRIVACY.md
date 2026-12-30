@@ -14,6 +14,8 @@ keep, why, for how long, and what you can do about it.
 - Costorah works on your computer. Your prompts, files, commands, tool output and activity log stay there. We never
   receive them.
 - You don't need an account. Without one, nothing about you or your work is sent to us.
+- What your agents want to do and the names of deleted files are encrypted on your laptop (from app version 0.1.6 on). Only your
+  own browsers can open them. We can't.
 - If you make an account, we keep only what it needs: see the table below. What belongs to a single request is deleted by
   itself, after 30 days at the latest.
 - We keep no log of visits to app.costorah.com.
@@ -34,13 +36,16 @@ download.
 | Recovery codes, scrambled so that we can't read them | to let you back in when every passkey is lost | until you make new ones or delete your account |
 | Each laptop's name, system, public key, and when it last checked in | to show your laptops and send them your rules | until you remove the laptop or delete your account |
 | Rules and spending limits you set on the web | to send them to your laptops | until you change them or delete your account |
-| Approval requests: the agent and tool, a short summary (up to 480 characters, for example the command), a hash of the action, your answer | so your phone can show what you are approving | 30 days |
-| Deleted files that can be put back: the file's name, the project folder's name, the agent and the time, and which ones you asked for. Never what is in a file | so you can put them back from your phone | 8 days |
+| Approval requests: the agent and tool, a short summary (up to 480 characters, for example the command), a hash, your answer. The tool and the summary are **encrypted, we can't read them** (*) | so your phone can show what you are approving | 30 days |
+| Deleted files that can be put back: the file's name, the project folder's name, the agent and the time, and which ones you asked for. Never what is in a file. The names are **encrypted, we can't read them** (*) | so you can put them back from your phone | 8 days |
+| The public keys of your browsers that may open them, and your laptops' keys, encrypted for those browsers | so your browsers can read what we can't | until you sign out there or delete your account |
 | Kill switch: on or off | to stop your agents everywhere | until you delete your account |
 | Push notification addresses of your browsers | to wake your phone; the notification itself carries no details | until you turn notifications off or delete your account |
 | Your plan, how long it lasts and where it came from | to give you what your plan has | until you delete your account |
 | Signed-in browsers | so you stay signed in | up to 30 days (1 day if you signed in with a code by e-mail) |
 | Codes by e-mail, scrambled, and that a code was sent to an address | to check the code, and against floods of mail | the code 15 minutes, the note 24 hours |
+
+(*) From app version 0.1.6 on. An older version sends the summary and the names readable; your account shows which laptop still does.
 
 **No visitor log.** Our server does not write down who visited which page. To stop floods of requests it holds IP addresses in
 memory for a short time, and a scrambled form of them for a few minutes.
@@ -51,9 +56,14 @@ leave your computer; you can switch off the names of deleted files there too.
 
 ## Who can see it
 
-You see it in your account. The summaries and names are **not end-to-end encrypted**: they are on our server so that your phone can show
-them, so a person who runs the server could technically read them. We don't look at them, except when you ask for help or the law makes
-us.
+**What your agents want to do and the names of deleted files: only you.** Your laptop encrypts them, and only browsers that you unlocked
+with your passkey can open them. Nobody who looks into our database or its backups can read them, and we can't hand them to anybody.
+
+**What we can see:** your e-mail address, the names of your laptops, the rules and limits you set on the web, your plan, and when a
+request was made and answered. The account doesn't work without them. We look at them only when you ask for help or the law makes us.
+
+**The limit of this:** the page that opens the texts comes from our server. Somebody who breaks into the server and changes that page could
+make it send away what it shows. Your laptop itself checks every approval, whatever the server does.
 
 ## Who else processes data
 

@@ -371,12 +371,65 @@ impl AppState {
         q.query_map([email], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().flatten().collect()
     }
 
-    /// Test helper: the deleted files of an account as (device id, offer, file, state).
+    /// Test helper: a browser that is signed in and wants to read. `session`: any name for its sign-in.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
+    pub fn add_reader_for_test(&self, email: &str, session: &str, r: &aineb_core::sealed::Reader) {
+        let account = self.account_for_test(email).unwrap();
+        let (c, t) = (self.db(), now());
+        c.execute("INSERT OR IGNORE INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?1,?2,?3,?4)", params![session.as_bytes(), account, t, t + 3600]).unwrap();
+        c.execute("INSERT INTO readers (id, account_id, key, name, cred_id, assertion_json, session, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)", params![r.id(), account, r.key, r.name, r.assertion.cred_id, serde_json::to_string(&r.assertion).unwrap(), session.as_bytes(), t]).unwrap();
+        c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).unwrap();
+    }
+
+    /// Test helper: sign a browser out.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
+    pub fn end_session_for_test(&self, session: &str) {
+        self.db().execute("DELETE FROM sessions WHERE token_hash=?1", params![session.as_bytes()]).unwrap();
+    }
+
+    /// Test helper: the phone keys for one browser, as (device id, number, wrapped key).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
+    pub fn wraps_for_test(&self, reader: &str) -> Vec<(String, u32, aineb_core::sealed::Wrapped)> {
+        let c = self.db();
+        let mut q = c.prepare("SELECT device_id, no, enc, ct FROM seal_wraps WHERE reader=?1 ORDER BY no").unwrap();
+        q.query_map([reader], |r| Ok((r.get(0)?, r.get(1)?, aineb_core::sealed::Wrapped { reader: reader.into(), enc: r.get(2)?, ct: r.get(3)? }))).unwrap().flatten().collect()
+    }
+
+    /// Test helper: all text the database holds, every table and column.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-helpers"))]
+    pub fn everything_for_test(&self) -> String {
+        let c = self.db();
+        let mut out = String::new();
+        let tables: Vec<String> = c.prepare("SELECT name FROM sqlite_master WHERE type='table'").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        for t in tables {
+            let mut q = c.prepare(&format!("SELECT * FROM {t}")).unwrap();
+            let n = q.column_count();
+            let mut rows = q.query([]).unwrap();
+            while let Some(r) = rows.next().unwrap() {
+                for i in 0..n {
+                    match r.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Text(b) | rusqlite::types::ValueRef::Blob(b) => out.push_str(&String::from_utf8_lossy(b)),
+                        v => out.push_str(&format!("{v:?}")),
+                    }
+                    out.push('|');
+                }
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// Test helper: the deleted files of an account as (device id, offer, file, state). The file is what this server knows of
+    /// it: nothing but encrypted text from a laptop since v0.1.6.
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-helpers"))]
     pub fn undo_files_for_test(&self, email: &str) -> Vec<(String, String, String, String)> {
         let c = self.db();
-        let mut q = c.prepare("SELECT u.device_id, u.offer, u.file, u.state FROM undo_files u JOIN accounts x ON x.id=u.account_id WHERE x.email=?1 ORDER BY u.file").unwrap();
+        let mut q = c.prepare("SELECT u.device_id, u.offer, u.file || u.sealed, u.state FROM undo_files u JOIN accounts x ON x.id=u.account_id WHERE x.email=?1 ORDER BY u.ts, u.rowid").unwrap();
         q.query_map([email], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap().flatten().collect()
     }
 
@@ -846,13 +899,18 @@ async fn login_finish(State(st): St, headers: HeaderMap, Json(r): Json<AuthFinis
     let auth: PasskeyAuthentication = serde_json::from_str(&cer.state).map_err(internal)?;
     finish_assertion(&st, &c, &account, &auth, &r.credential)?;
     // signing in again in the same browser takes the place of its old session
-    if let Some(tok) = cookie_value(&headers, st.cookie_name()) {
-        c.execute("DELETE FROM sessions WHERE token_hash=?1 AND account_id=?2", params![sha(&[b"costorah-session", tok.as_bytes()]), account]).map_err(internal)?;
+    let old = cookie_value(&headers, st.cookie_name()).map(|tok| sha(&[b"costorah-session", tok.as_bytes()]));
+    if let Some(old) = &old {
+        c.execute("DELETE FROM sessions WHERE token_hash=?1 AND account_id=?2", params![old, account]).map_err(internal)?;
     }
     let id: &[u8] = r.credential.raw_id.as_ref();
     let cookie = start_session_with(&st, &c, &account, maillogin::kind_of(&c, id)?)?;
     // when this passkey is removed, the browsers it signed in go with it
     c.execute("UPDATE sessions SET cred_id=?1 WHERE rowid=last_insert_rowid()", [id]).map_err(internal)?;
+    // the same browser goes on reading what the laptops encrypted for it
+    if let Some(old) = &old {
+        c.execute("UPDATE readers SET session=(SELECT token_hash FROM sessions WHERE rowid=(SELECT MAX(rowid) FROM sessions)) WHERE session=?1 AND account_id=?2", params![old, account]).map_err(internal)?;
+    }
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": cer.email }))).into_response())
 }
 
@@ -861,6 +919,8 @@ async fn logout(State(st): St, headers: HeaderMap) -> R<Response> {
     if let Some(tok) = cookie_value(&headers, st.cookie_name()) {
         let c = st.db();
         c.execute("DELETE FROM sessions WHERE token_hash=?1", [sha(&[b"costorah-session", tok.as_bytes()])]).map_err(internal)?;
+        drop(c);
+        st.bump();
     }
     let secure = if st.secure { "; Secure" } else { "" };
     let clear = HeaderValue::from_str(&format!("{}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}", st.cookie_name())).map_err(internal)?;
@@ -930,12 +990,12 @@ async fn account_delete(State(st): St, headers: HeaderMap, Json(r): Json<DeleteA
 }
 
 fn devices_json(c: &Connection, account: &str) -> R<Vec<Value>> {
-    let mut q = c.prepare("SELECT id, name, platform, created_at, last_seen, pubkey FROM devices WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let mut q = c.prepare("SELECT id, name, platform, created_at, last_seen, pubkey, seals FROM devices WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
     let rows = q
         .query_map([account], |r| {
             let pk: Vec<u8> = r.get(5)?;
             Ok(json!({ "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "platform": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?,
-                "last_seen": r.get::<_, Option<i64>>(4)?, "fingerprint": cloudproto::fingerprint(&pk) }))
+                "last_seen": r.get::<_, Option<i64>>(4)?, "fingerprint": cloudproto::fingerprint(&pk), "seals": r.get::<_, bool>(6)? }))
         })
         .map_err(internal)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(internal)
@@ -1114,6 +1174,7 @@ async fn sessions_end(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) 
     let ended = end_other_sessions(&st, &c, &headers, &account)?;
     let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
     drop(c);
+    st.bump();
     let body = "Every other browser was just signed out of your Costorah account.\n\nIf this was not you, sign in to Costorah with your passkey, remove passkeys you do not know and turn the kill switch on.";
     if let Err(e) = st.mailer.send(&st.cfg.mail_from, &email, "Your other browsers were signed out of Costorah", body) {
         eprintln!("costorah-cloud: could not send the signed-out notice: {e}");
@@ -1536,6 +1597,7 @@ async fn device_policy(State(st): St, method: Method, uri: Uri, headers: HeaderM
         rules: p["rules"].as_array().cloned().unwrap_or_default(),
         limits: p["limits"].as_array().cloned().unwrap_or_default(),
         approvers: phone::approver_keys(&c, &d.account)?,
+        readers: phone::readers(&c, &d.account)?,
     };
     let bytes = serde_json::to_vec(&payload).map_err(internal)?;
     Ok(Json(serde_json::to_value(Signed::new(&st.server_key, "policy", &bytes)).map_err(internal)?))
@@ -1544,6 +1606,9 @@ async fn device_policy(State(st): St, method: Method, uri: Uri, headers: HeaderM
 async fn device_heartbeat(State(st): St, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
     let d = device_auth(&st, &method, &uri, &headers, &body)?;
     let c = st.db();
+    // from v0.1.6 on a laptop says that it encrypts what the phone shows; the page tells the person which ones do not
+    let seals = serde_json::from_slice::<Value>(&body).is_ok_and(|b| b["seals"] == true);
+    c.execute("UPDATE devices SET seals=?1 WHERE id=?2 AND seals<>?1", params![seals, d.id]).map_err(internal)?;
     let v: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&d.account], |r| r.get(0)).map_err(internal)?;
     // the count only, so the laptop dashboard can warn when none are left; codes are made and shown only on the web,
     // after a fresh passkey sign-in
@@ -1583,6 +1648,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/", get(web::index))
         .route("/device", get(web::index))
         .route("/app.js", get(web::app_js))
+        .route("/sealed.js", get(web::sealed_js))
         .route("/app.css", get(web::app_css))
         .route("/v1/server-key", get(server_key))
         .route("/v1/signup/mode", get(signup_mode))

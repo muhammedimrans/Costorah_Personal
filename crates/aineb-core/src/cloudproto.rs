@@ -119,6 +119,9 @@ pub struct PolicyPayload {
     /// turning a remote kill off. Changes are shown in the laptop's audit log.
     #[serde(default)]
     pub approvers: Vec<crate::passkey::ApproverKey>,
+    /// PERSONAL: the person's browsers that ask to read what the phone shows; the laptop checks each (`sealed.rs`)
+    #[serde(default)]
+    pub readers: Vec<crate::sealed::Reader>,
 }
 
 /// A remote kill switch signal (Phase 4). Turning agents off needs only the cloud's signature, so it is fast; turning

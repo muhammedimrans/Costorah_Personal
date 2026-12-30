@@ -15,6 +15,7 @@
 <meta name="apple-mobile-web-app-title" content="Costorah">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script src="/sealed.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -324,6 +325,10 @@
         <h1>Approvals</h1>
         <p class="quiet">When an agent asks for a risky step and you are away from the laptop, it waits here for your OK.</p>
       </header>
+      <section class="panel card" data-locked hidden>
+        <div class="card-head"><div><h2 data-locked-title></h2><p class="quiet" data-locked-text></p></div></div>
+        <div class="row"><button type="button" class="btn btn-go" data-unlock>Unlock with passkey</button></div>
+      </section>
       <section class="panel card">
         <div class="card-head"><div><h2>Waiting for you</h2></div></div>
         <ul id="pending" class="req-list"></ul>
@@ -334,7 +339,7 @@
         <ul id="undo-reqs" class="req-list"></ul>
       </section>
       <section class="panel card">
-        <div class="card-head"><div><h2>Recent requests</h2><p class="quiet">The last 50, newest first</p></div></div>
+        <div class="card-head"><div><h2>Recent requests</h2><p class="quiet">The last 50, newest first.</p><p class="quiet" data-sealed-note hidden></p></div></div>
         <ul id="history" class="hist-list"></ul>
       </section>
     </section>
@@ -345,6 +350,10 @@
         <h1>Deleted files</h1>
         <p class="quiet">Files that agents deleted on your laptops in the last week. Pick the ones you want back.</p>
       </header>
+      <section class="panel card" data-locked hidden>
+        <div class="card-head"><div><h2 data-locked-title></h2><p class="quiet" data-locked-text></p></div></div>
+        <div class="row"><button type="button" class="btn btn-go" data-unlock>Unlock with passkey</button></div>
+      </section>
       <section class="panel card">
         <div class="card-head">
           <div><h2 id="undo-count">Nothing deleted</h2><p class="quiet" id="undo-sub"></p></div>
@@ -353,6 +362,7 @@
         <ul id="undo-files" class="undo-list"></ul>
         <div class="undo-bar" id="undo-bar" hidden><button type="button" class="btn btn-go btn-lg" id="undo-go"></button></div>
         <p class="hint">The laptop checks your passkey itself and puts the files back from its own copies. Only the names are listed here, never what is in the files.</p>
+        <p class="hint" data-sealed-note hidden></p>
       </section>
     </section>
 

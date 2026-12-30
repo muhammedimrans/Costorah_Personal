@@ -142,6 +142,8 @@ lets you look and stop your agents from any other computer.
 - 🔏 **Signed answers.** Approving asks for your passkey. Your laptop checks that signature itself, and it only trusts
   passkeys you have confirmed on that laptop, so a broken-into cloud cannot sign for you. It could still show you a
   different action from the one you sign, so approve the riskiest steps on the laptop.
+- 🔐 **Unreadable for us.** From v0.1.6 on, your laptop encrypts what an agent wants and the names of deleted files. You unlock each of your
+  browsers with your passkey once; our server has no key.
 - 🛑 **Remote kill switch.** One tap stops every agent on all your connected laptops. Turning them back on needs your
   passkey.
 - 🖥️ **An alert on your computer too**, when a question waits. How long it waits is your choice, under Settings on the dashboard.

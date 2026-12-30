@@ -1,0 +1,44 @@
+{
+  "device": "dev_1",
+  "no": 5,
+  "phone_key": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+  "private": "-caMP9udszZb7h4vH7TnwFxhadSOGEw3gr_b-yhLT60",
+  "public": "BGUvJPt-LZbfiCDj5JI7tDA3nNPzH4CDhFc8TLHNu75p3IXJKHoXPD4TIcorFmh14kF-eTsRW7KoO9XvisYVWrU",
+  "texts": [
+    {
+      "place": [
+        "approval",
+        "dev_1",
+        "req_1",
+        "ab"
+      ],
+      "sealed": "5.AQEBAQEBAQEBAQEB55BF8eBffXg74dVuLVYR-L57zaht8cR8BXcGXFsm0gXr5AMVKdyp_9DCq_L8fsyhnS3MzHpsR7-lW6qMj2YJf-_ZvE2lmSui0ndxOK5Hi7H6x_TNiyNcBXo",
+      "text": "{\"tool\":\"Bash\",\"summary\":\"Bash: git push --force | überschreibt 履歴\"}"
+    },
+    {
+      "place": [
+        "undo",
+        "dev_1",
+        "offer1",
+        ""
+      ],
+      "sealed": "5.AgICAgICAgICAgICOXQBuRWY1B-dZnmplNutfdsHVqaVfx2KgDS1doIm0803D4mnuvXKUD3nsmTR9IT0EFHvyfHMiZPp2fZrEfmYMg7AZ416vAX_5MGi",
+      "text": "{\"file\":\"src/a.txt\",\"project\":\"shop\",\"agent\":\"claude-code\"}"
+    },
+    {
+      "place": [
+        "why",
+        "dev_1",
+        "offer1",
+        ""
+      ],
+      "sealed": "5.AwMDAwMDAwMDAwMDlBYhrYDijPjrrLcUvVZbcvvQVUeE8JtbXRDByITFh2dzIgpVMniyvItC",
+      "text": "a newer file has this name"
+    }
+  ],
+  "wrapped": {
+    "ct": "i6jvyHhXWXjGFoG14PUNL5VwMfgMrVBdH9NQ7dVjxq_RC0h-tODXfBr0eHSVJ9dp",
+    "enc": "BD6feUVpKZNLR7XQLLYPG3aoVcvb35LI2md13UAdwBL7IP0WKEIJEzPAOxjkJyyl1iUwS24weY0Y-IUkk_MIOtE",
+    "reader": "JdLoBCRh3OOSqXjgs4ok7Q"
+  }
+}

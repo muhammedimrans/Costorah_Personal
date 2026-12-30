@@ -115,7 +115,7 @@ pub fn plan(i: &Inputs, exists: impl Fn(&Path) -> bool) -> Plan {
         ro.push(a.join("Claude"));
     }
     let mut deny: Vec<PathBuf> = i.secret.clone();
-    for f in ["token", "secrets.json", "device.key", "device.key.dpapi"] {
+    for f in ["token", "secrets.json", "device.key", "device.key.dpapi", crate::phonekey::FILE] {
         deny.push(i.state.join(f));
     }
     for base in [&i.appdata, &i.local_appdata].into_iter().flatten() {

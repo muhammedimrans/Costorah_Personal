@@ -26,7 +26,7 @@ pub const PROTECTED_PREFIXES: &[&str] = &[
     "/Library/Application Support/Costorah",
 ];
 /// Not readable by guarded processes.
-pub const HIDDEN_PREFIXES: &[&str] = &["~/Library/Application Support/Costorah/secrets.json", "~/Library/Application Support/Costorah/device.key"];
+pub const HIDDEN_PREFIXES: &[&str] = &["~/Library/Application Support/Costorah/secrets.json", "~/Library/Application Support/Costorah/device.key", "~/Library/Application Support/Costorah/phone-key.json"];
 
 fn strings(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
@@ -51,6 +51,7 @@ pub fn policy(dir: &Path, exe: Option<&Path>) -> Value {
         push_unique(&mut protected, state.display().to_string());
         push_unique(&mut hidden, state.join("secrets.json").display().to_string());
         push_unique(&mut hidden, state.join("device.key").display().to_string());
+        push_unique(&mut hidden, state.join(crate::phonekey::FILE).display().to_string());
     }
     if let Some(e) = exe.and_then(|e| e.canonicalize().ok()) {
         push_unique(&mut protected, e.display().to_string());
