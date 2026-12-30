@@ -205,12 +205,13 @@ async function refresh() {
     const until = Math.min(...me.passkeys.map((p) => p.waits_until || Infinity));
     $("by-mail-title").textContent = me.new_passkey ? "Your new passkey still waits" : "You signed in with a code by e-mail";
     $("by-mail-text").textContent = me.new_passkey && isFinite(until)
-      ? "It counts fully from " + when(until) + ". Until then you can look at everything and stop your agents. To use it at once, confirm it with a passkey you had before."
-      : "You can look at everything and stop your agents. Approving a step, your rules and your laptops need your passkey. Not at hand? Add one on this device: it counts fully after 24 hours, or at once when you confirm it with a passkey you have.";
+      ? "It counts fully from " + when(until) + ". Until then you can look around and stop your agents. To use it at once, confirm it with a passkey you had before."
+      : "You can look around and stop your agents. Reading requests, approving a step, your rules and your laptops need your passkey. Not at hand? Add one on this device: it counts fully after 24 hours, or at once when you confirm it with a passkey you have.";
     $("by-mail-key").textContent = me.new_passkey ? "Use another passkey" : "Use my passkey";
     $("by-mail-add").hidden = !!me.new_passkey;
   }
   renderWaiting(me);
+  await checkReader();
   $("mail-login").checked = !!me.email_login;
   $("mail-login").disabled = !me.passkeys.length;
   $("sessions").textContent = me.sessions > 1
@@ -1005,6 +1006,82 @@ function renderRuleSummary() {
     : "None yet, and that is fine: the built-in rules already block things like reading SSH keys or rm -rf ~.";
 }
 
+// ---------- reading what the laptops encrypted ----------
+
+// Tool, summary and file names come encrypted for this browser's own key (sealed.js). A passkey signs for that key once; each
+// laptop checks the signature and hands its phone key over, encrypted too.
+let reader = null;          // this browser's key pair, when it has one
+let readerKnown = false;    // a passkey signed for it, and the server still lists it
+const texts = new Map();    // what was opened, so that it is not opened again every few seconds
+
+async function checkReader() {
+  readerKnown = false;
+  try {
+    reader = await Sealed.load(me.account);
+    if (reader) readerKnown = (await api("POST", "/v1/readers/here", { id: reader.id })).known;
+  } catch (_) {}
+  renderLock();
+}
+
+function signers() {
+  return me.passkeys.filter((p) => p.can_approve && !p.waits_until && !p.leaves_at).map((p) => p.cred_id);
+}
+
+async function unlock() {
+  say("");
+  try {
+    if (!reader) reader = await Sealed.make(me.account);
+    const key = Sealed.enc(reader.pub);
+    const assertion = await passkeySign(await sha256(["costorah-reader-v1", me.account, key]), me.rp_id, signers());
+    await api("POST", "/v1/readers", { key, name: deviceName(), assertion });
+    readerKnown = true;
+    say("This browser can read them now. Each laptop shares its key within seconds when it is online.");
+  } catch (e) { say(e.message, true); }
+  renderLock();
+  loadApprovals();
+  loadUndo();
+}
+
+const readerQuery = () => (reader && readerKnown ? "?reader=" + encodeURIComponent(reader.id) : "");
+
+// Fill in `names` of `x` from its encrypted text. Without a key for it, `x.locked` is set.
+async function reveal(x, sealed, place, names) {
+  if (!sealed) return;
+  const at = place.join("/") + "/" + sealed.slice(0, 40);
+  let t = texts.get(at);
+  if (t === undefined) {
+    t = await Sealed.open(reader, x.device_id, sealed, place);
+    if (t !== null) texts.set(at, t);
+  }
+  if (t === null) { x.locked = true; return; }
+  if (typeof names === "string") { x[names] = t; return; }
+  try { const v = JSON.parse(t); for (const n of names) x[n] = String(v[n] || ""); } catch (_) { x.locked = true; }
+}
+
+let lockedOn = new Set();   // laptops whose texts this browser cannot read
+function renderLock() {
+  const can = me && signers().length > 0, laptops = me ? me.devices.length : 0;
+  const wait = me ? me.devices.filter((d) => lockedOn.has(d.id)) : [];
+  const open = me ? me.devices.filter((d) => !d.seals) : [], some = laptops > open.length;
+  const show = laptops > 0 && (readerKnown ? wait.length > 0 : can && some || lockedOn.size > 0);
+  // say it only where it is true: a laptop with a version before 0.1.6 sends these texts readable
+  for (const n of $$("[data-sealed-note]")) {
+    n.hidden = !laptops;
+    n.textContent = !open.length ? "Your laptops encrypt this for your browsers. Our server can't read it."
+      : open.map((d) => d.name).join(", ") + (open.length > 1 ? " run" : " runs") + " an older version, which does not encrypt this yet. Update Costorah there: aineb-agent update";
+  }
+  for (const s of $$("[data-locked]")) s.hidden = !show;
+  if (!show) return;
+  const names = wait.map((d) => d.name).join(", ");
+  const title = readerKnown ? "Waiting for " + names : "This browser can't read the requests yet";
+  const text = readerKnown ? "Older or new texts from " + names + " open as soon as that laptop is online and shares its key with this browser. If it asks you to confirm a passkey first, run aineb-agent approvers there."
+    : can ? "Your laptops encrypt what an agent wants and the names of deleted files. Your passkey unlocks them for this browser, once."
+    : "Your laptops encrypt what an agent wants and the names of deleted files. You need a passkey that counts to read them here.";
+  for (const t of $$("[data-locked-title]")) t.textContent = title;
+  for (const t of $$("[data-locked-text]")) t.textContent = text;
+  for (const b of $$("[data-unlock]")) b.hidden = readerKnown || !can;
+}
+
 // ---------- phone control (Phase 4) ----------
 
 let approvals = null;
@@ -1039,17 +1116,19 @@ function ago(t) {
 
 const STATUS = { approved: ["Approved", "chip-lime"], denied: ["Denied", "chip-red"], expired: ["Timed out", ""], cancelled: ["Cancelled", ""] };
 
+const wants = (p) => (p.locked ? " asks for your OK" : " wants to run " + p.tool);
+
 function renderApprovals(v) {
   const ul = $("pending");
   ul.replaceChildren();
   $("no-approver").hidden = v.can_approve;
   if (!v.pending.length) ul.append(el("li", { class: "empty" }, "Nothing is waiting. When a laptop asks, the request appears here within seconds."));
   for (const p of v.pending) {
-    const ok = el("button", { type: "button", class: "btn btn-go", text: "Approve with passkey", disabled: !v.can_approve, onclick: () => answer(p, "approve") });
+    const ok = el("button", { type: "button", class: "btn btn-go", text: "Approve with passkey", disabled: !v.can_approve || p.locked, onclick: () => answer(p, "approve") });
     const no = el("button", { type: "button", class: "btn btn-plain", text: "Deny", onclick: () => answer(p, "deny") });
     ul.append(el("li", {},
-      el("div", { class: "req-head" }, el("strong", { text: p.device + " wants to run " + p.tool }), el("span", { class: "hint", text: ago(p.created_at) })),
-      el("code", { text: p.summary }),
+      el("div", { class: "req-head" }, el("strong", { text: p.device + wants(p) }), el("span", { class: "hint", text: ago(p.created_at) })),
+      p.locked ? el("p", { class: "hint", text: "Encrypted. Unlock this browser to read it. You can deny it without reading it." }) : el("code", { text: p.summary }),
       el("div", { class: "row" }, ok, no)));
   }
   const h = $("history");
@@ -1058,7 +1137,7 @@ function renderApprovals(v) {
   for (const p of v.history) {
     const [label, cls] = STATUS[p.status] || [p.status, ""];
     h.append(el("li", {},
-      el("span", { class: "what", text: p.device + " · " + p.tool }),
+      el("span", { class: "what", text: p.device + " · " + (p.locked ? "encrypted" : p.tool), title: p.locked ? null : p.summary }),
       el("span", { class: "chip " + cls, text: label }),
       el("span", { class: "when", text: new Date(p.created_at * 1000).toLocaleString() })));
   }
@@ -1084,7 +1163,7 @@ function renderApprovals(v) {
   if (c("expired")) chips.append(el("span", { class: "chip", text: c("expired") + " timed out" }));
   if (n) {
     const oldest = v.pending[v.pending.length - 1];
-    $("ov-waiting-text").textContent = "Oldest: " + oldest.device + " wants to run " + oldest.tool + ", asked " + ago(oldest.created_at) + ".";
+    $("ov-waiting-text").textContent = "Oldest: " + oldest.device + wants(oldest) + ", asked " + ago(oldest.created_at) + ".";
   } else {
     $("ov-waiting-text").textContent = on ? "Agents are stopped on all your laptops." : "Nothing is waiting. New requests appear here within seconds.";
   }
@@ -1092,7 +1171,21 @@ function renderApprovals(v) {
 
 async function loadApprovals() {
   if (!me || $("home").hidden) return;
-  try { approvals = await api("GET", "/v1/approvals"); renderApprovals(approvals); } catch (_) {}
+  try {
+    const v = await api("GET", "/v1/approvals" + readerQuery());
+    if (reader) await Sealed.learn(reader, v.keys);
+    for (const p of [...v.pending, ...v.history]) await reveal(p, p.sealed, ["approval", p.device_id, p.id, p.action_hash], ["tool", "summary"]);
+    approvals = v;
+    noteLocked("a", [...v.pending, ...v.history]);
+    renderApprovals(v);
+  } catch (_) {}
+}
+
+const lockedIn = { a: [], u: [] };
+function noteLocked(where, list) {
+  lockedIn[where] = list.filter((x) => x.locked).map((x) => x.device_id);
+  lockedOn = new Set([...lockedIn.a, ...lockedIn.u]);
+  renderLock();
 }
 
 async function answer(p, decision) {
@@ -1115,11 +1208,22 @@ let undo = null;                 // what the server lists
 const undoPicked = new Set();    // offers with a tick
 let undoShown = "";
 const undoKey = (f) => f.device_id + "/" + f.offer;
-const undoFree = (f) => f.listed && (f.state === "offered" || f.state === "failed");
+const undoFree = (f) => !f.locked && f.listed && (f.state === "offered" || f.state === "failed");
 
 async function loadUndo() {
   if (!me || $("home").hidden) return;
-  try { undo = await api("GET", "/v1/undo"); } catch (_) { return; }
+  let v;
+  try {
+    v = await api("GET", "/v1/undo" + readerQuery());
+    if (reader) await Sealed.learn(reader, v.keys);
+    for (const f of v.files) {
+      await reveal(f, f.sealed, ["undo", f.device_id, f.offer, ""], ["file", "project", "agent"]);
+      if (f.locked) f.file = "Encrypted name";
+      await reveal(f, f.sealed_why, ["why", f.device_id, f.offer, ""], "why");
+    }
+  } catch (_) { return; }
+  undo = v;
+  noteLocked("u", v.files);
   undo.skew = undo.now - Math.floor(Date.now() / 1000);   // a phone's clock may be off
   renderUndo();
 }
@@ -1135,7 +1239,7 @@ function undoKeep(files) {
 function renderUndoCards(files) {
   const kept = undoKept(), groups = new Map();
   for (const f of files) {
-    if (undo.now - f.ts > 86400 || f.state === "back" || kept.has(undoKey(f)) || !(undoFree(f) || f.state === "asked")) continue;
+    if (f.locked || undo.now - f.ts > 86400 || f.state === "back" || kept.has(undoKey(f)) || !(undoFree(f) || f.state === "asked")) continue;
     const k = JSON.stringify([f.device_id, f.project, f.agent]);
     groups.set(k, (groups.get(k) || []).concat(f));
   }
@@ -1174,7 +1278,7 @@ function renderUndo() {
   $("undo-all").hidden = free.length < 2;
   $("undo-all").textContent = undoPicked.size === free.length && free.length ? "Select none" : "Select all";
   // the rows are only drawn again when something changed, so that a tick is not lost under the finger
-  const print = JSON.stringify(files.map((f) => [f.offer, f.state, f.why, f.listed, ago(f.ts)]));
+  const print = JSON.stringify(files.map((f) => [f.offer, f.state, f.why, f.listed, f.locked, ago(f.ts)]));
   if (print !== undoShown) {
     undoShown = print;
     const many = new Set(files.map((f) => f.device_id)).size > 1;
@@ -1272,6 +1376,14 @@ async function enablePush() {
 }
 
 async function logout() {
+  // the next person at this browser finds no key in it
+  if (reader && me) {
+    try { await api("DELETE", "/v1/readers/" + encodeURIComponent(reader.id)); } catch (_) {}
+    await Sealed.forget(me.account);
+  }
+  reader = null;
+  readerKnown = false;
+  texts.clear();
   try { await api("POST", "/v1/logout"); } catch (_) {}
   policy = null;
   formsLoaded = false;
@@ -1284,6 +1396,7 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const b of $$("[data-kill-on]")) b.addEventListener("click", killOn);
   for (const b of $$("[data-kill-off]")) b.addEventListener("click", killOff);
   for (const b of $$("[data-push]")) b.addEventListener("click", enablePush);
+  for (const b of $$("[data-unlock]")) b.addEventListener("click", unlock);
   for (const b of $$("[data-add-passkey]")) b.addEventListener("click", addPasskey);
   for (const b of $$("[data-logout]")) b.addEventListener("click", logout);
   for (const b of $$("[data-theme-toggle]")) b.addEventListener("click", toggleTheme);

@@ -22,7 +22,7 @@ Windows, Linux or macOS.
 | Undo | Deleted and changed files come back from the terminal, the dashboard or the phone |
 | Hard lock | Linux (namespaces, Landlock), macOS (Seatbelt), Windows 11 24H2 (Microsoft Execution Container) |
 | Dashboard | Activity, questions, undo, rules, history, settings, alerts on the computer |
-| Account | A code by e-mail, passkeys, recovery codes; phone approvals, remote kill switch, signed rules |
+| Account | A code by e-mail, passkeys, recovery codes; phone approvals, remote kill switch, signed rules. Summaries and file names encrypted for your own browsers (from v0.1.6 on) |
 | Install and update | One command, npm, Homebrew, `.deb`; signed updates; `doctor`, `verify` |
 | Plans | Free, Pro and Power are in the code, switched off: everything is free during the beta |
 

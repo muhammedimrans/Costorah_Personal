@@ -9,6 +9,7 @@
 //! inherited by the files). Files:
 //!   device.key       Ed25519 seed, when not in the Keychain / Secret Service (see keystore.rs); signs audit
 //!                    checkpoints and enrolls this device with the cloud account
+//!   phone-key.json   what is sent to the phone is encrypted with this key; the browsers it was handed to (phonekey.rs)
 //!   secrets.json     HMAC key for audit details, canary and honeypot keys, the local API token
 //!   token            the local API token, for the hooks and the `aineb-agent` commands (unreadable inside aineb-run)
 //!   box-token        a one-way derivative of the token for code inside `aineb-run` (see `box_token`)

@@ -640,8 +640,7 @@ right away or later. Without one you can look around; connecting a laptop, rules
 you get ten recovery codes, shown once: save them.
 
 **Signing in on a computer without your passkey.** If the passkey is on your phone, choose your phone in the window and scan the code
-(Bluetooth on, on both). Or choose **E-mail me a sign-in code**. With a code you can look at everything and stop your agents for a day;
-approving, rules and laptops still need the passkey. Under Account and plan you can switch this way in off. When Windows asks for a USB
+(Bluetooth on, on both). Or choose **E-mail me a sign-in code**. With a code you can look around and stop your agents for a day; reading requests, approving, rules and laptops still need the passkey. Under Account and plan you can switch this way in off. When Windows asks for a USB
 security key, it found no passkey here: cancel and use one of these two ways.
 
 **Adding a passkey on a new device.** Sign in there with a code by e-mail and choose **Add a passkey on this device** within 10
@@ -663,8 +662,13 @@ this device" (on iPhone, add the page to your Home Screen first). When an agent 
 phone gets a notification; approving asks for your passkey, and the laptop checks that signature itself. If you don't
 answer within 60 seconds (15 seconds to 2 minutes, under Settings on the dashboard), the agent's own prompt asks as before
 (Cursor, Codex, Gemini CLI and OpenCode can't be relied on to ask in their own window, so the step is refused there instead). The red button
-stops every connected agent within seconds; turning them back on needs your passkey. The cloud keeps only the request
-summary, a hash of the action and your answer, for 30 days.
+stops every connected agent within seconds; turning them back on needs your passkey. The cloud keeps the
+request, a hash and your answer for 30 days.
+
+**Only your browsers can read it.** From v0.1.6 on, your laptop encrypts what the agent wants and the names of deleted files. Open Approvals in
+a browser and press **Unlock with passkey**, once for each browser. Your laptop checks the passkey and shares its key with that browser. Our
+server stores the texts but has no key for them. `aineb-agent approvers` lists the browsers that can read. Signing out in a browser takes
+its key away. If a request says "encrypted", that browser is not unlocked yet, or your laptop was offline since you unlocked it.
 
 **What the phone cannot prove.** The approval page and its text come from the Costorah server. If someone broke into that
 server, it could show you a harmless text for a call your laptop is really waiting on. Your passkey protects the exact call,

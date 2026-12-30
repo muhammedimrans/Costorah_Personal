@@ -5,13 +5,18 @@
 //! against the account's passkey public keys, which reach it inside the signed policy. A kill-switch "on" signal needs
 //! only the cloud's signature (stopping is always safe); "off" also needs a passkey assertion, checked on the laptop.
 //!
-//! What the cloud stores here: approval summaries (tool, a short description, the action's hash, the outcome) for 30
+//! What the cloud stores here: approval summaries (tool, a short description, a hash, the outcome) for 30
 //! days, the names of deleted files that can be put back (8 days; never what is in them), the kill switch state, and push
-//! subscription addresses.
+//! subscription addresses. Summaries and names come encrypted from the laptop, for the person's own browsers
+//! ([`aineb_core::sealed`]); this server cannot read them. Laptops before v0.1.6 still send them readable.
 //!
 //! | Method | Path | Who | What |
 //! |---|---|---|---|
-//! | POST | /v1/device/approvals `{id, tool, summary, action_hash, expires_in}` | signed device request | ask the phone |
+//! | POST | /v1/device/approvals `{id, sealed, action_hash, expires_in}` (old: `tool, summary`) | signed device request | ask the phone |
+//! | POST | /v1/device/keys `{no, wraps}` | signed device request | the laptop's phone key, encrypted for each browser |
+//! | POST | /v1/readers `{key, name, assertion}` | web session | this browser wants to read (passkey needed) |
+//! | POST | /v1/readers/here `{id}` | web session | this browser is signed in again; does it still count? |
+//! | DELETE | /v1/readers/{id} | web session | this browser reads nothing from now on |
 //! | GET  | /v1/device/approvals/{id}?wait=N | signed device request | the answer (waits up to N s) |
 //! | POST | /v1/device/approvals/{id}/cancel | signed device request | answered on the laptop or timed out |
 //! | GET  | /v1/device/events?kill=SEQ&policy=V&wait=N | signed device request | kill switch and policy changes (waits) |
@@ -28,6 +33,7 @@
 use super::*;
 use aineb_core::cloudproto::KillPayload;
 use aineb_core::passkey::{self, ApproverKey, Assertion};
+use aineb_core::sealed::{self, Reader, Wrapped};
 use std::time::Duration;
 
 pub const APPROVAL_MAX_SECS: i64 = 120;
@@ -102,7 +108,12 @@ fn clean(s: &str, max: usize) -> String {
 #[derive(Deserialize)]
 struct NewApproval {
     id: String,
+    /// tool and summary, encrypted by the laptop
+    #[serde(default)]
+    sealed: String,
+    #[serde(default)]
     tool: String,
+    #[serde(default)]
     summary: String,
     action_hash: String,
     expires_in: i64,
@@ -118,6 +129,9 @@ async fn device_approval_new(State(st): St, method: Method, uri: Uri, headers: H
     if !valid_id(&r.id) || r.action_hash.len() != 64 || !r.action_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(bad("bad approval id or action hash"));
     }
+    if r.sealed.is_empty() == r.tool.is_empty() || !r.sealed.is_empty() && (!sealed::is_sealed(&r.sealed) || !r.summary.is_empty()) {
+        return Err(bad("give either an encrypted summary, or a tool and a summary"));
+    }
     let t = now();
     let exp = t + r.expires_in.clamp(10, APPROVAL_MAX_SECS);
     {
@@ -129,8 +143,8 @@ async fn device_approval_new(State(st): St, method: Method, uri: Uri, headers: H
         }
         let n = c
             .execute(
-                "INSERT OR IGNORE INTO approvals (id, account_id, device_id, tool, summary, action_hash, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![r.id, d.account, d.id, clean(&r.tool, 64), clean(&r.summary, 500), r.action_hash.to_lowercase(), t, exp],
+                "INSERT OR IGNORE INTO approvals (id, account_id, device_id, tool, summary, action_hash, created_at, expires_at, sealed) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![r.id, d.account, d.id, clean(&r.tool, 64), clean(&r.summary, 500), r.action_hash.to_lowercase(), t, exp, r.sealed],
             )
             .map_err(internal)?;
         if n == 0 {
@@ -220,14 +234,21 @@ async fn device_events(State(st): St, method: Method, uri: Uri, headers: HeaderM
 
 // ---------- the person answers ----------
 
-async fn approvals_list(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
+/// Which browser asks, so that it gets the phone keys that are for it.
+#[derive(Deserialize)]
+struct ReaderQ {
+    #[serde(default)]
+    reader: String,
+}
+
+async fn approvals_list(State(st): St, headers: HeaderMap, Query(rq): Query<ReaderQ>) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
     let c = st.db();
     let t = now();
     let mut q = c
         .prepare(
             "SELECT a.id, a.device_id, COALESCE(d.name, 'removed device'), a.tool, a.summary, a.action_hash, a.created_at, a.expires_at, \
-             CASE WHEN a.status='pending' AND a.expires_at<?2 THEN 'expired' ELSE a.status END, a.decided_at \
+             CASE WHEN a.status='pending' AND a.expires_at<?2 THEN 'expired' ELSE a.status END, a.decided_at, a.sealed \
              FROM approvals a LEFT JOIN devices d ON d.id=a.device_id WHERE a.account_id=?1 ORDER BY a.created_at DESC LIMIT 50",
         )
         .map_err(internal)?;
@@ -237,7 +258,7 @@ async fn approvals_list(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
                 "id": r.get::<_, String>(0)?, "device_id": r.get::<_, String>(1)?, "device": r.get::<_, String>(2)?,
                 "tool": r.get::<_, String>(3)?, "summary": r.get::<_, String>(4)?, "action_hash": r.get::<_, String>(5)?,
                 "created_at": r.get::<_, i64>(6)?, "expires_at": r.get::<_, i64>(7)?, "status": r.get::<_, String>(8)?,
-                "decided_at": r.get::<_, Option<i64>>(9)?,
+                "decided_at": r.get::<_, Option<i64>>(9)?, "sealed": r.get::<_, String>(10)?,
             }))
         })
         .map_err(internal)?
@@ -251,6 +272,7 @@ async fn approvals_list(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
         "rp_id": rp_id(&st),
         "credentials": keys.iter().map(|k| k.cred_id.clone()).collect::<Vec<_>>(),
         "can_approve": !keys.is_empty(),
+        "keys": wraps_for(&c, &account, &rq.reader)?,
         "kill": kill_state(&c, &account)?.map(|k| json!({ "on": k["on"], "seq": k["seq"] })),
     })))
 }
@@ -315,6 +337,10 @@ const UNDO_NEWS_SECS: i64 = 900;
 #[derive(Deserialize)]
 struct UndoFile {
     offer: String,
+    /// file, project and agent, encrypted by the laptop
+    #[serde(default)]
+    sealed: String,
+    #[serde(default)]
     file: String,
     #[serde(default)]
     project: String,
@@ -338,7 +364,7 @@ fn valid_offer(s: &str) -> bool {
 async fn device_undo_list(State(st): St, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
     let d = device_auth(&st, &method, &uri, &headers, &body)?;
     let r: UndoList = serde_json::from_slice(&body).map_err(|e| bad(&format!("bad request: {e}")))?;
-    if r.files.len() > MAX_UNDO_FILES || r.files.iter().any(|f| !valid_offer(&f.offer)) {
+    if r.files.len() > MAX_UNDO_FILES || r.files.iter().any(|f| !valid_offer(&f.offer) || !f.sealed.is_empty() && (!sealed::is_sealed(&f.sealed) || !f.file.is_empty())) {
         return Err(bad("too many files, or a bad id"));
     }
     let t = now();
@@ -353,8 +379,8 @@ async fn device_undo_list(State(st): St, method: Method, uri: Uri, headers: Head
             if old == 0 {
                 fresh += tx
                     .execute(
-                        "INSERT INTO undo_files (device_id, offer, account_id, file, project, agent, ts, added_at, news, listed) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,1)",
-                        params![d.id, f.offer, d.account, clean(&f.file, 200), clean(&f.project, 80), clean(&f.agent, 40), f.ts.clamp(0, t), t, r.news as i64],
+                        "INSERT INTO undo_files (device_id, offer, account_id, file, project, agent, ts, added_at, news, listed, sealed) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10)",
+                        params![d.id, f.offer, d.account, clean(&f.file, 200), clean(&f.project, 80), clean(&f.agent, 40), f.ts.clamp(0, t), t, r.news as i64, f.sealed],
                     )
                     .map_err(internal)?;
             }
@@ -385,6 +411,9 @@ struct UndoDone {
     back: Vec<String>,
     #[serde(default)]
     not: Vec<(String, String)>,
+    /// the same with the reason encrypted
+    #[serde(default)]
+    not_sealed: Vec<(String, String)>,
 }
 
 async fn device_undo_done(State(st): St, method: Method, uri: Uri, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> R<Json<Value>> {
@@ -397,8 +426,9 @@ async fn device_undo_done(State(st): St, method: Method, uri: Uri, headers: Head
         let offers: Vec<String> = offers.and_then(|o| serde_json::from_str(&o).ok()).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such request".into()))?;
         for o in &offers {
             let why = r.not.iter().find(|n| n.0 == *o).map(|n| clean(&n.1, 160));
-            let state = if why.is_none() && r.back.contains(o) { "back" } else { "failed" };
-            tx.execute("UPDATE undo_files SET state=?1, why=?2, answered_at=?3 WHERE device_id=?4 AND offer=?5", params![state, why.unwrap_or_default(), now(), d.id, o]).map_err(internal)?;
+            let hidden = r.not_sealed.iter().find(|n| n.0 == *o && sealed::is_sealed(&n.1)).map(|n| n.1.clone());
+            let state = if why.is_none() && hidden.is_none() && r.back.contains(o) { "back" } else { "failed" };
+            tx.execute("UPDATE undo_files SET state=?1, why=?2, sealed_why=?6, answered_at=?3 WHERE device_id=?4 AND offer=?5", params![state, why.unwrap_or_default(), now(), d.id, o, hidden.unwrap_or_default()]).map_err(internal)?;
         }
         tx.execute("DELETE FROM undo_asks WHERE id=?1", [&id]).map_err(internal)?;
         tx.commit().map_err(internal)?;
@@ -407,14 +437,14 @@ async fn device_undo_done(State(st): St, method: Method, uri: Uri, headers: Head
     Ok(Json(json!({ "ok": true })))
 }
 
-async fn undo_list(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
+async fn undo_list(State(st): St, headers: HeaderMap, Query(rq): Query<ReaderQ>) -> R<Json<Value>> {
     let account = session_account(&st, &headers)?;
     let c = st.db();
     let t = now();
     let mut q = c
         .prepare(
             "SELECT u.device_id, d.name, d.last_seen, u.offer, u.file, u.project, u.agent, u.ts, \
-             CASE WHEN u.state='asked' AND u.answered_at<?2 THEN 'offered' ELSE u.state END, u.why, u.news=1 AND u.added_at>?3 AND u.state='offered', u.listed \
+             CASE WHEN u.state='asked' AND u.answered_at<?2 THEN 'offered' ELSE u.state END, u.why, u.news=1 AND u.added_at>?3 AND u.state='offered', u.listed, u.sealed, u.sealed_why \
              FROM undo_files u JOIN devices d ON d.id=u.device_id WHERE u.account_id=?1 AND (u.state NOT IN ('back','failed') OR u.answered_at>?4) ORDER BY u.ts DESC, u.file LIMIT 300",
         )
         .map_err(internal)?;
@@ -424,13 +454,14 @@ async fn undo_list(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
                 "device_id": r.get::<_, String>(0)?, "device": r.get::<_, String>(1)?, "last_seen": r.get::<_, Option<i64>>(2)?, "offer": r.get::<_, String>(3)?,
                 "file": r.get::<_, String>(4)?, "project": r.get::<_, String>(5)?, "agent": r.get::<_, String>(6)?, "ts": r.get::<_, i64>(7)?,
                 "state": r.get::<_, String>(8)?, "why": r.get::<_, String>(9)?, "news": r.get::<_, i64>(10)? != 0, "listed": r.get::<_, i64>(11)? != 0,
+                "sealed": r.get::<_, String>(12)?, "sealed_why": r.get::<_, String>(13)?,
             }))
         })
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
     let keys = approver_keys(&c, &account)?;
-    Ok(Json(json!({ "files": rows, "now": t, "rp_id": rp_id(&st), "credentials": keys.iter().map(|k| k.cred_id.clone()).collect::<Vec<_>>(), "can_approve": !keys.is_empty() })))
+    Ok(Json(json!({ "files": rows, "keys": wraps_for(&c, &account, &rq.reader)?, "now": t, "rp_id": rp_id(&st), "credentials": keys.iter().map(|k| k.cred_id.clone()).collect::<Vec<_>>(), "can_approve": !keys.is_empty() })))
 }
 
 #[derive(Deserialize)]
@@ -465,7 +496,7 @@ pub fn ask_undo(st: &AppState, account: &str, mut r: UndoAsk) -> R<()> {
         for o in &r.offers {
             let n = tx
                 .execute(
-                    "UPDATE undo_files SET state='asked', why='', answered_at=?1 WHERE device_id=?2 AND offer=?3 AND account_id=?4 AND (state IN ('offered','failed') OR state='asked' AND answered_at<?5)",
+                    "UPDATE undo_files SET state='asked', why='', sealed_why='', answered_at=?1 WHERE device_id=?2 AND offer=?3 AND account_id=?4 AND (state IN ('offered','failed') OR state='asked' AND answered_at<?5)",
                     params![t, r.device_id, o, account, t - UNDO_ASK_SECS],
                 )
                 .map_err(internal)?;
@@ -483,6 +514,139 @@ pub fn ask_undo(st: &AppState, account: &str, mut r: UndoAsk) -> R<()> {
     }
     st.bump();
     Ok(())
+}
+
+// ---------- browsers that may read ----------
+
+/// More would only be old browsers: the oldest goes.
+const MAX_READERS: i64 = 12;
+
+/// The browsers that may read: signed in, and signed for by a passkey that counts now. Each laptop checks the signature itself.
+pub fn readers(c: &Connection, account: &str) -> R<Vec<Reader>> {
+    let keys = approver_keys(c, account)?;
+    let mut q = c
+        .prepare("SELECT r.key, r.name, r.assertion_json FROM readers r JOIN sessions s ON s.token_hash=r.session AND s.account_id=r.account_id WHERE r.account_id=?1 AND s.expires_at>?2 ORDER BY r.created_at, r.id")
+        .map_err(internal)?;
+    let rows = q.query_map(params![account, now()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(internal)?.collect::<Result<Vec<_>, _>>().map_err(internal)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, name, a)| Some(Reader { key, name, assertion: serde_json::from_str(&a).ok()? }))
+        .filter(|r| keys.iter().any(|k| k.cred_id == r.assertion.cred_id))
+        .collect())
+}
+
+/// The phone keys that laptops encrypted for this browser. (For any other they would be of no use.)
+fn wraps_for(c: &Connection, account: &str, reader: &str) -> R<Vec<Value>> {
+    if reader.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut q = c.prepare("SELECT w.device_id, w.no, w.enc, w.ct FROM seal_wraps w JOIN devices d ON d.id=w.device_id WHERE d.account_id=?1 AND w.reader=?2 ORDER BY w.no DESC LIMIT 200").map_err(internal)?;
+    let v = q
+        .query_map(params![account, reader], |r| Ok(json!({ "device_id": r.get::<_, String>(0)?, "no": r.get::<_, i64>(1)?, "enc": r.get::<_, String>(2)?, "ct": r.get::<_, String>(3)? })))
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    Ok(v)
+}
+
+/// Laptops fetch the list of browsers with the next signed rules, at once when they are online.
+fn readers_changed(st: &AppState, c: &Connection, account: &str) -> R<()> {
+    c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [account]).map_err(internal)?;
+    st.bump();
+    Ok(())
+}
+
+fn session_hash(st: &AppState, headers: &HeaderMap) -> Vec<u8> {
+    sha(&[b"costorah-session", cookie_value(headers, st.cookie_name()).unwrap_or_default().as_bytes()])
+}
+
+#[derive(Deserialize)]
+struct NewReader {
+    key: String,
+    #[serde(default)]
+    name: String,
+    assertion: Assertion,
+}
+
+async fn reader_add(State(st): St, headers: HeaderMap, Json(r): Json<NewReader>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    if !sealed::is_key(&r.key) {
+        return Err(bad("not a key this server knows"));
+    }
+    let c = st.db();
+    let cred = verify_assertion(&st, &c, &account, &sealed::reader_challenge(&account, &r.key), &r.assertion)?;
+    let id = sealed::reader_id(&r.key);
+    c.execute(
+        "INSERT INTO readers (id, account_id, key, name, cred_id, assertion_json, session, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) \
+         ON CONFLICT(account_id, id) DO UPDATE SET name=excluded.name, cred_id=excluded.cred_id, assertion_json=excluded.assertion_json, session=excluded.session, created_at=excluded.created_at",
+        params![id, account, r.key, clean(&r.name, 40), cred, serde_json::to_string(&r.assertion).map_err(internal)?, session_hash(&st, &headers), now()],
+    )
+    .map_err(internal)?;
+    c.execute("DELETE FROM readers WHERE account_id=?1 AND id NOT IN (SELECT id FROM readers WHERE account_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2)", params![account, MAX_READERS]).map_err(internal)?;
+    readers_changed(&st, &c, &account)?;
+    Ok(Json(json!({ "id": id })))
+}
+
+#[derive(Deserialize)]
+struct Here {
+    id: String,
+}
+
+/// After signing in again, the browser says which reader it is. `known: false`: it needs a passkey's signature first.
+async fn reader_here(State(st): St, headers: HeaderMap, Json(r): Json<Here>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let c = st.db();
+    let mine = session_hash(&st, &headers);
+    let row: Option<(Vec<u8>, String)> = c.query_row("SELECT session, cred_id FROM readers WHERE account_id=?1 AND id=?2", params![account, r.id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
+    let Some((session, cred)) = row else { return Ok(Json(json!({ "known": false }))) };
+    if !approver_keys(&c, &account)?.iter().any(|k| k.cred_id == cred) {
+        return Ok(Json(json!({ "known": false })));
+    }
+    if session != mine {
+        c.execute("UPDATE readers SET session=?3 WHERE account_id=?1 AND id=?2", params![account, r.id, mine]).map_err(internal)?;
+        readers_changed(&st, &c, &account)?;
+    }
+    Ok(Json(json!({ "known": true })))
+}
+
+async fn reader_remove(State(st): St, headers: HeaderMap, Path(id): Path<String>) -> R<Json<Value>> {
+    let account = session_write(&st, &headers)?;
+    let c = st.db();
+    if c.execute("DELETE FROM readers WHERE account_id=?1 AND id=?2", params![account, id]).map_err(internal)? > 0 {
+        c.execute("DELETE FROM seal_wraps WHERE reader=?2 AND device_id IN (SELECT id FROM devices WHERE account_id=?1)", params![account, id]).map_err(internal)?;
+        readers_changed(&st, &c, &account)?;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct PhoneKeys {
+    no: u32,
+    wraps: Vec<Wrapped>,
+}
+
+/// A laptop hands its phone key to the browsers it accepted.
+async fn device_keys(State(st): St, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> R<Json<Value>> {
+    let d = device_auth(&st, &method, &uri, &headers, &body)?;
+    let r: PhoneKeys = serde_json::from_slice(&body).map_err(|e| bad(&format!("bad request: {e}")))?;
+    let text = |s: &str, max: usize| !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if r.wraps.len() as i64 > MAX_READERS || r.wraps.iter().any(|w| !text(&w.reader, 32) || !text(&w.enc, 100) || !text(&w.ct, 100)) {
+        return Err(bad("too many keys, or not a key"));
+    }
+    {
+        let mut c = st.db();
+        let tx = c.transaction().map_err(internal)?;
+        for w in &r.wraps {
+            tx.execute(
+                "INSERT INTO seal_wraps (device_id, no, reader, enc, ct, at) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(device_id, no, reader) DO UPDATE SET enc=excluded.enc, ct=excluded.ct",
+                params![d.id, r.no, w.reader, w.enc, w.ct, now()],
+            )
+            .map_err(internal)?;
+        }
+        tx.commit().map_err(internal)?;
+    }
+    st.bump();
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn kill_get(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
@@ -617,6 +781,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/device/approvals/{id}", get(device_approval_get))
         .route("/v1/device/approvals/{id}/cancel", post(device_approval_cancel))
         .route("/v1/device/events", get(device_events))
+        .route("/v1/device/keys", post(device_keys))
+        .route("/v1/readers", post(reader_add))
+        .route("/v1/readers/here", post(reader_here))
+        .route("/v1/readers/{id}", axum::routing::delete(reader_remove))
         .route("/v1/approvals", get(approvals_list))
         .route("/v1/approvals/{id}", post(approval_decide))
         .route("/v1/device/undo", post(device_undo_list))

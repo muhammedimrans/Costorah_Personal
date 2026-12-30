@@ -146,6 +146,8 @@ jobs:
           # the static arm64 build, as released (libc names some system calls only for glibc there)
           cargo check -p aineb-agent --target aarch64-unknown-linux-musl
           (cd packaging/npm && npm test && npm pack --dry-run)
+          # the page opens what the laptop encrypted
+          node --test crates/costorah-cloud/tests/sealed.test.js
           scripts/test-install.sh target/x86_64-unknown-linux-musl/debug/aineb-agent
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc

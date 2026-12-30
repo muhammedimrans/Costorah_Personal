@@ -20,12 +20,13 @@ State: 30 December 2026. **(Khan)** marks decisions and accounts that only he ca
 - [x] The desktop apps of Cursor, Claude and ChatGPT, tried by hand
 - [x] Approve, refuse and put a file back on a real phone
 - [x] Sign-up with a code by e-mail, passkey now or later, new code, 24 hours of safety when a passkey is added or removed
+- [x] What agents want and names of deleted files are encrypted on the laptop, unreadable on the server (from v0.1.6 on)
 - [x] Prices on the [plans page](https://personal.costorah.com/plans)
 - [x] Website, documents and this list say the same
 
 ## Before the beta starts
 
-- [ ] Release the version with the newest fixes
+- [ ] Update the account server first, then release the version with the newest fixes (its phone part needs the new server)
 - [ ] **(Khan)** Update the server, so that it writes no visitor log, and delete the old log files
 - [ ] **(Khan)** Add, remove and keep a passkey with Windows Hello on the running server
 - [ ] **(Khan)** Check that the codes by e-mail arrive at Gmail and Outlook, not in spam
@@ -33,7 +34,7 @@ State: 30 December 2026. **(Khan)** marks decisions and accounts that only he ca
       has a button for it
 - [ ] **(Khan)** Uptime check for `/healthz`, and one try to restore a backup
 - [ ] Install and test on a real Mac
-- [ ] **(Khan)** Lawyer: [privacy policy](legal/PRIVACY.md), [terms](legal/TERMS.md), which logs the law asks for, use at work
+- [ ] **(Khan)** Lawyer: [privacy policy](legal/PRIVACY.md), [terms](legal/TERMS.md), use at work; to be done when the company is registered
 - [ ] **(Khan)** Pick the testers: 20 to 50 developers who use an agent daily, on Windows, Linux and macOS
 
 ## What to send each tester

@@ -28,6 +28,7 @@
 use crate::state::{self, Keys};
 use aineb_core::cloudproto::{self, b64, unb64, KillPayload, PolicyPayload, Signed};
 use aineb_core::passkey::{self, ApproverKey, Assertion};
+use aineb_core::sealed;
 use rand::{RngCore, TryRngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -233,7 +234,7 @@ pub fn login(dir: &Path, o: &LoginOptions, say: &mut dyn FnMut(&str)) -> Result<
 /// Forget the enrolment and the synced rules. The laptop keeps all its local protection.
 pub fn logout(dir: &Path) -> Result<bool, String> {
     let had = path(dir).exists();
-    for f in ["cloud.json", "cloud-policy.json", "cloud-rules.json", "cloud-limits.json", "cloud-approvers.json", TRUSTED_FILE] {
+    for f in ["cloud.json", "cloud-policy.json", "cloud-rules.json", "cloud-limits.json", "cloud-approvers.json", TRUSTED_FILE, crate::phonekey::READERS, crate::phonekey::FILE] {
         match std::fs::remove_file(dir.join(f)) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -277,6 +278,7 @@ pub fn apply_policy(dir: &Path, e: &mut Enrollment, sp: &Signed) -> Result<Synce
     state::write_private(&dir.join("cloud-limits.json"), limits.to_string().as_bytes()).map_err(|e| e.to_string())?;
     state::write_private(&dir.join("cloud-rules.json"), rules.to_string().as_bytes()).map_err(|e| e.to_string())?;
     state::write_private(&dir.join("cloud-approvers.json"), &serde_json::to_vec_pretty(&p.approvers).unwrap()).map_err(|e| e.to_string())?;
+    state::write_private(&dir.join(crate::phonekey::READERS), &serde_json::to_vec_pretty(&p.readers).unwrap()).map_err(|e| e.to_string())?;
     state::write_private(&dir.join("cloud-policy.json"), &serde_json::to_vec_pretty(sp).unwrap()).map_err(|e| e.to_string())?;
     if !e.approvers_pinned {
         // a new connection: the person is at this laptop and has just approved it with their passkey on the web,
@@ -303,7 +305,7 @@ pub fn sync(dir: &Path, keys: &Keys) -> Result<Synced, String> {
 /// Tell the cloud this laptop is alive. Returns the cloud's answer (its policy version).
 pub fn heartbeat(dir: &Path, keys: &Keys) -> Result<Value, String> {
     let e = load(dir).ok_or("not connected")?;
-    let (code, v) = signed(&e, keys, "POST", "/v1/device/heartbeat", Some(&json!({})))?;
+    let (code, v) = signed(&e, keys, "POST", "/v1/device/heartbeat", Some(&json!({ "seals": true })))?;
     if code != 200 {
         return Err(format!("cloud: {}", err_text(&v)));
     }
@@ -465,8 +467,13 @@ pub enum Phone {
     Off(String),
 }
 
+/// What the phone shows for a request, as it stands in the encrypted text.
+fn shown(tool: &str, summary: &str) -> String {
+    json!({ "tool": tool, "summary": summary }).to_string()
+}
+
 /// Ask the person's phone about one call and wait up to `wait` for the answer. The answer counts only if a passkey
-/// of the account signed this device, this request and this action hash.
+/// of the account signed this device, this request and this action hash. Tool and summary leave this computer encrypted.
 /// Ask the phone and wait up to `wait`. `cancel` set (an answer came from the local dashboard first) withdraws the
 /// request at the next poll and returns NoAnswer.
 pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash_hex: &str, wait: Duration, cancel: Option<&std::sync::atomic::AtomicBool>) -> Phone {
@@ -482,7 +489,14 @@ pub fn ask_phone(dir: &Path, keys: &Keys, tool: &str, summary: &str, action_hash
     let mut b = [0u8; 12];
     rand::rngs::OsRng.unwrap_err().fill_bytes(&mut b);
     let id = format!("req_{}", aineb_core::canary::hex(&b));
-    let body = json!({ "id": id, "tool": tool, "summary": summary, "action_hash": action_hash_hex, "expires_in": wait.as_secs() + 5 });
+    let pk = match crate::phonekey::load(dir) {
+        Ok(k) => k,
+        Err(w) => return Phone::Off(w),
+    };
+    // a hash of the exact call, mixed with a secret of this laptop: the server cannot try out which command it was
+    let action_hash_hex = &pk.blind("action", action_hash_hex);
+    let text = pk.seal(&sealed::place("approval", &e.device_id, &id, action_hash_hex), &shown(tool, summary));
+    let body = json!({ "id": id, "sealed": text, "action_hash": action_hash_hex, "expires_in": wait.as_secs() + 5 });
     match signed(&e, keys, "POST", "/v1/device/approvals", Some(&body)) {
         Ok((200, _)) => {}
         Ok((_, v)) => return Phone::Off(format!("cloud: {}", err_text(&v))),
@@ -549,14 +563,27 @@ pub struct UndoAsk {
 pub const UNDO_ASK_SECS: i64 = 86400;
 
 /// The name of one deleted file for the cloud: a hash, so that a signature over it can mean only this file and this deletion.
-pub fn undo_offer(device: &str, id: u64, ts: u64, root: &str, file: &str) -> String {
+pub fn undo_offer(k: &crate::phonekey::PhoneKey, device: &str, id: u64, ts: u64, root: &str, file: &str) -> String {
     use sha2::Digest;
-    aineb_core::canary::hex(&sha2::Sha256::digest([b"costorah-undo-offer", device.as_bytes(), &id.to_le_bytes(), &ts.to_le_bytes(), root.as_bytes(), file.as_bytes()].join(&0u8)))
+    k.blind("offer", &aineb_core::canary::hex(&sha2::Sha256::digest([b"costorah-undo-offer", device.as_bytes(), &id.to_le_bytes(), &ts.to_le_bytes(), root.as_bytes(), file.as_bytes()].join(&0u8))))
 }
 
-/// Tell the cloud which deleted files can be put back (names only). `Ok(false)`: this cloud does not know about it yet.
+/// Encrypt what stands in the phone's list of deleted files. The time stays readable, for the order of the list.
+fn seal_files(k: &crate::phonekey::PhoneKey, device: &str, files: &[Value]) -> Vec<Value> {
+    files
+        .iter()
+        .map(|f| {
+            let offer = f["offer"].as_str().unwrap_or("");
+            let text = json!({ "file": f["file"], "project": f["project"], "agent": f["agent"] }).to_string();
+            json!({ "offer": offer, "ts": f["ts"], "sealed": k.seal(&sealed::place("undo", device, offer, ""), &text) })
+        })
+        .collect()
+}
+
+/// Tell the cloud which deleted files can be put back (names only, encrypted for the person's browsers). `Ok(false)`: this cloud does not know about it yet.
 pub fn offer_undo(dir: &Path, keys: &Keys, files: &[Value], news: bool) -> Result<bool, String> {
     let e = load(dir).ok_or("not connected")?;
+    let files = seal_files(&crate::phonekey::load(dir)?, &e.device_id, files);
     match signed(&e, keys, "POST", "/v1/device/undo", Some(&json!({ "files": files, "news": news })))? {
         (200, _) => Ok(true),
         (404 | 405, _) => Ok(false),
@@ -578,7 +605,9 @@ pub fn check_undo(dir: &Path, u: &UndoAsk, now: i64) -> Result<String, String> {
 /// Tell the phone how it went: the files that are back, and why others are not.
 pub fn undo_done(dir: &Path, keys: &Keys, id: &str, back: &[String], not: &[(String, String)]) -> Result<(), String> {
     let e = load(dir).ok_or("not connected")?;
-    match signed(&e, keys, "POST", &format!("/v1/device/undo/{id}/done"), Some(&json!({ "back": back, "not": not })))? {
+    let k = crate::phonekey::load(dir)?;
+    let not: Vec<(&String, String)> = not.iter().map(|(o, why)| (o, k.seal(&sealed::place("why", &e.device_id, o, ""), why))).collect();
+    match signed(&e, keys, "POST", &format!("/v1/device/undo/{id}/done"), Some(&json!({ "back": back, "not_sealed": not })))? {
         (200, _) => Ok(()),
         (_, v) => Err(format!("cloud: {}", err_text(&v))),
     }
@@ -655,7 +684,7 @@ mod tests {
         }
     }
     fn policy(k: &SigningKey, version: i64, account: &str, rules: Value) -> Signed {
-        let p = PolicyPayload { v: 1, account: account.into(), device: "dev_1".into(), version, issued_at: 0, rules: rules.as_array().cloned().unwrap(), limits: vec![], approvers: vec![] };
+        let p = PolicyPayload { v: 1, account: account.into(), device: "dev_1".into(), version, issued_at: 0, rules: rules.as_array().cloned().unwrap(), limits: vec![], approvers: vec![], readers: vec![] };
         Signed::new(k, "policy", &serde_json::to_vec(&p).unwrap())
     }
 
@@ -860,9 +889,17 @@ mod tests {
             svc.post_tool_use("grok", &c);
         }
         svc.send_undo_offers(false);
-        let list = st.undo_files_for_test("khan@example.com");
+        let named = || {
+            let k = crate::phonekey::load(d.path()).unwrap();
+            let mut l = st.undo_files_for_test("khan@example.com");
+            for f in &mut l {
+                f.2 = serde_json::from_str::<Value>(&k.open(&sealed::place("undo", &f.0, &f.1, ""), &f.2).expect("encrypted with this laptop's key")).unwrap()["file"].as_str().unwrap().to_string();
+            }
+            l.sort_by(|a, b| a.2.cmp(&b.2));
+            l
+        };
+        let list = named();
         assert_eq!(list.iter().map(|f| (f.2.as_str(), f.3.as_str())).collect::<Vec<_>>(), [("src/a.txt", "offered"), ("src/b.txt", "offered")]);
-        assert!(!st.undo_text_for_test().contains("text a"), "names only");
         let (device, offer) = (list[0].0.clone(), list[0].1.clone());
         let ask = |offers: Vec<String>, at: i64, signed: &[String]| {
             let a = pk.sign(&rp_id, &web, &aineb_core::passkey::undo_challenge(&device, at, signed), 0x05);
@@ -885,7 +922,14 @@ mod tests {
         assert!(!w.join("src/b.txt").exists(), "only what was asked for");
         assert!(events(d.path(), &keys, 0).unwrap().undo.is_empty(), "answered");
         svc.send_undo_offers(true);
-        assert_eq!(st.undo_files_for_test("khan@example.com").iter().map(|f| (f.2.as_str(), f.3.as_str())).collect::<Vec<_>>(), [("src/a.txt", "back"), ("src/b.txt", "offered")]);
+        assert_eq!(named().iter().map(|f| (f.2.as_str(), f.3.as_str())).collect::<Vec<_>>(), [("src/a.txt", "back"), ("src/b.txt", "offered")]);
+        // whoever reads the server's database finds no command, no file and no project in it, and no hash to try guesses on
+        let all = st.everything_for_test();
+        let project = w.file_name().unwrap().to_str().unwrap();
+        for word in ["terraform apply", "git push", "force-with-lease", "a.txt", "b.txt", "text a", project, "grok", &"ab".repeat(32)] {
+            assert!(!all.contains(word), "the server knows {word}");
+        }
+        assert!(all.contains("khan@example.com"), "the look into the database works");
         assert!(svc.recent(5).to_string().contains("on your phone (passkey checked)"));
         drop(svc);
 
@@ -901,6 +945,75 @@ mod tests {
         assert!(logout(d.path()).unwrap());
         assert!(!d.path().join("cloud-rules.json").exists());
         assert!(!d.path().join("cloud-approvers.json").exists());
+    }
+
+    /// The person's browser reads what the laptop encrypted; the server, a browser nobody signed for and one that signed out do not.
+    #[test]
+    #[cfg(unix)]
+    fn only_the_persons_browsers_can_read() {
+        use aineb_core::passkey::TestPasskey;
+        use aineb_core::sealed::{open, reader_challenge, Reader, TestReader};
+        use std::sync::Arc;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let origin = format!("http://localhost:{}", listener.local_addr().unwrap().port());
+        let cfg = costorah_cloud::Config { origin: url::Url::parse(&origin).unwrap(), db_path: ":memory:".into(), key_path: None, mail_from: "t <t@localhost>".into(), new_key: false };
+        let st = Arc::new(costorah_cloud::AppState::new(cfg, costorah_cloud::mail::Mailer::memory()).unwrap());
+        let app = costorah_cloud::router(st.clone());
+        rt.spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let d = tempfile::tempdir().unwrap();
+        let me = "khan@example.com";
+        let (dir, server, st2) = (d.path().to_path_buf(), origin.clone(), st.clone());
+        let e = login(&dir, &LoginOptions { server: &server, name: "laptop", server_key: None, open_browser: false, max_wait: Duration::from_secs(60) }, &mut |l| {
+            if l.contains("/device") {
+                st2.approve_device_for_test(l.rsplit(' ').next().unwrap(), me).unwrap();
+            }
+        })
+        .unwrap();
+        // the passkey is on the account before the laptop looks, so it is trusted from the start
+        let (pk, stranger) = (TestPasskey::new(1), TestPasskey::new(2));
+        st.add_approver_for_test(me, &pk.key()).unwrap();
+        let svc = crate::service::Service::open(dir.clone(), Default::default()).unwrap();
+        svc.cloud_tick();
+        let account = st.account_for_test(me).unwrap();
+        let (rp_id, web) = rp(&e);
+        let signed_by = |p: &TestPasskey, r: &TestReader, name: &str| Reader { key: r.key.clone(), name: name.into(), assertion: p.sign(&rp_id, &web, &reader_challenge(&account, &r.key), 0x05) };
+        let (phone, pc, thief) = (TestReader::new(1), TestReader::new(2), TestReader::new(3));
+        st.add_reader_for_test(me, "s-phone", &signed_by(&pk, &phone, "Phone"));
+        st.add_reader_for_test(me, "s-pc", &signed_by(&pk, &pc, "PC"));
+        // a break-in at the server adds a browser of its own, with a passkey of its own
+        st.add_approver_for_test(me, &stranger.key()).unwrap();
+        st.add_reader_for_test(me, "s-thief", &signed_by(&stranger, &thief, "Evil"));
+        svc.cloud_tick();
+        let names = || crate::phonekey::browsers(&dir).into_iter().map(|b| b.name).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names(), ["PC", "Phone"].map(String::from).into());
+        let id = |r: &TestReader| aineb_core::sealed::reader_id(&r.key);
+        assert!(st.wraps_for_test(&id(&thief)).is_empty(), "no key for a browser that no trusted passkey signed for");
+        let key = |r: &TestReader| {
+            let (dev, no, w) = st.wraps_for_test(&id(r)).pop().unwrap();
+            assert_eq!(dev, e.device_id);
+            (no, r.unwrap(&w, no, &dev).expect("this browser's key"))
+        };
+        let (no, k) = key(&phone);
+        assert_eq!(key(&pc), (no, k));
+        let mine = crate::phonekey::load(&dir).unwrap();
+        let p = sealed::place("undo", &e.device_id, "x", "");
+        assert_eq!(open(&k, &p, &mine.seal(&p, "src/a.txt")).as_deref(), Some("src/a.txt"));
+        // nothing changed: no new key, nothing sent
+        svc.cloud_tick();
+        assert_eq!(key(&phone).0, no);
+        // the PC signs out: a new key that only the phone gets
+        st.end_session_for_test("s-pc");
+        svc.cloud_tick();
+        assert_eq!(names(), ["Phone"].map(String::from).into());
+        let (no2, k2) = key(&phone);
+        assert!(no2 > no && k2 != k && key(&pc).0 == no);
+        let later = crate::phonekey::load(&dir).unwrap().seal(&p, "secret name");
+        assert_eq!(open(&k2, &p, &later).as_deref(), Some("secret name"));
+        assert_eq!(open(&key(&pc).1, &p, &later), None);
+        let log = svc.recent(20).to_string();
+        assert!(log.contains("can now read") && log.contains("can no longer read") && !log.contains("Evil"), "{log}");
+        assert!(logout(&dir).unwrap() && !dir.join(crate::phonekey::FILE).exists());
     }
 
     /// A kill "off" that the cloud signed but no passkey did is not believed, and is not remembered.
@@ -930,7 +1043,7 @@ mod tests {
     }
 
     fn policy_with(k: &SigningKey, version: i64, approvers: Vec<ApproverKey>) -> Signed {
-        let p = PolicyPayload { v: 1, account: "acc_1".into(), device: "dev_1".into(), version, issued_at: 0, rules: vec![], limits: vec![], approvers };
+        let p = PolicyPayload { v: 1, account: "acc_1".into(), device: "dev_1".into(), version, issued_at: 0, rules: vec![], limits: vec![], approvers, readers: vec![] };
         Signed::new(k, "policy", &serde_json::to_vec(&p).unwrap())
     }
 
@@ -971,7 +1084,7 @@ mod tests {
         // CP-27: the server got the trusted passkey to sign the vouch older versions accepted (as a sign-in challenge)
         // and sends it along: the new passkey still waits for the person
         let ch: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(["costorah-add-approver-v1", "acc_1", &evil.key().cred_id, "ES256", &evil.key().key].join("\n").as_bytes()).into();
-        let mut p: Value = serde_json::to_value(PolicyPayload { v: 1, account: "acc_1".into(), device: "dev_1".into(), version: 4, issued_at: 0, rules: vec![], limits: vec![], approvers: vec![phone.key(), evil.key()] }).unwrap();
+        let mut p: Value = serde_json::to_value(PolicyPayload { v: 1, account: "acc_1".into(), device: "dev_1".into(), version: 4, issued_at: 0, rules: vec![], limits: vec![], approvers: vec![phone.key(), evil.key()], readers: vec![] }).unwrap();
         p["approvers"][1]["endorsement"] = serde_json::to_value(phone.sign(rp, origin, &ch, 0x05)).unwrap();
         apply_policy(d.path(), &mut e, &Signed::new(&k, "policy", p.to_string().as_bytes())).unwrap();
         assert_eq!(approvers(d.path()), vec![phone.key()], "a vouch is not enough");

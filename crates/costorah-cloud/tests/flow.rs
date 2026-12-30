@@ -1752,3 +1752,98 @@ async fn a_removed_passkey_has_a_day_to_object() {
     t.cookie = here;
     assert_eq!(t.get("/v1/me").await.1["passkeys"].as_array().unwrap().len(), 1);
 }
+
+/// A browser may read what laptops encrypted once a passkey signed for its key; signed out, it is off the list the laptops get.
+#[tokio::test]
+async fn browsers_that_may_read() {
+    use aineb_core::sealed::{self, TestReader};
+    let mut t = T::new();
+    let mut a = soft();
+    t.signup("khan@example.com", &mut a).await;
+    let key = SigningKey::from_bytes(&[11u8; 32]);
+    let dev = t.enroll(&key, "work laptop").await;
+    let device = dev["device_id"].as_str().unwrap().to_string();
+    let account = t.st.account_for_test("khan@example.com").unwrap();
+    let creds: Vec<String> = serde_json::from_value(t.get("/v1/approvals").await.1["credentials"].clone()).unwrap();
+    let mut n = 0u32;
+    let mut nonce = || {
+        n += 1;
+        format!("{n:032x}")
+    };
+    async fn readers(t: &mut T, key: &SigningKey, device: &str, nonce: String) -> (i64, Vec<sealed::Reader>) {
+        let (_, v) = t.signed(key, device, "GET", "/v1/device/policy", None, &nonce).await;
+        let sp: Signed = serde_json::from_value(v).unwrap();
+        let p: PolicyPayload = serde_json::from_slice(&sp.open(&t.st.server_pubkey(), "policy").unwrap()).unwrap();
+        (p.version, p.readers)
+    }
+    let (v0, none) = readers(&mut t, &key, &device, nonce()).await;
+    assert!(none.is_empty());
+
+    // only with a passkey's signature over this key and this account
+    let r = TestReader::new(1);
+    let other = TestReader::new(2);
+    let id = sealed::reader_id(&r.key);
+    let wrong = assert_with(&mut a, &sealed::reader_challenge(&account, &other.key), &creds);
+    assert_eq!(t.post("/v1/readers", json!({ "key": r.key, "name": "Phone", "assertion": wrong })).await.0, StatusCode::FORBIDDEN);
+    let good = assert_with(&mut a, &sealed::reader_challenge(&account, &r.key), &creds);
+    assert_eq!(t.post("/v1/readers", json!({ "key": "AAAA", "name": "Phone", "assertion": good })).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(t.post("/v1/readers/here", json!({ "id": id })).await.1["known"], false);
+    let (s, v) = t.post("/v1/readers", json!({ "key": r.key, "name": "Phone", "assertion": good })).await;
+    assert_eq!((s, v["id"].as_str()), (StatusCode::OK, Some(id.as_str())), "{v}");
+    let (v1, l) = readers(&mut t, &key, &device, nonce()).await;
+    assert!(v1 > v0 && l.len() == 1 && l[0].name == "Phone");
+
+    // the laptop hands its key over, and asks with an encrypted text
+    let k = [5u8; 32];
+    let w = sealed::wrap(&k, 7, &device, &r.key).unwrap();
+    assert_eq!(t.signed(&key, &device, "POST", "/v1/device/keys", Some(json!({ "no": 7, "wraps": [w] })), &nonce()).await.0, StatusCode::OK);
+    let bad = json!({ "no": 7, "wraps": [{ "reader": "<b>", "enc": "a", "ct": "a" }] });
+    assert_eq!(t.signed(&key, &device, "POST", "/v1/device/keys", Some(bad), &nonce()).await.0, StatusCode::BAD_REQUEST);
+    let ah = "ab".repeat(32);
+    let place = sealed::place("approval", &device, "req_aaaaaaaaaaaaaaaa", &ah);
+    let text = sealed::seal(&k, 7, [1; 12], &place, r#"{"tool":"Bash","summary":"git push --force"}"#);
+    let ask = |more: Value| {
+        let mut b = json!({ "id": "req_aaaaaaaaaaaaaaaa", "action_hash": ah, "expires_in": 60 });
+        b.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        Some(b)
+    };
+    for no in [json!({}), json!({ "sealed": text, "tool": "Bash", "summary": "x" }), json!({ "sealed": text, "summary": "x" }), json!({ "sealed": "git push --force" })] {
+        assert_eq!(t.signed(&key, &device, "POST", "/v1/device/approvals", ask(no.clone()), &nonce()).await.0, StatusCode::BAD_REQUEST, "{no}");
+    }
+    assert_eq!(t.signed(&key, &device, "POST", "/v1/device/approvals", ask(json!({ "sealed": text })), &nonce()).await.0, StatusCode::OK);
+    let (_, list) = t.get(&format!("/v1/approvals?reader={id}")).await;
+    let p = &list["pending"][0];
+    assert_eq!((p["tool"].as_str(), p["summary"].as_str()), (Some(""), Some("")));
+    let got: sealed::Wrapped = serde_json::from_value(json!({ "reader": id, "enc": list["keys"][0]["enc"], "ct": list["keys"][0]["ct"] })).unwrap();
+    let mine = r.unwrap(&got, 7, &device).unwrap();
+    assert!(sealed::open(&mine, &place, p["sealed"].as_str().unwrap()).unwrap().contains("--force"));
+    assert_eq!(t.get("/v1/approvals").await.1["keys"], json!([]));
+    assert!(!t.st.everything_for_test().contains("--force"));
+
+    // signing in again in the same browser changes nothing
+    t.login("khan@example.com", &mut a).await;
+    assert_eq!(readers(&mut t, &key, &device, nonce()).await.1.len(), 1);
+    assert_eq!(t.post("/v1/readers/here", json!({ "id": id })).await.1["known"], true);
+    // another account sees nothing of it
+    let cookie = t.cookie.clone();
+    t.cookie = None;
+    let mut b = soft();
+    t.signup("else@example.com", &mut b).await;
+    assert_eq!(t.get(&format!("/v1/approvals?reader={id}")).await.1["keys"], json!([]));
+    assert_eq!(t.post("/v1/readers/here", json!({ "id": id })).await.1["known"], false);
+    assert_eq!(t.req("DELETE", &format!("/v1/readers/{id}"), None, &[]).await.0, StatusCode::OK);
+    t.cookie = cookie;
+    assert_eq!(t.post("/v1/readers/here", json!({ "id": id })).await.1["known"], true, "only the owner removes it");
+    // signed out: gone from the list at once, and laptops are told; signed in again it counts without a new signature
+    let before = readers(&mut t, &key, &device, nonce()).await.0;
+    t.post("/v1/logout", json!({})).await;
+    let (after, l) = readers(&mut t, &key, &device, nonce()).await;
+    assert!(after > before && l.is_empty());
+    t.login("khan@example.com", &mut a).await;
+    assert_eq!(t.post("/v1/readers/here", json!({ "id": id })).await.1["known"], true);
+    assert_eq!(readers(&mut t, &key, &device, nonce()).await.1.len(), 1);
+    // removed for good
+    assert_eq!(t.req("DELETE", &format!("/v1/readers/{id}"), None, &[]).await.0, StatusCode::OK);
+    assert!(readers(&mut t, &key, &device, nonce()).await.1.is_empty());
+    assert_eq!(t.get(&format!("/v1/approvals?reader={id}")).await.1["keys"], json!([]));
+}

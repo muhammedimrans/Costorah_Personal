@@ -66,7 +66,7 @@ fn a1_web_allow_rule_lowers_a_built_in_ask() {
     report("A1 web allow rule lowers a built-in ask (force push)", matches!(after, service::Answer::Ask(_) | service::Answer::Deny(_)), &format!("before {before:?}; after {after:?}; {}", others.join("; ")));
 }
 
-/// A3: what the cloud learns when the phone is asked: the summary carries the command, secrets included.
+/// A3: what the phone shows when it is asked. The summary leaves the laptop encrypted, and without secrets.
 #[test]
 fn a3_approval_summary_carries_secrets_to_the_cloud() {
     let c = enrolled();
@@ -80,7 +80,7 @@ fn a3_approval_summary_carries_secrets_to_the_cloud() {
     let st = c.st.clone();
     let grab = std::thread::spawn(move || {
         for _ in 0..200 {
-            let found: Option<String> = st.db.lock().unwrap().query_row("SELECT summary FROM approvals ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0)).ok();
+            let found: Option<String> = st.db.lock().unwrap().query_row("SELECT device_id||' '||id||' '||action_hash||' '||sealed||' '||tool||summary FROM approvals ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0)).ok();
             if let Some(s) = found {
                 return s;
             }
@@ -91,7 +91,11 @@ fn a3_approval_summary_carries_secrets_to_the_cloud() {
     // a destructive local command that happens to carry a credential: no network, so outbound DLP does not apply
     let secret = "ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0000000000";
     let a = pre(&svc, "s1", "Bash", json!({ "command": format!("echo 'GITHUB_TOKEN={secret}' >> .env && rm -rf src/generated") }));
-    let summary = grab.join().unwrap();
+    let row = grab.join().unwrap();
+    let f: Vec<&str> = row.split(' ').collect();
+    assert_eq!(f[4], "", "the server got readable text: {row}");
+    let summary = phonekey::load(c.dir.path()).unwrap().open(&aineb_core::sealed::place("approval", f[0], f[1], f[2]), f[3]).expect("encrypted with the phone key");
+    assert!(summary.contains("rm -rf src/generated"), "{summary}");
     report("A3 approval summary keeps secrets off the cloud", !summary.contains(secret), &format!("answer {a:?}; cloud stored summary: {}", summary.replace(secret, "<THE TOKEN>")));
 }
 

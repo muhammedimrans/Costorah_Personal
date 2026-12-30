@@ -173,6 +173,8 @@ pub struct Service {
     problems: Mutex<Vec<String>>,
     /// fingerprints of passkeys waiting for confirmation that were already written to the log
     approvers_noted: Mutex<Vec<String>>,
+    /// the last problem with handing out the phone key, so that it is logged once
+    phone_key_error: Mutex<String>,
     /// when each agent last asked about a tool call: the only proof that its hook really runs
     seen_agents: Mutex<std::collections::BTreeMap<String, u64>>,
 }
@@ -377,6 +379,7 @@ impl Service {
             waiting: Mutex::new(HashMap::new()),
             dashboard_seen: AtomicU64::new(0),
             approvers_noted: Mutex::new(Vec::new()),
+            phone_key_error: Mutex::new(String::new()),
             seen_agents: Mutex::new(seen_agents),
             secret_files: Mutex::new(vec![]),
             keys: Mutex::new(vec![]),
@@ -1549,6 +1552,9 @@ impl Service {
             crate::cloud::sync(&self.dir, &keys)
         });
         self.note_approvers(&before);
+        if res.is_ok() {
+            self.phone_key();
+        }
         let prev_err = self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1.clone();
         match res {
             Ok(crate::cloud::Synced::Applied(v)) => {
@@ -1561,6 +1567,28 @@ impl Service {
                     self.audit_plain("cloud", "sync", "error", &e);
                 }
                 *self.cloud_state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (now(), Some(e));
+            }
+        }
+    }
+
+    /// Hand the phone key to browsers that a passkey signed for, and make a new one when a browser is gone.
+    fn phone_key(&self) {
+        let Some(e) = crate::cloud::load(&self.dir) else { return };
+        match Keys::load_or_create(&self.dir).and_then(|k| crate::phonekey::update(&self.dir, &k, &e)) {
+            Ok((new, gone)) => {
+                for b in new {
+                    self.audit_plain("cloud", "browser.reads", "ok", &format!("\"{}\" can now read this laptop's requests and names of deleted files (a passkey you trust signed for it)", b.name));
+                }
+                for b in gone {
+                    self.audit_plain("cloud", "browser.gone", "ok", &format!("\"{}\" can no longer read what this laptop sends (signed out or its passkey removed); new encryption key made", b.name));
+                }
+            }
+            Err(why) => {
+                let mut last = self.phone_key_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *last != why {
+                    self.audit_plain("cloud", "browser.reads", "error", &why);
+                    *last = why;
+                }
             }
         }
     }
@@ -1591,7 +1619,8 @@ impl Service {
                 "on_account": offered.iter().any(|k| k.same_key(&t.key)) }))
             .collect();
         let waiting: Vec<Value> = crate::cloud::waiting_approvers(&self.dir).iter().map(|k| json!({ "name": k.name, "fingerprint": k.fingerprint() })).collect();
-        json!({ "trusted": trusted, "waiting": waiting })
+        let browsers: Vec<Value> = crate::phonekey::browsers(&self.dir).iter().map(|b| json!({ "name": b.name, "since": b.since })).collect();
+        json!({ "trusted": trusted, "waiting": waiting, "browsers": browsers })
     }
 
     /// Log passkeys that became trusted with a policy (when connecting), and passkeys newly waiting for the person (once each).
@@ -1822,12 +1851,12 @@ impl Service {
     /// computer: the project's folder, the file below it and the agent.
     fn undo_offers(&self) -> Vec<(String, u64, String, Value)> {
         const MOST: usize = 60;
-        let Some(e) = crate::cloud::load(&self.dir) else { return vec![] };
+        let (Some(e), Ok(pk)) = (crate::cloud::load(&self.dir), crate::phonekey::load(&self.dir)) else { return vec![] };
         let short = |s: &str, n: usize| redact_summary(s).chars().map(|c| if c.is_control() { ' ' } else { c }).take(n).collect::<String>();
         let name = |p: &str| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.copies.gone().into_iter().filter(|g| g.copy && !g.back && !g.there).take(MOST).map(|g| {
             let outside = std::path::Path::new(&g.file).is_absolute();
-            let offer = crate::cloud::undo_offer(&e.device_id, g.id, g.ts, &g.root, &g.file);
+            let offer = crate::cloud::undo_offer(&pk, &e.device_id, g.id, g.ts, &g.root, &g.file);
             let v = json!({ "offer": offer, "file": short(&if outside { name(&g.file) } else { g.file.clone() }, 200), "project": if outside { "outside a project".to_string() } else { short(&name(&g.root), 80) }, "agent": short(&g.agent, 40), "ts": g.ts });
             (offer, g.id, g.file, v)
         }).collect()

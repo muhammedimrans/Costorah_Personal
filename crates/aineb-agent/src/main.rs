@@ -38,6 +38,7 @@ mod named;
 mod names_out;
 mod origins;
 mod papers;
+mod phonekey;
 mod pinned;
 mod planted;
 mod rare;
@@ -1093,6 +1094,15 @@ fn print_approvers() {
     for t in &trusted {
         let gone = if offered.iter().any(|k| k.same_key(&t.key)) { "" } else { " (no longer on your account, so it cannot approve)" };
         println!("  {}  {}  trusted {} ({}){gone}", t.key.fingerprint(), t.key.name, when(t.since), t.how);
+    }
+    let b = phonekey::browsers(&dir);
+    println!();
+    println!("Browsers that can read this laptop's requests and names of deleted files (everybody else, the account server too, sees them encrypted):");
+    if b.is_empty() {
+        println!("  none yet; open your account in a browser and choose \"Unlock with passkey\"");
+    }
+    for x in &b {
+        println!("  {}  since {}", x.name, when(x.since));
     }
     let w = cloud::waiting_approvers(&dir);
     if !w.is_empty() {

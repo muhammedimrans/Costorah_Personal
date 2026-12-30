@@ -42,13 +42,17 @@ The phone signs each approval with the person's passkey, so the cloud can relay 
 | Local API token | Laptop: `token`, for you only | as long as Costorah is installed | Your own programs |
 | Account: e-mail, passkey public keys | Account server | until you delete the account | You (*) |
 | Laptops: public keys, names, last check-in | Account server | until you remove the laptop | You (*) |
-| Approval requests: agent, one-line summary, action hash, answer | Account server | 30 days | You (*) |
-| Deleted files that can be put back: names, project folder, agent, time | Account server | 8 days | You (*) |
+| Approval requests: tool and one-line summary | Account server, **encrypted by the laptop** | 30 days | Only you (**) |
+| Deleted files that can be put back: names, project folder, agent | Account server, **encrypted by the laptop** | 8 days | Only you (**) |
+| When a request was made, a hash of it, your answer | Account server | 30 days | You (*) |
+| Rules and limits set on the web | Account server | until you change them | You (*) |
 | Your plan | Account server | until you delete the account | You (*) |
 
-(*) In your account, only you see it, and it is deleted after the time shown. We don't look at it. It is not end-to-end encrypted,
-though: whoever runs or breaks into the server could read it. That is why only names and short summaries go there, with known
-keys removed on the laptop first. How many laptops you use is counted from the list when it is needed, not stored. The
+(*) Only you see it in your account, but the server has to know it to work, so whoever runs the server could read it. We don't look at it
+unless you ask for help.
+
+(**) From v0.1.6 on. The server has no key for it, see "Reading on the phone" below. Older versions send it readable, and the account
+page names the laptops that still do. Known keys and passwords are removed on the laptop before anything is encrypted. How many laptops you use is counted from the list when it is needed, not stored. The
 [privacy policy](legal/PRIVACY.md) (draft) has the full list.
 
 ## Components
@@ -91,6 +95,23 @@ Reads the local log directly; nothing is uploaded to show it.
 
 One web app, installable on the phone home screen (PWA), so no app-store app is needed at first. Screens: sign-up,
 approvals, deleted files, laptops, rules, spending limits, account and plan, kill switch.
+
+### Reading on the phone: what the server can't read (from v0.1.6 on)
+
+`crates/aineb-core/src/sealed.rs` (both sides), `phonekey.rs` (laptop), `web/sealed.js` (browser).
+
+1. The laptop makes a random key, the **phone key**, and encrypts each summary and file name with it (AES-256-GCM, a fresh nonce
+   each time). The text is bound to the laptop, the request and its hash, so the server cannot show it for another request.
+2. Each browser makes its own key pair (P-256). The private half stays in the browser and cannot be read out, also not by the page.
+   You press "Unlock with passkey" once: your passkey signs the public half.
+3. The laptop checks that signature against the passkeys it trusts, then hands the phone key over, encrypted for that browser with HPKE
+   (RFC 9180: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM). A browser the server made up gets nothing.
+4. When a browser signs out or its passkey is removed, the laptop makes a new phone key for the ones that stay.
+
+Hashes that the server sees are mixed with a secret of the laptop, so it cannot try out which command or file they stand for.
+
+**What it does not do:** the page comes from the server. Somebody who changes the program on the server could make the page send away what it
+shows. This protects what is stored, not against a server that is taken over and changed. For the riskiest steps, answer on the laptop.
 
 ### 6. Sign-up and counts
 

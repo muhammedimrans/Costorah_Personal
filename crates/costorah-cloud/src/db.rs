@@ -9,8 +9,12 @@
 //!   ceremonies     in-flight passkey ceremonies (server-side state, 5 minutes), with a scrambled client address
 //!   device_codes   pending `aineb-agent login` requests (RFC 8628 device grant), 10 minutes
 //!   nonces         recently used request nonces of signed device requests (replay guard), 10 minutes
-//!   approvals      phone approval requests: tool, a short summary, the action's hash and the answer, 30 days
-//!   undo_files     names of deleted files that a laptop can put back (project folder, file, agent, time), 8 days
+//!   approvals      phone approval requests: the tool and a short summary, encrypted by the laptop (`sealed.rs`; laptops
+//!                  before v0.1.6 send them readable), a hash and the answer, 30 days
+//!   undo_files     names of deleted files that a laptop can put back (project folder, file, agent: encrypted the same
+//!                  way; time), 8 days
+//!   readers        public keys of the browsers that may read them, each signed for by a passkey
+//!   seal_wraps     a laptop's phone key, encrypted for one of those browsers
 //!   undo_asks      which of them the person asked for, with the passkey's signature, until the laptop answered (1 day)
 //!   kill_state     the remote kill switch, signed
 //!   push_subs      Web Push addresses of the person's phones
@@ -138,6 +142,27 @@ CREATE TABLE IF NOT EXISTS undo_asks (
   offers_json   TEXT NOT NULL,
   assertion_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS readers (
+  id            TEXT NOT NULL,
+  account_id    TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  key           TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  cred_id       TEXT NOT NULL,
+  assertion_json TEXT NOT NULL,
+  -- the sign-in this browser uses now: signed out, it reads nothing new
+  session       BLOB NOT NULL,
+  created_at    INTEGER NOT NULL,
+  PRIMARY KEY (account_id, id)
+);
+CREATE TABLE IF NOT EXISTS seal_wraps (
+  device_id     TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  no            INTEGER NOT NULL,
+  reader        TEXT NOT NULL,
+  enc           TEXT NOT NULL,
+  ct            TEXT NOT NULL,
+  at            INTEGER NOT NULL,
+  PRIMARY KEY (device_id, no, reader)
+);
 CREATE TABLE IF NOT EXISTS kill_state (
   account_id    TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
   seq           INTEGER NOT NULL,
@@ -188,6 +213,17 @@ pub fn open(path: &str) -> Result<Connection, String> {
     for (table, col) in [("sessions", "by_mail INTEGER NOT NULL DEFAULT 0"), ("accounts", "mail_login INTEGER NOT NULL DEFAULT 1"), ("passkeys", "transports TEXT NOT NULL DEFAULT ''"), ("passkeys", "wait_until INTEGER NOT NULL DEFAULT 0"), ("passkeys", "mailed INTEGER NOT NULL DEFAULT 0"), ("passkeys", "leaves_at INTEGER NOT NULL DEFAULT 0"), ("sessions", "cred_id BLOB")] {
         let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col};"));
     }
+    // encrypted by the laptop (sealed.rs)
+    for (table, col) in [("approvals", "sealed"), ("undo_files", "sealed"), ("undo_files", "sealed_why")] {
+        let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} TEXT NOT NULL DEFAULT '';"));
+    }
+    let _ = c.execute_batch("ALTER TABLE devices ADD COLUMN seals INTEGER NOT NULL DEFAULT 0;");
+    // a browser that is signed out reads nothing new: the laptops hear of it with the next signed rules (phone.rs, readers)
+    c.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS reader_out AFTER DELETE ON sessions WHEN EXISTS (SELECT 1 FROM readers WHERE session=OLD.token_hash) \
+         BEGIN UPDATE accounts SET policy_version=policy_version+1 WHERE id=OLD.account_id; END;",
+    )
+    .map_err(|e| format!("schema: {e}"))?;
     // the web had a Pause button that did nothing (CP-38); the column stays so that older databases keep working
     let _ = c.execute("UPDATE devices SET paused=0 WHERE paused<>0", []);
     #[cfg(unix)]
@@ -216,6 +252,9 @@ pub fn sweep(c: &Connection, now: i64) {
     let _ = c.execute("DELETE FROM undo_files WHERE added_at < ?1", [now - crate::phone::UNDO_KEEP_SECS]);
     let _ = c.execute("DELETE FROM undo_asks WHERE asked_at < ?1", [now - crate::phone::UNDO_ASK_SECS]);
     let _ = c.execute("DELETE FROM email_sends WHERE sent_at < ?1", [now - 86400]);
+    // a browser that is signed out for a month, and phone keys that no kept request was encrypted with
+    let _ = c.execute("DELETE FROM readers WHERE created_at < ?1 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.token_hash=readers.session)", [now - 30 * 86400]);
+    let _ = c.execute("DELETE FROM seal_wraps WHERE EXISTS (SELECT 1 FROM seal_wraps n WHERE n.device_id=seal_wraps.device_id AND n.no>seal_wraps.no AND n.at < ?1)", [now - APPROVAL_KEEP_SECS]);
     let _ = c.execute("DELETE FROM stripe_events WHERE received_at < ?1", [now - 30 * 86400]);
     let _ = c.execute("DELETE FROM invites WHERE expires_at < ?1", [now - 90 * 86400]);
 }
