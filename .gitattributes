@@ -1,0 +1,2 @@
+# signed byte for byte: git must not change line ends in here
+crates/aineb-agent/tests/data/release/* -text

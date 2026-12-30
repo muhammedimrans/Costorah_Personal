@@ -219,7 +219,15 @@ fn url_of(latest: &str, version: &str) -> Option<String> {
 pub fn genuine(file: &Path, latest: &str, keys: &[VerifyingKey], versions: &[&str]) -> Result<Option<(String, String)>, String> {
     let mut h = Sha256::new();
     let mut f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    std::io::copy(&mut f, &mut h).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut part = vec![0u8; 64 * 1024];
+    loop {
+        match std::io::Read::read(&mut f, &mut part) {
+            Ok(0) => break,
+            Ok(n) => h.update(&part[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(format!("{}: {e}", file.display())),
+        }
+    }
     let have = aineb_core::canary::hex(&h.finalize());
     let mut urls: Vec<String> = versions.iter().filter_map(|v| url_of(latest, v)).collect();
     urls.push(latest.to_string());
@@ -312,6 +320,19 @@ mod tests {
         let b = serde_json::to_vec(m).unwrap();
         let s = aineb_core::cloudproto::b64(&k.sign(&b).to_bytes());
         (b, s)
+    }
+
+    /// The manifest of v0.1.5 as it was released, with the key it was signed with. Whoever raises a crypto library finds out
+    /// here, and not from users, whether programs and signatures that are out there still fit together.
+    #[test]
+    fn a_real_release_still_checks() {
+        let key = parse_key("QHm6nK7CYS+XUQKKzYUR/LvEuvAoNQjE6lt4mWqwg14=").unwrap();
+        let (m, sig) = (include_bytes!("../tests/data/release/v0.1.5.json"), include_str!("../tests/data/release/v0.1.5.json.sig"));
+        let read = verify(&[key], m, sig).unwrap();
+        assert_eq!((read.version.as_str(), read.files.len() > 4), ("0.1.5", true));
+        let mut other = m.to_vec();
+        other[40] ^= 1;
+        assert!(verify(&[key], &other, sig).is_err());
     }
 
     #[test]

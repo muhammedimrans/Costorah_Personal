@@ -5,7 +5,7 @@ use crate::audit::Log;
 use crate::canary::{hex, CanaryRegistry};
 use crate::taint::*;
 use ed25519_dalek::{Signature, VerifyingKey};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, RwLock};
