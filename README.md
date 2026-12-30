@@ -160,6 +160,9 @@ listens on your own computer (127.0.0.1). Everything works without an account. R
 the cloud, checked on the laptop, and can never lift a block or a question. Spending limits set on the web can only make
 things stricter.
 
+It is small, too: 35 to 45 MB of memory, less than 1% of one processor core while it waits, and about 0.05 seconds for each check
+(v0.1.5, measured on 30 December 2026 on a Windows 11 PC with 4 cores; memory and processor also on Linux).
+
 ## 🚀 Install
 
 **One command. No compiling, no administrator rights.** Each installer downloads the prebuilt `aineb-agent` for your
