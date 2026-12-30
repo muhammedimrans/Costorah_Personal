@@ -22,6 +22,16 @@ self.addEventListener("push", (e) => {
             title = "Costorah: " + (gone.length === 1 ? "a file was" : gone.length + " files were") + " deleted on " + gone[0].device;
             body = "You were not asked about it. Open to put " + (gone.length === 1 ? "it" : "them") + " back.";
             tag = "costorah-undo"; url = "/#/undo"; stay = false;
+          } else {
+            const m = await fetch("/v1/me", { credentials: "same-origin" });
+            const keys = m.ok ? (await m.json()).passkeys || [] : [];
+            if (keys.some((k) => k.leaves_at)) {
+              title = "Costorah: a passkey is being removed"; body = "Was it you? Open to check, or to keep it.";
+              tag = "costorah-passkey"; url = "/#/overview";
+            } else if (keys.some((k) => k.waits_until)) {
+              title = "Costorah: a passkey was added"; body = "Someone signed in with a code by e-mail and added it. Was it you? Open to check.";
+              tag = "costorah-passkey"; url = "/#/overview";
+            }
           }
         }
       }

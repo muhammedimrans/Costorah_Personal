@@ -47,8 +47,8 @@
         <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M48.85 46.14 A22 22 0 1 1 48.85 17.86" class="logo-ring"/><circle cx="32" cy="32" r="7" class="logo-dot"/></svg></span>
         <span class="logo-text"><span class="logo-name">Costorah Personal</span><span class="logo-sub">Agent guard for your laptop</span></span>
       </div>
-      <h1 class="auth-title">Sign in</h1>
-      <p class="quiet">Use your passkey, or get a code by e-mail. Costorah never asks for a password.</p>
+      <h1 class="auth-title" id="auth-title">Sign in</h1>
+      <p class="quiet" id="auth-sub">Use your passkey, or get a code by e-mail. Costorah never asks for a password.</p>
       <form id="signin-form" class="stack">
         <label class="field"><span>E-mail</span><input id="email" type="email" autocomplete="username webauthn" required></label>
         <label id="invite-row" class="field" hidden><span>Invite code or plan key (for a new account)</span><input id="invite" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="CST-XXXX-XXXX-XXXX"></label>
@@ -58,7 +58,7 @@
         <p class="center"><button type="button" id="recover-open" class="btn btn-quiet">Lost your passkey?</button></p>
       </form>
       <form id="recover-form" class="stack" hidden>
-        <p>Recover your account with one of the recovery codes you saved when you signed up, and a code we send to your e-mail. Then you make a new passkey.</p>
+        <p>Recover your account with one of the recovery codes you saved when you made your first passkey, and a code we send to your e-mail. Then you make a new passkey.</p>
         <label class="field"><span>E-mail</span><input id="rec-email" type="email" autocomplete="username" required></label>
         <button type="button" id="rec-send" class="btn btn-plain btn-lg btn-block">Send me an e-mail code</button>
         <label class="field"><span>Code from the e-mail</span><input id="rec-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
@@ -72,14 +72,24 @@
         <p>If <strong id="mail-email"></strong> has an account, we sent it an 8-digit code.</p>
         <label class="field"><span>Code from the e-mail</span><input id="mail-code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required></label>
         <button type="submit" class="btn btn-go btn-lg btn-block">Sign in</button>
+        <button type="button" id="mail-again" class="btn btn-plain btn-lg btn-block" data-again>Send a new code</button>
         <p class="hint">With a code you can look at your account and stop your agents. Approving a step, your rules and your laptops need your passkey.</p>
         <p class="center"><button type="button" id="mail-close" class="btn btn-quiet">Back to sign in</button></p>
       </form>
       <form id="code-form" class="stack" hidden>
         <p>We sent a 6-digit code to <strong id="code-email"></strong>.</p>
         <label class="field"><span>Code</span><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
-        <button type="submit" class="btn btn-go btn-lg btn-block">Create my passkey</button>
+        <button type="submit" class="btn btn-go btn-lg btn-block">Continue</button>
+        <button type="button" id="code-again" class="btn btn-plain btn-lg btn-block" data-again>Send a new code</button>
+        <p class="hint">Nothing there after a minute? Look in the spam folder. If this address has an account already, the e-mail says so: go back and sign in.</p>
+        <p class="center"><button type="button" id="code-close" class="btn btn-quiet">Use another address</button></p>
       </form>
+      <div id="key-step" class="stack" hidden>
+        <p>Now make a passkey: your face, fingerprint or PIN on this device, or your phone. There is no password to remember.</p>
+        <button type="button" id="key-now" class="btn btn-go btn-lg btn-block"><svg class="ic"><use href="#i-key"/></svg>Make my passkey</button>
+        <button type="button" id="key-later" class="btn btn-plain btn-lg btn-block">Later</button>
+        <p class="hint">You need it to connect a laptop, to set rules and to approve steps from your phone. If Windows asks for a USB key, cancel: switch on a PIN under Settings &gt; Accounts &gt; Sign-in options and try again, or choose your phone.</p>
+      </div>
       <p class="note"><svg class="ic ok"><use href="#i-shield"/></svg><span>Your prompts, files and logs stay on your laptop. Your account holds your e-mail, your passkeys, scrambled copies of your recovery codes, the names and keys of your laptops, short summaries of what waits for your OK, and the names of deleted files you can put back.</span></p>
     </section>
     <section class="panel-glow auth-hero" aria-hidden="true">
@@ -169,9 +179,21 @@
       <a href="#/account" data-nav="account">Account</a>
     </nav>
 
+    <section id="no-key" class="panel card" hidden>
+      <div class="card-head"><div><h2>Make your passkey</h2><p class="quiet">You need it to connect a laptop, to set rules and to approve steps from your phone. It takes a few seconds: your face, fingerprint or PIN.</p></div></div>
+      <div class="row"><button type="button" id="no-key-make" class="btn btn-go"><svg class="ic"><use href="#i-key"/></svg>Make my passkey</button></div>
+    </section>
     <section id="by-mail" class="panel card" hidden>
-      <div class="card-head"><div><h2>You signed in with a code by e-mail</h2><p class="quiet">You can look at everything and stop your agents. Approving a step, your rules and your laptops need your passkey.</p></div></div>
-      <div class="row"><button type="button" id="by-mail-key" class="btn btn-plain">Use my passkey</button></div>
+      <div class="card-head"><div><h2 id="by-mail-title">You signed in with a code by e-mail</h2><p id="by-mail-text" class="quiet"></p></div></div>
+      <div class="row"><button type="button" id="by-mail-key" class="btn btn-go">Use my passkey</button><button type="button" id="by-mail-add" class="btn btn-plain"><svg class="ic"><use href="#i-plus"/></svg>Add a passkey on this device</button></div>
+    </section>
+    <section id="leaving-keys" class="panel card" hidden>
+      <div class="card-head"><div><h2>A passkey is being removed</h2><p class="quiet">It approves nothing any more. If you did not start this, keep it, then remove passkeys you do not know.</p></div></div>
+      <ul id="leaving-keys-list" class="mini-list"></ul>
+    </section>
+    <section id="new-keys" class="panel card" hidden>
+      <div class="card-head"><div><h2>Is this new passkey yours?</h2><p class="quiet">It was added after a sign-in with a code by e-mail. If you did not do that, remove it, switch off signing in by e-mail under Account and plan, and change the password of your mailbox.</p></div></div>
+      <ul id="new-keys-list" class="mini-list"></ul>
     </section>
 
     <!-- ---------------------------------------------------- overview -->
@@ -404,7 +426,7 @@
             <button type="button" class="btn btn-plain" data-add-passkey><svg class="ic"><use href="#i-plus"/></svg>Add</button>
           </div>
           <ul id="passkeys" class="mini-list"></ul>
-          <label class="check"><input id="mail-login" type="checkbox"><span>Also let me sign in with a code by e-mail. It opens less than a passkey: no approving, no changes to rules or laptops.</span></label>
+          <label class="check"><input id="mail-login" type="checkbox"><span>Also let me sign in with a code by e-mail. It opens less than a passkey: no approving, no changes to rules or laptops. A passkey added that way counts fully after 24 hours, or when you confirm it.</span></label>
         </section>
         <section class="panel card">
           <div class="card-head">

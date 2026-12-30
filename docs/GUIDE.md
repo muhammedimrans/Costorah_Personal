@@ -634,13 +634,27 @@ from the account, its dashboard and `aineb-agent doctor` say so: the remote kill
 **Deleting your account.** Account > Delete account. It ends a paid plan and removes your data from the server at once
 (daily backups keep it for up to 7 days). Your laptop goes on protecting you without an account.
 
+**Making an account.** Type your e-mail address, and the code we send you (you can ask for a new one after a minute). Then make a passkey,
+right away or later. Without one you can look around; connecting a laptop, rules and phone approvals ask for it. With your first passkey
+you get ten recovery codes, shown once: save them.
+
 **Signing in on a computer without your passkey.** If the passkey is on your phone, choose your phone in the window and scan the code
 (Bluetooth on, on both). Or choose **E-mail me a sign-in code**. With a code you can look at everything and stop your agents for a day;
 approving, rules and laptops still need the passkey. Under Account and plan you can switch this way in off. When Windows asks for a USB
 security key, it found no passkey here: cancel and use one of these two ways.
 
-**If you lose a device.** Open your account on the web and remove its passkey under Account and plan. That also signs out
-your other browsers. You need to have signed in in the last 10 minutes. If you have no passkey left, use a recovery code: this
+**Adding a passkey on a new device.** Sign in there with a code by e-mail and choose **Add a passkey on this device** within 10
+minutes. It signs you in from then on. For 24 hours it opens no more than the code did, because somebody else could be reading your
+e-mail. After that it opens rules, laptops and approvals, but it cannot remove your other passkeys, make recovery codes or delete the
+account until you confirm it. To use it fully at once, open your account on a device with a passkey you had before and choose **It is mine**. If you did not
+add it, choose **Not mine, remove**, switch off signing in by e-mail and change the password of your mailbox. To let the new passkey
+approve steps, confirm it on each laptop as well: `aineb-agent approvers`.
+
+**If you lose a device.** Open your account on the web and remove its passkey under Account and plan. It approves nothing from then
+on, and your other browsers are signed out. For 24 hours it can still sign in and stop its removal, so that nobody who gets into your
+account can lock you out in one step. If the device was lost or stolen, choose **Remove now** and type a recovery code: then it is gone
+at once (the codes must be older than 24 hours). If you get the message that a passkey is being removed and it was not you, sign in with
+it and choose **Keep it**. You need to have signed in in the last 10 minutes. If you have no passkey left, use a recovery code: this
 removes the old passkeys unless you choose to keep them.
 
 **Phone approvals and remote kill.** Open `/approve` on your phone, sign in with a passkey and tap "Get notifications on
