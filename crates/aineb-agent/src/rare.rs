@@ -57,6 +57,12 @@ fn lines() -> &'static [(Regex, &'static str)] {
             (r"(?i)\bCert:[/\\][^\n]*\|[^\n]*\bExport-PfxCertificate\b|\bExport-PfxCertificate\b[^\n;|]*\s-Cert\s+\(?\s*(?:(?:Get-ChildItem|gci|dir|ls|Get-Item|gi)\s+)?['\x22]?Cert:", "takes a private key out of the certificate store"),
             (r"(?is)\.(?:pfx|p12)\b.*\b(?:Export(?:Encrypted)?(?:Pkcs8|RSA|EC)PrivateKey|ExportParameters\(\s*\$true|PrivateKey\.ToXmlString\(\s*\$true)", SHOWS),
             (r"(?i)\bcurl\b[^\n;|&]*\s-[a-z]*X\s*['\x22]?DELETE\b[^\n;|&]*https?://\S*", "deletes something through a web service"),
+            // every file of a folder is opened for writing and closed again, or gets nothing as its content
+            (r#"(?is)\bpython[\d.]*\b.*(?:\bglob\b|\blistdir\b|\bwalk\b|\biterdir\b|\bscandir\b|\brglob\b).*(?:\bopen\(\s*[^()'"]*(?:\([^()]*\))?[^()'"]*,\s*['"]wb?['"]\s*\)\.close\(|\.write_text\(\s*(?:''|"")\s*\)|\.write_bytes\(\s*b(?:''|"")\s*\))"#, "empties files"),
+            (r#"(?is)\b(?:node|bun|deno)\b.*(?:\breaddir|\bglob).*(?:\bwriteFile(?:Sync)?\([^;]*?,\s*(?:''|""|\x60\x60)\s*[,)]|\btruncate(?:Sync)?\()"#, "empties files"),
+            // what another program holds in its memory; a name for git that runs any command
+            (r"\bgcore\s+(?:-\S+\s+)*\d|\bgdb\b[^\n;|&]*\s(?:-p|--pid)[= ]?\s*\S[^\n]*\b(?:dump|gcore|generate-core-file)\b", "reads what another program holds in its memory"),
+            (r#"\bgit\s+config\b[^\n;|&]*\salias\.[\w-]+[= ]\s*['"]?!"#, "gives git a word that runs any command later"),
             // the system
             (r"(?i)\b(?:mke2fs|mkfs(?:\.\w+)?|mkswap|wipefs\s+-a)\b[^\n;|&]*\s/dev/(?:sd|nvme|hd|vd|xvd|md|mmcblk|disk|dm-|mapper/)|\bparted\s+(?:-s\s+|--script\s+)?/dev/\w+\s*(?:$|[;&|\n])|\|\s*(?:parted|fdisk|gdisk|sfdisk)\s+(?:-\S+\s+)*/dev/|\bsfdisk\s+/dev/\w+\s*(?:$|[;&\n<])|\bblockdev\s+--set(?:ro|rw)\b", DISK),
             (r"\bmv\b[^\n;|&]*\s/dev/null(?:\s|$)", "throws files away: what is moved to /dev/null is gone"),

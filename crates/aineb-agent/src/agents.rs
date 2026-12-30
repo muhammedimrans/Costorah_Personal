@@ -578,7 +578,10 @@ fn first(v: &Value, keys: &[&str]) -> String {
 
 /// A relative path made absolute against the agent's working folder, so path rules see the real file.
 fn abs(cwd: &str, p: &str) -> String {
-    if p.is_empty() || p.starts_with('/') || p.starts_with('~') || cwd.is_empty() || p.contains(":\\") {
+    // a drive letter counts with either slash: Codex writes `C:/...` on Windows
+    let b = p.as_bytes();
+    let drive = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\');
+    if p.is_empty() || p.starts_with(['/', '~']) || p.starts_with("\\\\") || drive || cwd.is_empty() || p.contains(":\\") {
         p.to_string()
     } else {
         format!("{}/{}", cwd.trim_end_matches('/'), p.trim_start_matches("./"))
@@ -1503,5 +1506,20 @@ mod tests {
         assert!(opencode_mcp_rewrite(&mut v, EXE, true).is_empty());
         assert_eq!(opencode_mcp_rewrite(&mut v, EXE, false), vec!["fs"]);
         assert_eq!(v, orig);
+    }
+}
+
+#[cfg(test)]
+mod drive_paths {
+    use super::*;
+    #[test]
+    fn a_drive_path_stays_itself() {
+        for p in ["C:/Users/me/x.txt", "c:\\Users\\me\\x.txt", "\\\\server\\share\\x", "/etc/x", "~/x"] {
+            let v = json!({ "session_id": "s", "cwd": "C:\\work\\proj", "tool_name": "apply_patch", "tool_input": { "command": format!("*** Begin Patch\n*** Add File: {p}\n+hi\n*** End Patch\n") } });
+            assert_eq!(codex_normalize(&v)[0]["tool_input"]["file_path"], p, "{p}");
+        }
+        let v = json!({ "session_id": "s", "cwd": "C:\\work\\proj", "tool_name": "apply_patch", "tool_input": { "command": "*** Begin Patch\n*** Delete File: C:/Users/me/x.txt\n*** End Patch\n" } });
+        assert!(!codex_normalize(&v)[0]["tool_input"]["command"].as_str().unwrap().contains("proj"));
+        assert_eq!(codex_normalize(&json!({ "session_id": "s", "cwd": "C:\\work\\proj", "tool_name": "apply_patch", "tool_input": { "command": "*** Begin Patch\n*** Add File: src/a.txt\n+hi\n*** End Patch\n" } }))[0]["tool_input"]["file_path"], "C:\\work\\proj/src/a.txt");
     }
 }

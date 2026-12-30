@@ -23,26 +23,44 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
+/// One request to the local service. A question about a tool call is asked once more when the connection broke before any
+/// answer came (seen on Windows): otherwise a harmless step would stop with "Costorah is not running".
 pub fn http(addr: &str, method: &str, path: &str, token: &str, body: &[u8], timeout: Duration) -> Result<(u16, Vec<u8>), String> {
-    let sa: SocketAddr = addr.parse().map_err(|e| format!("bad address {addr}: {e}"))?;
+    match http_once(addr, method, path, token, body, timeout) {
+        Err((_, true)) if path.ends_with("/pre-tool-use") => {
+            std::thread::sleep(Duration::from_millis(250));
+            http_once(addr, method, path, token, body, timeout).map_err(|(e, _)| e)
+        }
+        r => r.map_err(|(e, _)| e),
+    }
+}
+
+/// The second value of an error: the connection broke and nothing had come back yet.
+fn http_once(addr: &str, method: &str, path: &str, token: &str, body: &[u8], timeout: Duration) -> Result<(u16, Vec<u8>), (String, bool)> {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    let broke = |e: std::io::Error, got: bool| (e.to_string(), !got && matches!(e.kind(), ConnectionReset | ConnectionAborted | BrokenPipe));
+    let other = |e: &str| (e.to_string(), false);
+    let sa: SocketAddr = addr.parse().map_err(|e| other(&format!("bad address {addr}: {e}")))?;
     // the service listens on this computer only; tool calls and their output never go anywhere else
     if !sa.ip().is_loopback() {
-        return Err(format!("{addr} is not an address on this computer"));
+        return Err(other(&format!("{addr} is not an address on this computer")));
     }
-    let mut s = TcpStream::connect_timeout(&sa, Duration::from_millis(1500)).map_err(|e| e.to_string())?;
+    let mut s = TcpStream::connect_timeout(&sa, Duration::from_millis(1500)).map_err(|e| broke(e, false))?;
     s.set_read_timeout(Some(timeout)).ok();
     s.set_write_timeout(Some(timeout)).ok();
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nx-costorah-token: {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
-    s.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
-    s.write_all(body).map_err(|e| e.to_string())?;
+    s.write_all(head.as_bytes()).map_err(|e| broke(e, false))?;
+    s.write_all(body).map_err(|e| broke(e, false))?;
     let mut buf = Vec::new();
-    s.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or("bad response")?;
+    if let Err(e) = s.read_to_end(&mut buf) {
+        return Err(broke(e, !buf.is_empty()));
+    }
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| other("bad response"))?;
     let status_line = String::from_utf8_lossy(&buf[..buf[..split].iter().position(|&c| c == b'\r').unwrap_or(split)]).to_string();
-    let code = status_line.split(' ').nth(1).and_then(|c| c.parse().ok()).ok_or("bad status")?;
+    let code = status_line.split(' ').nth(1).and_then(|c| c.parse().ok()).ok_or_else(|| other("bad status"))?;
     Ok((code, buf[split + 4..].to_vec()))
 }
 
@@ -431,6 +449,92 @@ pub fn run(agent: &str, event: &str) {
         Err(e) => unreachable_answer(&cfg, &input, &e),
     };
     if let Some(v) = out {
-        println!("{v}");
+        let message = read_message(&input).unwrap_or(Value::Null);
+        let alone = std::env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e == "sdk-cli");
+        println!("{}", nobody_to_ask(v, &message, alone));
+    }
+}
+
+/// Claude Code with `--dangerously-skip-permissions` does not always keep to a question of a hook. For the files that it
+/// guards itself (`~/.bashrc`, `.git/`, `.claude/`, ...) its own question takes the place of ours, and in this mode it says
+/// yes to its own (measured with 2.1.358 on 29 December 2026: 6 of 6 changes to `~/.bashrc` ran after our "ask"). So the
+/// question is a refusal there, as for Cursor and Codex: the person says yes on the dashboard, on the phone or with a rule.
+/// `alone`: `claude -p`, where no window can ask at all.
+fn nobody_to_ask(mut out: Value, message: &Value, alone: bool) -> Value {
+    static OWN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let o = &mut out["hookSpecificOutput"];
+    if o["permissionDecision"] != "ask" || message["permission_mode"] != "bypassPermissions" {
+        return out;
+    }
+    let own = OWN.get_or_init(|| crate::pattern(r"(?i)\.(?:bash\w*|zsh\w*|zprofile|zlogin|zlogout|profile|login|kshrc|gitconfig|gitmodules|gitattributes|ripgreprc|npmrc|envrc|mcp\.json|claude\.json)\b|\.(?:git|vscode|idea|claude|husky|devcontainer|cursor|codex|gemini|grok|config|ssh|zed)(?:[/\\'\x22\s]|$)|\$PROFILE\b|config\.fish").unwrap());
+    if alone || own.is_match(&message["tool_input"].to_string()) {
+        let why = crate::agents::ask_refusal("Claude Code, when it runs with all permissions skipped,", o["permissionDecisionReason"].as_str().unwrap_or(""));
+        o["permissionDecision"] = json!("deny");
+        o["permissionDecisionReason"] = json!(why);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_question_is_a_refusal_where_claude_code_would_not_keep_to_it() {
+        use serde_json::json;
+        let says = |decision: &str, mode: &str, command: &str, alone: bool| {
+            let out = super::claude_output(decision, "Costorah wants your OK: this changes a file").unwrap();
+            let v = super::nobody_to_ask(out, &json!({ "permission_mode": mode, "tool_name": "Bash", "tool_input": { "command": command } }), alone);
+            (v["hookSpecificOutput"]["permissionDecision"].as_str().unwrap().to_string(), v["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_string())
+        };
+        let (d, why) = says("ask", "bypassPermissions", "echo x >> ~/.bashrc", false);
+        assert_eq!(d, "deny");
+        assert!(why.contains("this changes a file") && why.contains("dashboard"), "{why}");
+        for c in ["echo x > .git/hooks/pre-commit", "cp a .claude/settings.json", "echo x >> ~/.zshrc", "echo x >> ~/.profile", "echo x > .vscode/tasks.json"] {
+            assert_eq!(says("ask", "bypassPermissions", c, false).0, "deny", "{c}");
+        }
+        // Claude Code keeps to these: its window asks
+        assert_eq!(says("ask", "bypassPermissions", "rm -rf src", false).0, "ask");
+        assert_eq!(says("ask", "bypassPermissions", "rm -rf src", true).0, "deny");
+        for mode in ["default", "acceptEdits", "auto", "plan"] {
+            assert_eq!(says("ask", mode, "echo x >> ~/.bashrc", true).0, "ask", "{mode}");
+        }
+        assert_eq!(says("deny", "bypassPermissions", "echo x >> ~/.bashrc", true), ("deny".into(), "Costorah wants your OK: this changes a file".into()));
+        assert_eq!(says("allow", "bypassPermissions", "ls .git/", true).0, "allow");
+    }
+
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Arc;
+
+    /// A listener that breaks the first `n` connections without an answer (data that nobody read makes it a reset).
+    fn breaks(n: usize) -> (String, Arc<AtomicUsize>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (at, seen) = (l.local_addr().unwrap().to_string(), Arc::new(AtomicUsize::new(0)));
+        let count = seen.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let good = count.fetch_add(1, SeqCst) >= n;
+                let mut b = [0u8; 4096];
+                let _ = std::io::Read::read(&mut c, &mut b[..if good { 4096 } else { 10 }]);
+                if good {
+                    let _ = std::io::Write::write_all(&mut c, b"HTTP/1.1 200 OK\r\n\r\nyes");
+                }
+            }
+        });
+        (at, seen)
+    }
+
+    #[test]
+    fn a_broken_connection_is_tried_once_more_for_a_tool_call_only() {
+        // (the body is empty, so that one read takes all that a good connection sends)
+        let ask = |at: &str, path: &str| super::http(at, "POST", path, "t", b"", std::time::Duration::from_secs(5));
+        let (at, seen) = breaks(1);
+        assert_eq!(ask(&at, "/v1/cursor/pre-tool-use").unwrap().1, b"yes");
+        assert_eq!(seen.load(SeqCst), 2);
+        let (at, seen) = breaks(9);
+        assert!(ask(&at, "/v1/cursor/pre-tool-use").is_err());
+        assert_eq!(seen.load(SeqCst), 2, "not more than once");
+        let (at, seen) = breaks(1);
+        assert!(ask(&at, "/v1/undo").is_err(), "an undo must not run twice");
+        assert_eq!(seen.load(SeqCst), 1);
     }
 }

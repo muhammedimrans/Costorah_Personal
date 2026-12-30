@@ -27,6 +27,8 @@ rand = "0.9"
 regex = "1"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 toml_edit = "0.25"
+# reads the names in a .tar.gz before it is sent away (no unsafe code; the Rust standard library uses it too)
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 # system calls for the hard lock (Linux: namespaces, mounts, seccomp; macOS: signals); the crate the Rust standard
