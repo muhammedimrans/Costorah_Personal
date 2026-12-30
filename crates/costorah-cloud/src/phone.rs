@@ -49,11 +49,11 @@ fn approver_from_passkey(pk: &Passkey, name: &str) -> Option<ApproverKey> {
     }
 }
 
-/// The passkeys of an account that can sign approvals.
+/// The passkeys of an account that can sign approvals. One that was added with a code by e-mail and still waits is not among them.
 pub fn approver_keys(c: &Connection, account: &str) -> R<Vec<ApproverKey>> {
-    let mut q = c.prepare("SELECT passkey_json, name, approver_json FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let mut q = c.prepare("SELECT passkey_json, name, approver_json FROM passkeys WHERE account_id=?1 AND wait_until<=?2 ORDER BY created_at").map_err(internal)?;
     let rows = q
-        .query_map([account], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))
+        .query_map(params![account, now()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))
         .map_err(internal)?;
     let mut out = vec![];
     for r in rows {

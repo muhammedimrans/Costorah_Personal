@@ -862,7 +862,7 @@ async fn sign_in_with_a_code_by_mail() {
     let cred = me["passkeys"][0]["cred_id"].as_str().unwrap().to_string();
     for (m, p, b) in [
         ("POST", "/v1/device/approve".to_string(), json!({ "user_code": dc["user_code"], "approve": true })),
-        ("POST", "/v1/passkeys/start".into(), json!({})),
+        ("POST", format!("/v1/passkeys/{cred}/confirm"), json!({})),
         ("DELETE", format!("/v1/passkeys/{cred}"), json!({})),
         ("PUT", "/v1/policy".into(), json!({ "rules": [], "limits": [] })),
         ("POST", "/v1/recovery/codes".into(), json!({})),
@@ -888,7 +888,7 @@ async fn sign_in_with_a_code_by_mail() {
 }
 
 /// The code is enough for an account; the passkey comes now or later. Until then nothing that a passkey guards opens, and
-/// once there is one, a code by e-mail cannot add another.
+/// once there is one, the other browsers that came with a code are out.
 #[tokio::test]
 async fn sign_up_first_and_the_passkey_later() {
     let mut t = T::new();
@@ -932,9 +932,9 @@ async fn sign_up_first_and_the_passkey_later() {
     t.cookie = thief_or_owner;
     let mut b = soft();
     let cred = b.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(other["options"].clone()).unwrap()).unwrap();
-    assert_eq!(t.post("/v1/passkeys/finish", json!({ "ceremony": other["ceremony"], "credential": cred })).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(t.post("/v1/passkeys/start", json!({})).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(t.req("DELETE", "/v1/account", Some(json!({ "email": "ana@example.com" })), &[]).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(t.post("/v1/passkeys/finish", json!({ "ceremony": other["ceremony"], "credential": cred })).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(t.post("/v1/passkeys/start", json!({})).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(t.req("DELETE", "/v1/account", Some(json!({ "email": "ana@example.com" })), &[]).await.0, StatusCode::UNAUTHORIZED);
 
     // an account that never got a passkey can be deleted
     t.cookie = None;
@@ -1562,4 +1562,112 @@ async fn cp16_an_account_can_be_deleted() {
         }
     }
     assert_eq!(c.query_row("SELECT COUNT(*) FROM accounts", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+}
+
+/// Without the old passkey at hand, a code by e-mail adds a new one. It signs in, but for a day it opens no more than the code
+/// did, unless a passkey from before confirms it: a stranger in the mailbox gets nothing at once.
+#[tokio::test]
+async fn a_passkey_added_with_a_code_by_mail_waits() {
+    use costorah_cloud::now;
+    let mut t = T::new();
+    let mut old = soft();
+    t.signup("ana@example.com", &mut old).await;
+    let owner = t.cookie.take();
+    async fn by_code(t: &mut T) {
+        t.st.db().execute("DELETE FROM email_codes", []).unwrap();
+        t.cookie = None;
+        assert_eq!(t.post("/v1/login/email/start", json!({ "email": "ana@example.com" })).await.0, StatusCode::OK);
+        let code: String = t.mailer.last_to("ana@example.com").unwrap().lines().next().unwrap().chars().filter(|c| c.is_ascii_digit()).collect();
+        assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "ana@example.com", "code": code })).await.0, StatusCode::OK);
+    }
+    async fn add(t: &mut T, a: &mut WebauthnAuthenticator<SoftPasskey>, name: &str) -> (StatusCode, Value) {
+        let (s, v) = t.post("/v1/passkeys/start", json!({})).await;
+        if s != StatusCode::OK {
+            return (s, v);
+        }
+        let cred = a.do_registration(Url::parse(ORIGIN).unwrap(), serde_json::from_value(v["options"].clone()).unwrap()).unwrap();
+        t.post("/v1/passkeys/finish", json!({ "ceremony": v["ceremony"], "credential": cred, "name": name })).await
+    }
+    let version = |t: &T| -> i64 { t.st.db().query_row("SELECT policy_version FROM accounts", [], |r| r.get(0)).unwrap() };
+
+    // a code from more than 10 minutes ago is not enough
+    by_code(&mut t).await;
+    t.st.db().execute("UPDATE sessions SET created_at=created_at-601 WHERE by_mail=1", []).unwrap();
+    assert_eq!(t.get("/v1/me").await.1["code_fresh"], false);
+    let (s, v) = add(&mut t, &mut soft(), "late").await;
+    assert_eq!((s, v["sign_in_again"].is_null()), (StatusCode::FORBIDDEN, true), "{v}");
+
+    by_code(&mut t).await;
+    let mut new = soft();
+    let (s, v) = add(&mut t, &mut new, "new laptop").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let until = v["waits_until"].as_i64().unwrap();
+    assert!((until - now() - 86400).abs() < 5);
+    assert_eq!(v["recovery_codes"].as_array().unwrap().len(), 0, "no recovery codes for a mailbox");
+    let mail = t.mailer.last_to("ana@example.com").unwrap();
+    assert!(mail.contains("new laptop") && mail.contains("If this was not you"), "{mail}");
+    let id = v["cred_id"].as_str().unwrap().to_string();
+
+    // signed in with it, it is still not enough for anything a passkey guards, itself included
+    t.cookie = None;
+    assert_eq!(t.login("ana@example.com", &mut new).await.0, StatusCode::OK);
+    let me = t.get("/v1/me").await.1;
+    assert_eq!((me["by_mail"].as_bool(), me["new_passkey"].as_bool()), (Some(true), Some(true)));
+    let mine = me["passkeys"].as_array().unwrap().iter().find(|p| p["cred_id"] == id.as_str()).unwrap().clone();
+    assert_eq!((mine["waits_until"].as_i64(), mine["can_approve"].as_bool()), (Some(until), Some(false)));
+    let first = me["passkeys"].as_array().unwrap().iter().find(|p| p["cred_id"] != id.as_str()).unwrap()["cred_id"].as_str().unwrap().to_string();
+    for (m, p, b) in [
+        ("POST", format!("/v1/passkeys/{id}/confirm"), json!({})),
+        ("DELETE", format!("/v1/passkeys/{first}"), json!({})),
+        ("PUT", "/v1/policy".into(), json!({ "rules": [], "limits": [] })),
+        ("POST", "/v1/recovery/codes".into(), json!({})),
+        ("POST", "/v1/account/email-login".into(), json!({ "on": false })),
+        ("DELETE", "/v1/account".into(), json!({ "email": "ana@example.com" })),
+        ("POST", "/v1/passkeys/start".into(), json!({})),
+    ] {
+        assert_eq!(t.req(m, &p, Some(b), &[]).await.0, StatusCode::FORBIDDEN, "{m} {p}");
+    }
+    assert!(!{
+        let c = t.st.db();
+        let account: String = c.query_row("SELECT id FROM accounts", [], |r| r.get(0)).unwrap();
+        costorah_cloud::phone::approver_keys(&c, &account).unwrap()
+    }.iter().any(|k| k.cred_id == id), "approves nothing");
+
+    // the owner cannot be left with only a waiting one; confirming makes it count
+    t.cookie = owner.clone();
+    assert_eq!(t.req("DELETE", &format!("/v1/passkeys/{first}"), Some(json!({})), &[]).await.0, StatusCode::BAD_REQUEST);
+    let v0 = version(&t);
+    assert_eq!(t.post(&format!("/v1/passkeys/{id}/confirm"), json!({})).await.0, StatusCode::OK);
+    assert_eq!(t.post(&format!("/v1/passkeys/{id}/confirm"), json!({})).await.0, StatusCode::NOT_FOUND);
+    assert!(version(&t) > v0, "the laptops hear of it");
+    assert_eq!(t.login("ana@example.com", &mut new).await.0, StatusCode::OK);
+    assert_eq!(t.get("/v1/me").await.1["by_mail"], false);
+    let full = t.cookie.clone();
+
+    // nobody confirms: it counts after the wait, and the laptops hear of it then
+    by_code(&mut t).await;
+    let mut third = soft();
+    let (_, v) = add(&mut t, &mut third, "third").await;
+    let v0 = version(&t);
+    costorah_cloud::db::sweep(&t.st.db(), now());
+    assert_eq!(version(&t), v0);
+    t.st.db().execute("UPDATE passkeys SET wait_until=?1 WHERE wait_until>0", [now() - 1]).unwrap();
+    costorah_cloud::db::sweep(&t.st.db(), now());
+    assert_eq!(version(&t), v0 + 1);
+    t.cookie = None;
+    assert_eq!(t.login("ana@example.com", &mut third).await.0, StatusCode::OK);
+    assert_eq!(t.get("/v1/me").await.1["by_mail"], false);
+    assert!(v["waits_until"].is_i64());
+
+    // at most three wait, and switching the codes off takes them away with their sessions
+    by_code(&mut t).await;
+    for i in 0..3 {
+        assert_eq!(add(&mut t, &mut soft(), &format!("w{i}")).await.0, StatusCode::OK);
+    }
+    assert_eq!(add(&mut t, &mut soft(), "w3").await.0, StatusCode::TOO_MANY_REQUESTS);
+    let stranger = std::mem::replace(&mut t.cookie, full);
+    assert_eq!(t.post("/v1/account/email-login", json!({ "on": false })).await.0, StatusCode::OK);
+    assert_eq!(t.get("/v1/me").await.1["passkeys"].as_array().unwrap().len(), 3, "the confirmed ones stay");
+    t.cookie = stranger;
+    assert_eq!(t.get("/v1/me").await.0, StatusCode::UNAUTHORIZED);
 }

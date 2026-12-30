@@ -20,6 +20,7 @@
 //! | POST | /v1/logout | web session | |
 //! | GET  | /v1/me | web session | account, passkeys, devices |
 //! | POST | /v1/passkeys/start, /v1/passkeys/finish | web session | add another passkey |
+//! | POST | /v1/passkeys/{id}/confirm | web session (signed in in the last 10 minutes) | a passkey added with a code by e-mail counts fully at once |
 //! | DELETE | /v1/passkeys/{id} | web session (signed in in the last 10 minutes) | remove a passkey, never the last one; signs out other browsers |
 //! | POST | /v1/sessions/end | web session (signed in in the last 10 minutes) | sign out every other browser |
 //! | GET  | /v1/devices | web session | |
@@ -496,11 +497,11 @@ fn passkey_session(st: &AppState, headers: &HeaderMap, what: &str, max_age: i64)
     let tok = cookie_value(headers, st.cookie_name()).ok_or_else(unauth)?;
     let h = sha(&[b"costorah-session", tok.as_bytes()]);
     let c = st.db();
-    let row: Option<(String, i64, bool)> =
+    let row: Option<(String, i64, i64)> =
         c.query_row("SELECT account_id, created_at, by_mail FROM sessions WHERE token_hash=?1 AND expires_at>?2", params![h, now()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(internal)?;
     let (account, created, by_mail) = row.ok_or_else(unauth)?;
     // a code by e-mail is never enough here, however new
-    if by_mail || created < now() - max_age {
+    if by_mail != maillogin::BY_PASSKEY || created < now() - max_age {
         return Err(ApiError(StatusCode::FORBIDDEN, format!("{FRESH_FIRST}{what}")));
     }
     Ok(account)
@@ -511,21 +512,35 @@ fn no_passkey_yet(st: &AppState, account: &str) -> R<bool> {
     st.db().query_row("SELECT NOT EXISTS (SELECT 1 FROM passkeys WHERE account_id=?1)", [account], |r| r.get(0)).map_err(internal)
 }
 
-/// Who may add a passkey: for the first one a code by e-mail is enough, for every other one a fresh passkey sign-in.
-fn may_add_passkey(st: &AppState, headers: &HeaderMap) -> R<(String, bool)> {
+/// How a passkey comes to an account.
+#[derive(Clone, Copy, PartialEq)]
+enum Adding {
+    /// the first one: a code by e-mail is enough, nothing is guarded yet
+    First,
+    /// after a fresh sign-in with a passkey
+    WithPasskey,
+    /// after a fresh sign-in with a code by e-mail: it waits (`maillogin.rs`)
+    WithMail,
+}
+
+fn may_add_passkey(st: &AppState, headers: &HeaderMap) -> R<(String, Adding)> {
     let account = session_write(st, headers)?;
     if no_passkey_yet(st, &account)? {
-        return Ok((account, true));
+        return Ok((account, Adding::First));
     }
-    Ok((fresh_session_write(st, headers, "adding another one")?, false))
+    if maillogin::session_kind(st, headers)? != maillogin::BY_PASSKEY {
+        maillogin::may_add(st, headers, &account)?;
+        return Ok((account, Adding::WithMail));
+    }
+    Ok((fresh_session_write(st, headers, "adding another one")?, Adding::WithPasskey))
 }
 
 fn start_session(st: &AppState, c: &Connection, account: &str) -> R<HeaderValue> {
-    start_session_with(st, c, account, false)
+    start_session_with(st, c, account, maillogin::BY_PASSKEY)
 }
 
-fn start_session_with(st: &AppState, c: &Connection, account: &str, by_mail: bool) -> R<HeaderValue> {
-    let secs = if by_mail { maillogin::SESSION_SECS } else { SESSION_SECS };
+fn start_session_with(st: &AppState, c: &Connection, account: &str, by_mail: i64) -> R<HeaderValue> {
+    let secs = if by_mail != maillogin::BY_PASSKEY { maillogin::SESSION_SECS } else { SESSION_SECS };
     let tok = b64(&rand_bytes::<32>());
     let h = sha(&[b"costorah-session", tok.as_bytes()]);
     c.execute("INSERT INTO sessions (token_hash, account_id, created_at, expires_at, by_mail) VALUES (?1, ?2, ?3, ?4, ?5)", params![h, account, now(), now() + secs, by_mail]).map_err(internal)?;
@@ -741,7 +756,7 @@ async fn signup_verify(State(st): St, Json(r): Json<VerifyReq>) -> R<Response> {
         plans::give(&tx, &account, &g, t)?;
     }
     tx.execute("DELETE FROM email_codes WHERE email=?1", [&email]).map_err(internal)?;
-    let cookie = start_session_with(&st, &tx, &account, true)?;
+    let cookie = start_session_with(&st, &tx, &account, maillogin::BY_CODE)?;
     tx.commit().map_err(internal)?;
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": email }))).into_response())
 }
@@ -817,7 +832,8 @@ async fn login_finish(State(st): St, headers: HeaderMap, Json(r): Json<AuthFinis
     if let Some(tok) = cookie_value(&headers, st.cookie_name()) {
         c.execute("DELETE FROM sessions WHERE token_hash=?1 AND account_id=?2", params![sha(&[b"costorah-session", tok.as_bytes()]), account]).map_err(internal)?;
     }
-    let cookie = start_session(&st, &c, &account)?;
+    let waits = maillogin::waits(&c, &r.credential)?;
+    let cookie = start_session_with(&st, &c, &account, if waits { maillogin::BY_WAITING_PASSKEY } else { maillogin::BY_PASSKEY })?;
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true, "email": cer.email }))).into_response())
 }
 
@@ -911,8 +927,9 @@ async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
     let c = st.db();
     let (email, mail_login): (String, bool) = c.query_row("SELECT email, mail_login FROM accounts WHERE id=?1", [&account], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
     let tok = cookie_value(&headers, st.cookie_name()).unwrap_or_default();
-    let by_mail: bool = c.query_row("SELECT by_mail FROM sessions WHERE token_hash=?1", [sha(&[b"costorah-session", tok.as_bytes()])], |r| r.get(0)).map_err(internal)?;
-    let mut q = c.prepare("SELECT cred_id, name, created_at, last_used, transports FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
+    let (kind, since): (i64, i64) = c.query_row("SELECT by_mail, created_at FROM sessions WHERE token_hash=?1", [sha(&[b"costorah-session", tok.as_bytes()])], |r| Ok((r.get(0)?, r.get(1)?))).map_err(internal)?;
+    let (by_mail, new_key, code_fresh) = (kind != maillogin::BY_PASSKEY, kind == maillogin::BY_WAITING_PASSKEY, kind == maillogin::BY_CODE && since >= now() - FRESH_AUTH_SECS);
+    let mut q = c.prepare("SELECT cred_id, name, created_at, last_used, transports, wait_until FROM passkeys WHERE account_id=?1 ORDER BY created_at").map_err(internal)?;
     let approvers = phone::approver_keys(&c, &account)?;
     let passkeys = q
         .query_map([&account], |r| {
@@ -921,13 +938,14 @@ async fn me(State(st): St, headers: HeaderMap) -> R<Json<Value>> {
             let k = approvers.iter().find(|k| k.cred_id == id);
             Ok(json!({ "name": r.get::<_, String>(1)?, "created_at": r.get::<_, i64>(2)?, "last_used": r.get::<_, Option<i64>>(3)?,
                 "cred_id": id, "can_approve": k.is_some(), "fingerprint": k.map(|k| k.fingerprint()), "alg": k.map(|k| k.alg.clone()),
-                "key": k.map(|k| k.key.clone()), "transports": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(Value::Null) }))
+                "key": k.map(|k| k.key.clone()), "transports": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(Value::Null),
+                "waits_until": Some(r.get::<_, i64>(5)?).filter(|w| *w > now()) }))
         })
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
     let sessions: i64 = c.query_row("SELECT COUNT(*) FROM sessions WHERE account_id=?1 AND expires_at>?2", params![account, now()], |r| r.get(0)).map_err(internal)?;
-    Ok(Json(json!({ "email": email, "account": account, "sessions": sessions, "by_mail": by_mail, "email_login": mail_login, "rp_id": st.cfg.origin.host_str().unwrap_or(""), "passkeys": passkeys, "devices": devices_json(&c, &account)? })))
+    Ok(Json(json!({ "email": email, "account": account, "sessions": sessions, "by_mail": by_mail, "new_passkey": new_key, "code_fresh": code_fresh, "email_login": mail_login, "rp_id": st.cfg.origin.host_str().unwrap_or(""), "passkeys": passkeys, "devices": devices_json(&c, &account)? })))
 }
 
 async fn passkey_add_start(State(st): St, headers: HeaderMap, Json(_r): Json<Value>) -> R<Json<Value>> {
@@ -944,7 +962,8 @@ async fn passkey_add_start(State(st): St, headers: HeaderMap, Json(_r): Json<Val
 
 /// With the first passkey come the recovery codes, shown once, and this browser counts as signed in with it.
 async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<RegFinish>) -> R<Response> {
-    let (account, first) = may_add_passkey(&st, &headers)?;
+    let (account, adding) = may_add_passkey(&st, &headers)?;
+    let first = adding == Adding::First;
     let c = st.db();
     let cer = take_ceremony(&c, &r.ceremony, "addkey")?;
     if cer.account.as_deref() != Some(account.as_str()) {
@@ -955,6 +974,7 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
     let name = passkey_name(r.name.as_deref());
     store_passkey(&c, &account, &pk, &name, &r.credential)?;
     let cred_id = b64(pk.cred_id().as_ref());
+    let waits_until = if adding == Adding::WithMail { maillogin::let_wait(&c, pk.cred_id().as_ref())? } else { 0 };
     // laptops get the new passkey with the next signed policy, but trust it only once the person confirms it on the laptop
     c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
     let email: String = c.query_row("SELECT email FROM accounts WHERE id=?1", [&account], |r| r.get(0)).map_err(internal)?;
@@ -962,7 +982,8 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
     if first {
         codes = recovery::new_codes(&c, &account)?;
         let tok = cookie_value(&headers, st.cookie_name()).unwrap_or_default();
-        c.execute("DELETE FROM sessions WHERE token_hash=?1", [sha(&[b"costorah-session", tok.as_bytes()])]).map_err(internal)?;
+        // the other browsers signed in with a code are signed out: from now on such a sign-in opens less
+        c.execute("DELETE FROM sessions WHERE account_id=?1 AND (token_hash=?2 OR by_mail<>0)", params![account, sha(&[b"costorah-session", tok.as_bytes()])]).map_err(internal)?;
         cookie = Some(start_session(&st, &c, &account)?);
     }
     drop(c);
@@ -970,13 +991,19 @@ async fn passkey_add_finish(State(st): St, headers: HeaderMap, Json(r): Json<Reg
     // tell the owner, so a passkey added by someone else does not go unnoticed
     let body = if first {
         format!("Your Costorah account has its first passkey now, named \"{name}\". It approves steps and guards your rules and laptops. Keep the recovery codes that were just shown.\n\nIf this was not you, somebody can read your e-mail: change its password at once, and do not connect a laptop to this account.")
+    } else if adding == Adding::WithMail {
+        maillogin::added_notice(&st, &name)
     } else { format!(
         "A passkey named \"{name}\" was just added to your Costorah account.\n\nYour laptops will not accept approvals from it until you confirm it on a laptop (aineb-agent approvers).\n\nIf this was not you, do not confirm it: sign in to Costorah and turn the kill switch on."
     ) };
     if let Err(e) = st.mailer.send(&st.cfg.mail_from, &email, "A passkey was added to your Costorah account", &body) {
         eprintln!("costorah-cloud: could not send the new-passkey notice: {e}");
     }
-    let mut res = Json(json!({ "ok": true, "cred_id": cred_id, "recovery_codes": codes })).into_response();
+    if adding == Adding::WithMail {
+        // whoever reads the mailbox could delete that e-mail, so the phones tell it too
+        phone::notify_phones(st.clone(), account.clone());
+    }
+    let mut res = Json(json!({ "ok": true, "cred_id": cred_id, "recovery_codes": codes, "waits_until": (waits_until > 0).then_some(waits_until) })).into_response();
     if let Some(cookie) = cookie {
         res.headers_mut().insert(header::SET_COOKIE, cookie);
     }
@@ -993,10 +1020,10 @@ async fn passkey_remove(State(st): St, headers: HeaderMap, Path(id): Path<String
     let name = name.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such passkey".into()))?;
     // in one step, so two requests at once cannot remove the last two
     let n = c
-        .execute("DELETE FROM passkeys WHERE cred_id=?1 AND account_id=?2 AND (SELECT COUNT(*) FROM passkeys WHERE account_id=?2) > 1", params![cred, account])
+        .execute("DELETE FROM passkeys WHERE cred_id=?1 AND account_id=?2 AND (wait_until>?3 OR EXISTS (SELECT 1 FROM passkeys o WHERE o.account_id=?2 AND o.cred_id<>?1 AND o.wait_until<=?3))", params![cred, account, now()])
         .map_err(internal)?;
     if n == 0 {
-        return Err(bad("this is your only passkey; add another one first"));
+        return Err(bad("this is your only passkey that counts fully; add another one first, or confirm the new one"));
     }
     let ended = end_other_sessions(&st, &c, &headers, &account)?;
     c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id=?1", [&account]).map_err(internal)?;
@@ -1512,6 +1539,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/v1/me", get(me))
         .route("/v1/passkeys/start", post(passkey_add_start))
         .route("/v1/passkeys/finish", post(passkey_add_finish))
+        .route("/v1/passkeys/{id}/confirm", post(maillogin::confirm))
         .route("/v1/passkeys/{id}", axum::routing::delete(passkey_remove))
         .route("/v1/sessions/end", post(sessions_end))
         .route("/v1/devices", get(devices))

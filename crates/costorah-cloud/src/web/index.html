@@ -184,8 +184,12 @@
       <div class="row"><button type="button" id="no-key-make" class="btn btn-go"><svg class="ic"><use href="#i-key"/></svg>Make my passkey</button></div>
     </section>
     <section id="by-mail" class="panel card" hidden>
-      <div class="card-head"><div><h2>You signed in with a code by e-mail</h2><p class="quiet">You can look at everything and stop your agents. Approving a step, your rules and your laptops need your passkey.</p></div></div>
-      <div class="row"><button type="button" id="by-mail-key" class="btn btn-plain">Use my passkey</button></div>
+      <div class="card-head"><div><h2 id="by-mail-title">You signed in with a code by e-mail</h2><p id="by-mail-text" class="quiet"></p></div></div>
+      <div class="row"><button type="button" id="by-mail-key" class="btn btn-go">Use my passkey</button><button type="button" id="by-mail-add" class="btn btn-plain"><svg class="ic"><use href="#i-plus"/></svg>Add a passkey on this device</button></div>
+    </section>
+    <section id="new-keys" class="panel card" hidden>
+      <div class="card-head"><div><h2>Is this new passkey yours?</h2><p class="quiet">It was added after a sign-in with a code by e-mail. If you did not do that, remove it, switch off signing in by e-mail under Account and plan, and change the password of your mailbox.</p></div></div>
+      <ul id="new-keys-list" class="mini-list"></ul>
     </section>
 
     <!-- ---------------------------------------------------- overview -->
@@ -418,7 +422,7 @@
             <button type="button" class="btn btn-plain" data-add-passkey><svg class="ic"><use href="#i-plus"/></svg>Add</button>
           </div>
           <ul id="passkeys" class="mini-list"></ul>
-          <label class="check"><input id="mail-login" type="checkbox"><span>Also let me sign in with a code by e-mail. It opens less than a passkey: no approving, no changes to rules or laptops.</span></label>
+          <label class="check"><input id="mail-login" type="checkbox"><span>Also let me sign in with a code by e-mail. It opens less than a passkey: no approving, no changes to rules or laptops. A passkey added that way counts fully after 24 hours, or when you confirm it.</span></label>
         </section>
         <section class="panel card">
           <div class="card-head">

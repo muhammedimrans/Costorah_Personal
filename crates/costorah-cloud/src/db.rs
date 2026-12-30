@@ -185,7 +185,7 @@ pub fn open(path: &str) -> Result<Connection, String> {
         let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col};"));
     }
     // signing in with a code by e-mail (maillogin.rs), and where each passkey lives (a hint for the browser)
-    for (table, col) in [("sessions", "by_mail INTEGER NOT NULL DEFAULT 0"), ("accounts", "mail_login INTEGER NOT NULL DEFAULT 1"), ("passkeys", "transports TEXT NOT NULL DEFAULT ''")] {
+    for (table, col) in [("sessions", "by_mail INTEGER NOT NULL DEFAULT 0"), ("accounts", "mail_login INTEGER NOT NULL DEFAULT 1"), ("passkeys", "transports TEXT NOT NULL DEFAULT ''"), ("passkeys", "wait_until INTEGER NOT NULL DEFAULT 0")] {
         let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col};"));
     }
     // the web had a Pause button that did nothing (CP-38); the column stays so that older databases keep working
@@ -203,6 +203,9 @@ pub fn sweep(c: &Connection, now: i64) {
     for t in ["email_codes", "sessions", "ceremonies", "device_codes", "nonces"] {
         let _ = c.execute(&format!("DELETE FROM {t} WHERE expires_at < ?1"), [now]);
     }
+    // a passkey added with a code by e-mail is a full one now (maillogin.rs); the laptops get it with the next signed rules
+    let _ = c.execute("UPDATE accounts SET policy_version=policy_version+1 WHERE id IN (SELECT account_id FROM passkeys WHERE wait_until BETWEEN 1 AND ?1)", [now]);
+    let _ = c.execute("UPDATE passkeys SET wait_until=0 WHERE wait_until BETWEEN 1 AND ?1", [now]);
     let _ = c.execute("UPDATE approvals SET status='expired' WHERE status='pending' AND expires_at < ?1", [now]);
     let _ = c.execute("DELETE FROM approvals WHERE created_at < ?1", [now - APPROVAL_KEEP_SECS]);
     let _ = c.execute("DELETE FROM undo_files WHERE added_at < ?1", [now - crate::phone::UNDO_KEEP_SECS]);

@@ -643,6 +643,12 @@ you get ten recovery codes, shown once: save them.
 approving, rules and laptops still need the passkey. Under Account and plan you can switch this way in off. When Windows asks for a USB
 security key, it found no passkey here: cancel and use one of these two ways.
 
+**Adding a passkey on a new device.** Sign in there with a code by e-mail and choose **Add a passkey on this device** within 10
+minutes. It signs you in from then on. For 24 hours it opens no more than the code did, because somebody else could be reading your
+e-mail. To use it fully at once, open your account on a device with a passkey you had before and choose **It is mine**. If you did not
+add it, choose **Not mine, remove**, switch off signing in by e-mail and change the password of your mailbox. To let the new passkey
+approve steps, confirm it on each laptop as well: `aineb-agent approvers`.
+
 **If you lose a device.** Open your account on the web and remove its passkey under Account and plan. That also signs out
 your other browsers. You need to have signed in in the last 10 minutes. If you have no passkey left, use a recovery code: this
 removes the old passkeys unless you choose to keep them.

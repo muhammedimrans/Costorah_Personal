@@ -201,6 +201,16 @@ async function refresh() {
   renderPasskeys(me.passkeys);
   $("no-key").hidden = !!me.passkeys.length;
   $("by-mail").hidden = !me.by_mail || !me.passkeys.length;
+  if (me.by_mail) {
+    const until = Math.min(...me.passkeys.map((p) => p.waits_until || Infinity));
+    $("by-mail-title").textContent = me.new_passkey ? "Your new passkey still waits" : "You signed in with a code by e-mail";
+    $("by-mail-text").textContent = me.new_passkey && isFinite(until)
+      ? "It counts fully from " + when(until) + ". Until then you can look at everything and stop your agents. To use it at once, confirm it with a passkey you had before."
+      : "You can look at everything and stop your agents. Approving a step, your rules and your laptops need your passkey. Not at hand? Add one on this device: it counts fully after 24 hours, or at once when you confirm it with a passkey you have.";
+    $("by-mail-key").textContent = me.new_passkey ? "Use another passkey" : "Use my passkey";
+    $("by-mail-add").hidden = !!me.new_passkey;
+  }
+  renderWaiting(me);
   $("mail-login").checked = !!me.email_login;
   $("mail-login").disabled = !me.passkeys.length;
   $("sessions").textContent = me.sessions > 1
@@ -278,7 +288,8 @@ function renderPasskeys(list) {
   pk.replaceChildren();
   for (const p of list) {
     let sub = "added " + new Date(p.created_at * 1000).toLocaleDateString();
-    if (!p.can_approve) sub += " · signs in only, cannot approve";
+    if (p.waits_until) sub += " with a code by e-mail · counts fully from " + when(p.waits_until);
+    else if (!p.can_approve) sub += " · signs in only, cannot approve";
     // each laptop trusts the passkeys there were when it was connected; a later one waits for the person there
     else if (list.length > 1) sub += " · approves on laptops that trust it (aineb-agent approvers)";
     const txt = el("span", { class: "txt" },
@@ -286,9 +297,35 @@ function renderPasskeys(list) {
       el("span", { class: "sub", text: sub }),
       p.fingerprint ? el("span", { class: "sub mono", text: "fingerprint " + p.fingerprint }) : null);
     // the last one cannot be removed: nobody could sign in any more
+    const yes = p.waits_until && !me.by_mail ? el("button", { type: "button", class: "btn btn-plain", text: "Confirm", "aria-label": "Confirm " + p.name, onclick: () => confirmPasskey(p) }) : null;
     const rm = list.length > 1 ? el("button", { type: "button", class: "btn btn-quiet danger", text: "Remove", "aria-label": "Remove " + p.name, onclick: () => removePasskey(p) }) : null;
-    pk.append(el("li", {}, txt, rm ? el("div", { class: "acts" }, rm) : null));
+    pk.append(el("li", {}, txt, rm || yes ? el("div", { class: "acts" }, yes, rm) : null));
   }
+}
+
+function when(t) {
+  return new Date(t * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+// The owner's own browser tells about a passkey that a code by e-mail added: theirs, or a stranger's in the mailbox?
+function renderWaiting(me) {
+  const list = me.by_mail ? [] : me.passkeys.filter((p) => p.waits_until);
+  $("new-keys").hidden = !list.length;
+  $("new-keys-list").replaceChildren(...list.map((p) => el("li", {},
+    el("span", { class: "txt" }, el("span", { class: "name", text: p.name }), el("span", { class: "sub", text: "counts fully from " + when(p.waits_until) })),
+    el("div", { class: "acts" },
+      el("button", { type: "button", class: "btn btn-go", text: "It is mine", "aria-label": p.name + " is mine", onclick: () => confirmPasskey(p) }),
+      el("button", { type: "button", class: "btn btn-quiet danger", text: "Not mine, remove", "aria-label": p.name + " is not mine, remove it", onclick: () => removePasskey(p) })))));
+}
+
+async function confirmPasskey(p) {
+  say("");
+  if (!confirm("Did you add " + p.name + " yourself? It can then approve steps and change your rules and laptops.")) return;
+  try {
+    await api("POST", "/v1/passkeys/" + encodeURIComponent(p.cred_id) + "/confirm", {});
+    await refresh();
+    say("Confirmed. To let it approve on a laptop, confirm it there too: aineb-agent approvers");
+  } catch (e) { say(e.message, true); }
 }
 
 // ---------- setup checklist ----------
@@ -450,6 +487,18 @@ async function mailFinish(ev) {
   } catch (e) { say(e.message, true); }
 }
 
+// Adding a passkey needs a code from the last 10 minutes: sign out here and ask for a new one.
+async function newCodeFirst() {
+  const email = me.email;
+  if (!confirm("Your code is more than 10 minutes old. Sign in again with a new code, then add the passkey?")) return;
+  try {
+    await api("POST", "/v1/logout", {});
+    await refresh();
+    $("email").value = email;
+    say("Get a new sign-in code by e-mail, then add the passkey.");
+  } catch (e) { say(e.message, true); }
+}
+
 async function usePasskey() {
   say("");
   try { await passkeySession(me.email); await refresh(); } catch (e) { say(e.message, true); }
@@ -459,7 +508,7 @@ async function mailLogin(ev) {
   const on = ev.target.checked;
   try {
     await api("POST", "/v1/account/email-login", { on });
-    say(on ? "You can sign in with a code by e-mail now." : "Only a passkey signs in now. Browsers signed in by e-mail were signed out.");
+    say(on ? "You can sign in with a code by e-mail now." : "Only a passkey signs in now. Browsers signed in by e-mail were signed out, and passkeys added that way that you had not confirmed were removed.");
     await refresh();
   } catch (e) { ev.target.checked = !on; say(e.message, true); }
 }
@@ -658,13 +707,18 @@ async function deleteAccount() {
 }
 
 async function addPasskey() {
+  say("");
+  // signed in with a code: it counts for 10 minutes, then a new one is needed
+  if (me && me.by_mail && !me.new_passkey && !me.code_fresh && me.passkeys.length) return newCodeFirst();
   try {
     const s = await api("POST", "/v1/passkeys/start", {});
     const cred = await createPasskey(creationOptions(s.options));
     const r = await api("POST", "/v1/passkeys/finish", { ceremony: s.ceremony, credential: regJSON(cred), name: deviceName() });
     await refresh();
     const added = me && me.passkeys.find((p) => p.cred_id === r.cred_id);
-    if (added && added.can_approve) {
+    if (r.waits_until) {
+      say("Passkey added. You can sign in with it now. It counts fully from " + when(r.waits_until) + ", or as soon as you confirm it with a passkey you had before.");
+    } else if (added && added.can_approve) {
       say("Passkey added. To let it approve on a laptop, confirm it there: aineb-agent approvers confirm " + added.fingerprint);
     } else {
       say("Passkey added.");
@@ -1258,6 +1312,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("no-key-make").addEventListener("click", () => makeFirst(false));
   $("mail-close").addEventListener("click", () => mailMode(false));
   $("by-mail-key").addEventListener("click", usePasskey);
+  $("by-mail-add").addEventListener("click", addPasskey);
   $("mail-login").addEventListener("change", mailLogin);
   $("recover-close").addEventListener("click", () => recoverMode(false));
   $("rec-send").addEventListener("click", recoverSend);
