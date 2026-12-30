@@ -34,6 +34,7 @@ download.
 | Passkey public keys and their names | to let you sign in and approve requests | until you remove them (a removal takes 24 hours) or delete your account |
 | Recovery codes, scrambled so that we can't read them | to let you back in when every passkey is lost | until you make new ones or delete your account |
 | Each laptop's name, system, public key, and when it last checked in | to show your laptops and send them your rules | until you remove the laptop or delete your account |
+| A scrambled form of your computer's own system number, never the number itself | so one laptop can't be connected to two accounts | until you remove the laptop or delete your account |
 | Rules and spending limits you set on the web | to send them to your laptops | until you change them or delete your account |
 | Approval requests: the agent and tool, a short summary (up to 480 characters, for example the command), a hash, your answer. The tool and the summary are **encrypted, we can't read them** (*) | so your phone can show what you are approving | 30 days |
 | Deleted files that can be put back: the file's name, the project folder's name, the agent and the time, and which ones you asked for. Never what is in a file. The names are **encrypted, we can't read them** (*) | so you can put them back from your phone | 8 days |

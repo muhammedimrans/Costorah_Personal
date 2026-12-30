@@ -125,6 +125,17 @@ impl T {
         v
     }
 
+    /// Ask to connect a laptop and approve it: (the answer to the approval, its body, the answer to the laptop).
+    pub async fn connect(&mut self, key: &SigningKey, machine: Option<&String>) -> (StatusCode, Value, StatusCode) {
+        let pk = b64(&key.verifying_key().to_bytes());
+        let proof = cloudproto::sign_b64(key, &cloudproto::code_message(&pk, "pc", "windows"));
+        let code = self.post("/v1/device/code", json!({ "public_key": pk, "name": "pc", "platform": "windows", "proof": proof, "machine": machine })).await.1;
+        let (s, v) = self.post("/v1/device/approve", json!({ "user_code": code["user_code"], "approve": true })).await;
+        let dc = code["device_code"].as_str().unwrap();
+        let got = self.post("/v1/device/token", json!({ "device_code": dc, "proof": cloudproto::sign_b64(key, &cloudproto::token_message(dc)) })).await.0;
+        (s, v, got)
+    }
+
     pub async fn signed(&mut self, key: &SigningKey, device: &str, method: &str, path: &str, body: Option<Value>, nonce: &str) -> (StatusCode, Value) {
         let bytes = body.as_ref().map(|b| b.to_string().into_bytes()).unwrap_or_default();
         let h = cloudproto::sign_request(key, device, method, path, &bytes, costorah_cloud::now(), nonce);
@@ -706,6 +717,40 @@ fn plans_state(mode: costorah_cloud::beta::Signup, db: &str, days: i64) -> T {
     let st = AppState::new(cfg, mailer.clone()).unwrap().with_pusher(costorah_cloud::push::Pusher::memory()).with_signup(mode).with_plans(Some(days), costorah_cloud::now()).unwrap();
     let st = Arc::new(st);
     T { app: router(st.clone()), st, mailer, cookie: None }
+}
+
+/// One laptop is in one account: not with its key, and not with a new key on the same computer.
+#[tokio::test]
+async fn one_laptop_one_account() {
+    let mut t = plans_state(costorah_cloud::beta::Signup::Open, ":memory:", 30);
+    let mut a = soft();
+    t.signup("ana@example.com", &mut a).await;
+    let (k1, k2, k3) = (SigningKey::from_bytes(&[51u8; 32]), SigningKey::from_bytes(&[52u8; 32]), SigningKey::from_bytes(&[53u8; 32]));
+    let (pc, other_pc) = (b64(&[7u8; 32]), b64(&[8u8; 32]));
+    // connected with an older version, which does not say which computer it is; the new one says it with its next check-in
+    let d = t.enroll(&k1, "ana-pc").await["device_id"].as_str().unwrap().to_string();
+    let (s, _) = t.signed(&k1, &d, "POST", "/v1/device/heartbeat", Some(json!({ "seals": true, "machine": pc })), &"a1".repeat(16)).await;
+    assert_eq!(s, StatusCode::OK);
+
+    t.cookie = None;
+    let mut b = soft();
+    t.signup("ben@example.com", &mut b).await;
+    for (key, machine) in [(&k1, None), (&k1, Some(&other_pc)), (&k2, Some(&pc))] {
+        let (s, v, _) = t.connect(key, machine).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("another Costorah account") && !v.to_string().contains("ana"), "{v}");
+    }
+    assert!(!t.mailer.last_to("ben@example.com").unwrap().contains("just connected"), "no mail about a laptop that did not come");
+    // another computer is welcome, and a made-up number counts for nothing
+    assert_eq!(t.connect(&k2, Some(&other_pc)).await.2, StatusCode::OK);
+    assert_eq!(t.connect(&k3, Some(&"x".repeat(43 * 2))).await.2, StatusCode::OK);
+
+    // 91 days without a word: the computer may go on, and its old owner hears of it
+    t.st.db().execute("UPDATE devices SET last_seen=last_seen-91*86400 WHERE id=?1", [&d]).unwrap();
+    let k4 = SigningKey::from_bytes(&[54u8; 32]);
+    assert_eq!(t.connect(&k4, Some(&pc)).await.2, StatusCode::OK);
+    assert!(t.mailer.last_to("ana@example.com").unwrap().contains("is no longer in yours"));
+    assert_eq!(t.signed(&k1, &d, "POST", "/v1/device/heartbeat", Some(json!({})), &"a2".repeat(16)).await.0, StatusCode::UNAUTHORIZED);
 }
 
 /// Thirty free days of Pro, then Free, with one mail; nothing is taken from the laptops that are there.

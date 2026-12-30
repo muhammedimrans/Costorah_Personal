@@ -628,6 +628,10 @@ aineb-agent logout
 terminal, then approve. Rules set on the web are signed by the cloud and checked on the laptop; they add to your local
 rules and can only make things stricter. Your commands, files and audit log stay on the laptop.
 
+**One laptop, one account.** A laptop that is connected to one account can't be connected to another one, also not after Costorah's folder was
+deleted. To move it, remove it under **Laptops** on the web and connect it again. Two people who share one computer share one account. A laptop
+that has not checked in for 90 days is free again, and its old owner gets an e-mail.
+
 **Changes that need a fresh sign-in.** Connecting or removing a laptop, saving rules, and removing a passkey need a sign-in
 in the last 10 minutes; the page asks for your passkey when it is needed, and you get an e-mail. If a laptop was removed
 from the account, its dashboard and `aineb-agent doctor` say so: the remote kill switch no longer reaches it.

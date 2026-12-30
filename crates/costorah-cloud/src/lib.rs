@@ -1379,6 +1379,32 @@ struct CodeReq {
     name: String,
     platform: String,
     proof: String,
+    /// from v0.1.6 on: which computer this is (`machine_of`)
+    machine: Option<String>,
+}
+
+/// A laptop that has not checked in for this long no longer keeps the computer from joining another account (sold, or
+/// its owner lost the account).
+const FORGOTTEN_SECS: i64 = 90 * 86400;
+
+/// The hash a laptop sends of its computer's number, or nothing when it is not one.
+fn machine_of(s: Option<&str>) -> &str {
+    s.filter(|m| m.len() == 43 && unb64(m).is_some_and(|b| b.len() == 32)).unwrap_or("")
+}
+
+/// One laptop, one account: refuse a key or a computer that is in somebody else's account. Which one is not said.
+fn in_one_account(c: &Connection, account: &str, pk: &[u8], machine: &str, t: i64) -> R<()> {
+    let taken: bool = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM devices WHERE account_id<>?1 AND (pubkey=?2 OR (machine<>'' AND machine=?3)) AND COALESCE(last_seen, created_at)>?4)",
+            params![account, pk, machine, t - FORGOTTEN_SECS],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    if taken {
+        return Err(ApiError(StatusCode::CONFLICT, "this laptop is already connected to another Costorah account; remove it there first, under Laptops".into()));
+    }
+    Ok(())
 }
 
 async fn device_code(State(st): St, Json(r): Json<CodeReq>) -> R<Json<Value>> {
@@ -1391,6 +1417,7 @@ async fn device_code(State(st): St, Json(r): Json<CodeReq>) -> R<Json<Value>> {
     }
     let name = clean_label(&r.name, 60);
     let platform = clean_label(&r.platform, 20);
+    let machine = machine_of(r.machine.as_deref());
     let device_code = b64(&rand_bytes::<32>());
     let t = now();
     let c = st.db();
@@ -1402,8 +1429,8 @@ async fn device_code(State(st): St, Json(r): Json<CodeReq>) -> R<Json<Value>> {
     let mut user_code = new_user_code();
     for _ in 0..5 {
         let res = c.execute(
-            "INSERT INTO device_codes (device_code_hash, user_code, pubkey, name, platform, created_at, expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![sha(&[b"costorah-device-code", device_code.as_bytes()]), user_code, pk, name, platform, t, t + DEVICE_CODE_SECS],
+            "INSERT INTO device_codes (device_code_hash, user_code, pubkey, name, platform, created_at, expires_at, machine) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![sha(&[b"costorah-device-code", device_code.as_bytes()]), user_code, pk, name, platform, t, t + DEVICE_CODE_SECS, machine],
         );
         match res {
             Ok(_) => break,
@@ -1416,6 +1443,21 @@ async fn device_code(State(st): St, Json(r): Json<CodeReq>) -> R<Json<Value>> {
         "device_code": device_code, "user_code": user_code, "verification_uri": uri.as_str(), "verification_uri_complete": complete,
         "expires_in": DEVICE_CODE_SECS, "interval": DEVICE_POLL_SECS, "fingerprint": cloudproto::fingerprint(&pk),
     })))
+}
+
+/// Take a computer out of the accounts that have not heard of it for `FORGOTTEN_SECS`, and tell their owners.
+fn leave_forgotten(st: &AppState, c: &Connection, account: &str, pk: &[u8], machine: &str) -> R<()> {
+    let old: Vec<(String, String, String)> = {
+        let mut q = c.prepare("SELECT d.id, d.name, a.email FROM devices d JOIN accounts a ON a.id=d.account_id WHERE d.account_id<>?1 AND (d.pubkey=?2 OR (d.machine<>'' AND d.machine=?3))").map_err(internal)?;
+        let rows = q.query_map(params![account, pk, machine], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(internal)?;
+        rows.collect::<Result<_, _>>().map_err(internal)?
+    };
+    for (id, name, email) in old {
+        c.execute("DELETE FROM devices WHERE id=?1", [&id]).map_err(internal)?;
+        let body = format!("The laptop \"{name}\" had not checked in for more than 90 days and was now connected to another account. It is no longer in yours.\n\nIf the laptop is still yours, somebody else is using it: sign in to Costorah on the web and look at your Laptops page.");
+        notice(st, &email, "A laptop left your Costorah account", &body);
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -1451,15 +1493,18 @@ async fn device_approve(State(st): St, headers: HeaderMap, Json(r): Json<Approve
     let (name, email) = {
         let c = st.db();
         let gone = || ApiError(StatusCode::NOT_FOUND, "no laptop is waiting with that code (it may have expired)".into());
-        let (name, again): (String, bool) = c
+        let (name, again, pk, machine): (String, bool, Vec<u8>, String) = c
             .query_row(
-                "SELECT d.name, EXISTS(SELECT 1 FROM devices v WHERE v.pubkey=d.pubkey AND v.account_id=?2) FROM device_codes d WHERE d.user_code=?1 AND d.status='pending' AND d.expires_at>?3",
+                "SELECT d.name, EXISTS(SELECT 1 FROM devices v WHERE v.pubkey=d.pubkey AND v.account_id=?2), d.pubkey, d.machine FROM device_codes d WHERE d.user_code=?1 AND d.status='pending' AND d.expires_at>?3",
                 params![code, account, now()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
             .map_err(internal)?
             .ok_or_else(gone)?;
+        if r.approve {
+            in_one_account(&c, &account, &pk, &machine, now())?;
+        }
         // a laptop that is already on this account (logging in again) needs no room
         if r.approve && !again {
             billing::check_device_room(&st, &c, &account)?;
@@ -1493,13 +1538,13 @@ async fn device_token(State(st): St, Json(r): Json<TokenReq>) -> R<Json<Value>> 
     let h = sha(&[b"costorah-device-code", r.device_code.as_bytes()]);
     let t = now();
     let c = st.db();
-    let row: Option<(Vec<u8>, String, String, i64, String, Option<String>, i64)> = c
-        .query_row("SELECT pubkey, name, platform, expires_at, status, account_id, last_poll FROM device_codes WHERE device_code_hash=?1", [&h], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+    let row: Option<(Vec<u8>, String, String, i64, String, Option<String>, i64, String)> = c
+        .query_row("SELECT pubkey, name, platform, expires_at, status, account_id, last_poll, machine FROM device_codes WHERE device_code_hash=?1", [&h], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
         })
         .optional()
         .map_err(internal)?;
-    let Some((pk, name, platform, exp, status, account, last_poll)) = row else { return Err(oauth_err("expired_token")) };
+    let Some((pk, name, platform, exp, status, account, last_poll, machine)) = row else { return Err(oauth_err("expired_token")) };
     // only the laptop that asked can collect the result
     if !cloudproto::verify_b64(&pk, &cloudproto::token_message(&r.device_code), &r.proof) {
         return Err(oauth_err("invalid_grant"));
@@ -1523,10 +1568,13 @@ async fn device_token(State(st): St, Json(r): Json<TokenReq>) -> R<Json<Value>> 
         "approved" => {
             let account = account.ok_or_else(|| internal("approved code without account"))?;
             c.execute("DELETE FROM device_codes WHERE device_code_hash=?1", [&h]).map_err(internal)?;
+            // again here, because two accounts can approve the same laptop at the same time
+            in_one_account(&c, &account, &pk, &machine, t)?;
+            leave_forgotten(&st, &c, &account, &pk, &machine)?;
             let existing: Option<(String, String)> = c.query_row("SELECT id, account_id FROM devices WHERE pubkey=?1", [&pk], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(internal)?;
             let id = match existing {
                 Some((id, acc)) if acc == account => {
-                    c.execute("UPDATE devices SET name=?1, platform=?2 WHERE id=?3", params![name, platform, id]).map_err(internal)?;
+                    c.execute("UPDATE devices SET name=?1, platform=?2, machine=?4 WHERE id=?3", params![name, platform, id, machine]).map_err(internal)?;
                     id
                 }
                 Some(_) => return Err(oauth_err("access_denied")),
@@ -1535,7 +1583,7 @@ async fn device_token(State(st): St, Json(r): Json<TokenReq>) -> R<Json<Value>> 
                         return Err(oauth_err("access_denied"));
                     }
                     let id = format!("dev_{}", b64(&rand_bytes::<12>()));
-                    c.execute("INSERT INTO devices (id, account_id, pubkey, name, platform, created_at, last_seen) VALUES (?1,?2,?3,?4,?5,?6,?6)", params![id, account, pk, name, platform, t])
+                    c.execute("INSERT INTO devices (id, account_id, pubkey, name, platform, created_at, last_seen, machine) VALUES (?1,?2,?3,?4,?5,?6,?6,?7)", params![id, account, pk, name, platform, t, machine])
                         .map_err(internal)?;
                     id
                 }
@@ -1608,7 +1656,11 @@ async fn device_heartbeat(State(st): St, method: Method, uri: Uri, headers: Head
     let d = device_auth(&st, &method, &uri, &headers, &body)?;
     let c = st.db();
     // from v0.1.6 on a laptop says that it encrypts what the phone shows; the page tells the person which ones do not
-    let seals = serde_json::from_slice::<Value>(&body).is_ok_and(|b| b["seals"] == true);
+    let said = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    let seals = said["seals"] == true;
+    // and which computer it is: laptops connected with an older version get it here
+    let machine = machine_of(said["machine"].as_str());
+    c.execute("UPDATE devices SET machine=?1 WHERE id=?2 AND ?1<>'' AND machine<>?1", params![machine, d.id]).map_err(internal)?;
     c.execute("UPDATE devices SET seals=?1 WHERE id=?2 AND seals<>?1", params![seals, d.id]).map_err(internal)?;
     let v: i64 = c.query_row("SELECT policy_version FROM accounts WHERE id=?1", [&d.account], |r| r.get(0)).map_err(internal)?;
     // the count only, so the laptop dashboard can warn when none are left; codes are made and shown only on the web,

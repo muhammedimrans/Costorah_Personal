@@ -30,6 +30,7 @@ mod judge;
 mod keystore;
 #[cfg(feature = "macos-extensions")]
 mod macext;
+mod machine;
 mod managed;
 mod mcpproxy;
 mod mxcbox;
@@ -765,7 +766,7 @@ fn main() {
         ["logout"] => {
             if cloud::logout(&state::state_dir()).unwrap_or_else(|e| die(&e)) {
                 println!("Disconnected from Costorah Cloud. Rules set on the web no longer apply here; your local protection stays on.");
-                println!("To remove this laptop from your account too, remove it on the web.");
+                println!("It is still in your account: remove it there on the web too. Until then it can't be connected to another account.");
             } else {
                 println!("This laptop was not connected.");
             }

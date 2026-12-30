@@ -218,6 +218,10 @@ pub fn open(path: &str) -> Result<Connection, String> {
         let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} TEXT NOT NULL DEFAULT '';"));
     }
     let _ = c.execute_batch("ALTER TABLE devices ADD COLUMN seals INTEGER NOT NULL DEFAULT 0;");
+    // which computer it is (a hash the laptop makes), so one laptop is in one account only; empty from older versions
+    for table in ["devices", "device_codes"] {
+        let _ = c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN machine TEXT NOT NULL DEFAULT '';"));
+    }
     // a browser that is signed out reads nothing new: the laptops hear of it with the next signed rules (phone.rs, readers)
     c.execute_batch(
         "CREATE TRIGGER IF NOT EXISTS reader_out AFTER DELETE ON sessions WHEN EXISTS (SELECT 1 FROM readers WHERE session=OLD.token_hash) \
