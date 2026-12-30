@@ -1330,8 +1330,12 @@ impl Reader {
         if name == "ls" {
             if let Some(d) = &self.dir {
                 let plain: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+                // `ls src` and `ls src/*` name files this reader does not look up, and `matching` stops at 20: then the names are not known
+                if plain.iter().any(|a| a.trim_start_matches("./").contains('/') || d.join(a.as_str()).is_dir()) {
+                    return None;
+                }
                 let all: Vec<String> = if plain.is_empty() { matching(d, "*") } else { plain.iter().flat_map(|a| if a.contains(['*', '?']) { matching(d, a) } else { vec![a.to_string()] }).collect() };
-                return Some(all.join("\n") + "\n");
+                return (all.len() < 20).then(|| all.join("\n") + "\n");
             }
         }
         v

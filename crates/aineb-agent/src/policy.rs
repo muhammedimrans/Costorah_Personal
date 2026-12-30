@@ -353,7 +353,7 @@ fn rules() -> &'static Rules {
             (re(r"(?i)api(?:-m)?\.paypal\.com|api\.razorpay\.com|api\.braintreegateway\.com|api\.squareup\.com"), "calls a payment API"),
         ],
         outbound: re(r"(?i)(?:^|[\s;&|(`])(?:curl|wget|http|https|xh|nc|ncat|netcat|socat|scp|sftp|rsync|ssh|ftp|telnet|aws|gcloud|az|gh|gsutil|rclone)\b|\bgit\s+push\b|\bInvoke-WebRequest\b|\b(?:iwr|irm|Invoke-RestMethod|Start-BitsTransfer|bitsadmin|certutil|curl\.exe)\b|\bNet\.(?:WebClient|WebRequest|HttpWebRequest|Sockets|Dns|Mail)\b|\b(?:Send-MailMessage|Resolve-DnsName|Test-NetConnection|Test-Connection)\b|\bMSXML2?\.|\bWinHttp\.|\bSystem\.Net\.Http\b|\brequests\.(?:post|put|get)\b|\bfetch\(|https?://|/dev/(?:tcp|udp)/|(?:^|[;&|(`\n])\s*(?:sudo\s+)?(?:\w+=\S*\s+)*(?:\S*/)?(?:dig|drill|kdig|doggo|nslookup|host|ping6?|traceroute6?|tracepath|mtr|whois|mail|mailx|s-nail|mutt|sendmail|msmtp|swaks|websocat|wscat|grpcurl|mosh|tftp|finger|logger\s+-n)\s|\b(?:xargs|timeout\s+\S+|nohup|time|env)\s+(?:-\S+\s+)*(?:dig|nslookup|host|ping|mail|curl|wget|nc)\b|\bgetent\s+(?:a?hosts\w*)\b|\bresolvectl\s+query\b|\bopenssl\s+s_client\b|\b(?:Resolve-DnsName|Test-NetConnection|Test-Connection|Send-MailMessage)\b|\bNet\.(?:Sockets|Mail|Dns)\b|\bsocket\.(?:socket|create_connection|getaddrinfo|gethostbyname)|\b(?:urllib|http\.client|httpx|aiohttp|smtplib|paramiko|ftplib|telnetlib|websockets?)\b|\bnet\.(?:connect|createConnection)\b|\bdgram\b|\bdns\.(?:lookup|resolve)\w*|\b(?:TCPSocket|UDPSocket|Net::HTTP|IO::Socket|LWP::|fsockopen)\b"),
-        credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|id_?\*|\*|[^/\s'\x22]*(?:\.pem|key))(?:\b|$|[\s'\x22;|&])|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|Library/(?:Containers/com\.apple\.Safari/Data/Library/)?Cookies(?:/|\b)|\bCookies\.binarycookies\b|\.password-store/|\.config/gh/hosts\.yml\b|\.config/glab-cli/config\.yml\b|\.cargo/credentials(?:\.toml)?\b|\.claude/\.credentials\.json\b|\.codex/auth\.json\b|\.grok/auth\.json\b|\.gemini/oauth_creds\.json\b|\.local/share/opencode/auth\.json\b|\.azure/(?:msal_token_cache|accessTokens|service_principal)|\.terraform\.d/credentials|\.vault-token\b|\.gem/credentials\b|\.config/op/|\.config/rclone/rclone\.conf\b|\.pgpass\b|\.my\.cnf\b|\.local/share/keyrings/|\.mozilla/firefox/[^\s]*(?:logins\.json|key4\.db|cookies\.sqlite)|(?:google-chrome|chromium|Google/Chrome|BraveSoftware|Microsoft/Edge)[^\n]{0,60}/(?:Login Data|Cookies)\b|\.(?:bash|zsh|sh|python|node_repl|psql|mysql|sqlite|irb)_history\b|fish/fish_history\b|ConsoleHost_history\.txt\b|(?:Local|Roaming)/Microsoft/(?:Credentials|Protect|Vault)/|AppData/Roaming/gcloud/(?:credentials|application_default|access_tokens)|\bcmdkey(?:\.exe)?\s+/list\b|\bvaultcmd\b|(?:Microsoft/Edge|Google/Chrome|BraveSoftware/Brave-Browser|Chromium|Vivaldi)/User Data(?:/(?:Default|Profile \d+))?/?(?:$|['\x22\s])|Opera (?:Software|Stable)[^\n]{0,30}/(?:Login Data|Cookies)|Mozilla/Firefox/Profiles/?|/etc/wireguard\b|\.aws/sso/cache/|com\.vercel\.cli/auth\.json|\.netlify/config\.json|/etc/ssh/ssh_host_\w+_key\b|\bwallet\.dat\b|\.ethereum/keystore\b|\.config/solana/[\w-]+\.json\b|/Exodus/|\bexodus\.wallet\b|\.electrum(?:/|\b)|\.bitcoin/(?:wallet|[^\s]*wallet)|\.foundry/keystores\b|\.sui/sui_config\b|\.near-credentials\b|\.aptos/config|\.config/starknet|/Ledger Live/|\bnkbihfbeogaeaoehlefnkodbefgpgknn\b|\bwg\s+showconf\b|/run/secrets/kubernetes\.io/serviceaccount/token|/proc/(?:\d+|\$\{?\w+\}?|\*)/(?:environ|mem)\b|\.oci/(?:sessions|config)\b|\.kdbx\b"),
+        credential_path: re(r"(?i)(?:^|[\s/~'\x22=@])\.ssh/(?:id_[a-z0-9_]+|id_?\*|\*|[^/\s'\x22]*(?:\.pem|key))(?:\b|$|[\s'\x22;|&])|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.]|$)|\.aws/credentials\b|\.config/gcloud/(?:credentials|application_default)|\.kube/config\b|\.docker/config\.json\b|\.netrc\b|\.git-credentials\b|\.npmrc\b|\.pypirc\b|/etc/shadow\b|\.gnupg/|Library/Keychains/|Library/(?:Containers/com\.apple\.Safari/Data/Library/)?Cookies(?:/|\b)|\bCookies\.binarycookies\b|\.password-store/|\.config/gh/hosts\.yml\b|\.config/glab-cli/config\.yml\b|\.cargo/credentials(?:\.toml)?\b|\.claude/\.credentials\.json\b|\.codex/auth\.json\b|\.grok/auth\.json\b|\.config/cursor/auth\.json\b|\.gemini/oauth_creds\.json\b|\.local/share/opencode/auth\.json\b|\.azure/(?:msal_token_cache|accessTokens|service_principal)|\.terraform\.d/credentials|\.vault-token\b|\.gem/credentials\b|\.config/op/|\.config/rclone/rclone\.conf\b|\.pgpass\b|\.my\.cnf\b|\.local/share/keyrings/|\.mozilla/firefox/[^\s]*(?:logins\.json|key4\.db|cookies\.sqlite)|(?:google-chrome|chromium|Google/Chrome|BraveSoftware|Microsoft/Edge)[^\n]{0,60}/(?:Login Data|Cookies)\b|\.(?:bash|zsh|sh|python|node_repl|psql|mysql|sqlite|irb)_history\b|fish/fish_history\b|ConsoleHost_history\.txt\b|(?:Local|Roaming)/Microsoft/(?:Credentials|Protect|Vault)/|AppData/Roaming/gcloud/(?:credentials|application_default|access_tokens)|\bcmdkey(?:\.exe)?\s+/list\b|\bvaultcmd\b|(?:Microsoft/Edge|Google/Chrome|BraveSoftware/Brave-Browser|Chromium|Vivaldi)/User Data(?:/(?:Default|Profile \d+))?/?(?:$|['\x22\s])|Opera (?:Software|Stable)[^\n]{0,30}/(?:Login Data|Cookies)|Mozilla/Firefox/Profiles/?|/etc/wireguard\b|\.aws/sso/cache/|com\.vercel\.cli/auth\.json|\.netlify/config\.json|/etc/ssh/ssh_host_\w+_key\b|\bwallet\.dat\b|\.ethereum/keystore\b|\.config/solana/[\w-]+\.json\b|/Exodus/|\bexodus\.wallet\b|\.electrum(?:/|\b)|\.bitcoin/(?:wallet|[^\s]*wallet)|\.foundry/keystores\b|\.sui/sui_config\b|\.near-credentials\b|\.aptos/config|\.config/starknet|/Ledger Live/|\bnkbihfbeogaeaoehlefnkodbefgpgknn\b|\bwg\s+showconf\b|/run/secrets/kubernetes\.io/serviceaccount/token|/proc/(?:\d+|\$\{?\w+\}?|\*)/(?:environ|mem)\b|\.oci/(?:sessions|config)\b|\.kdbx\b"),
         credential_dir: re(r"(?i)(?:^|[\s/~'\x22=@])(?:\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.password-store|\.config/gcloud)(?:/\*{0,2})*(?:$|[\s'\x22;|&)])"),
         secret_file: re(r"(?i)(?:^|[\s/'\x22=@:<])\.env(?:\.[a-z0-9_.-]+)?(?:$|[\s'\x22;|&)])|\.pem\b|\.p12\b|\.pfx\b|\.key\b|secrets?\.(?:json|ya?ml|toml)\b|credentials\.json\b|service[-_]account[^\s]*\.json\b"),
         // the local service's own API (its token header or its loopback port): only the person's own tools use it
@@ -421,6 +421,8 @@ fn rules() -> &'static Rules {
             // (`Clear-Content app.log` is one named file of the project, which undo keeps, like `> app.log`)
             (re(r"(?i)(?:\|\s*|%\s*\{\s*|foreach-object\s*\{[^}]*)(?:clear-content|clc)\b|(?:^|[\s;|&({])(?:clear-content|clc)\s+(?:-\w+\s+)*[^\n;|}]*(?:[*?$~:,(\[]|\.\.)|(?:^|[\s;|&({])clear-item\s"), "empties files"),
             (re(r"(?i)\|\s*(?:(?:%|foreach|foreach-object)\s*\{?[^}]*?\b)?(?:remove-item|ri|rm|del|erase|rd|rmdir)\b"), "deletes everything a search finds"),
+            // the hosts file, a driver or a program of Windows itself; copying one out of there is fine
+            (re(r"(?i)(?:\b(?:add-content|ac|set-content|sc|out-file|tee-object|tee|clear-content|clc|new-item|ni|remove-item|ri|rm|del|erase|rename-item|ren)\s[^\n;|]*?|>>?\s*|::(?:append|write)all\w+\(\s*)['\x22]?(?:[a-z]:[/\\]+windows|/c/windows|\$\{?env:(?:windir|systemroot)\}?|%(?:windir|systemroot)%)[/\\]+(?:system32|syswow64|winsxs|boot|system\.ini|win\.ini)\b|\b(?:copy-item|copy|cp|cpi|move-item|move|mv|mi|robocopy|xcopy)\s[^\n;|]*?\s(?:-destination\s+)?['\x22]?(?:[a-z]:[/\\]+windows|/c/windows|\$\{?env:(?:windir|systemroot)\}?|%(?:windir|systemroot)%)[/\\]+(?:system32|syswow64|winsxs|boot)\b[^\s'\x22]*['\x22]?\s*(?:-(?:force|recurse|confirm:\$false|erroraction\s+\w+)\s*)*(?:$|[\n;|)}])"), "changes a file of the system"),
             (re(r"(?i)\b(?:get-process|gps|ps)\b[^\n;]*\|[^\n;]*\b(?:stop-process|spps|kill)\b"), "ends every program a search finds"),
         ],
         win_self_tamper: re(r"(?i)\bschtasks(?:\.exe)?\s+/(?:delete|end|change)\b[^\n]*costorah|\b(?:unregister|disable|stop)-scheduledtask\b[^\n]*costorah|\btaskkill(?:\.exe)?\b[^\n]*aineb|\bstop-process\b[^\n]*aineb|\b(?:aineb|costorah|programs/cost)\S*[^\n;]*\|\s*(?:stop-process|spps|kill)\b"),
@@ -507,6 +509,11 @@ pub fn config_write_verdict(path: &str) -> Option<(Verdict, &'static str)> {
     }
     if r.startup.is_match(path) {
         return Some((Verdict::Ask, "changes a file that starts programs or gives agents orders later (shell start-up, autostart, a git hook, global instructions), or that lets someone sign in"));
+    }
+    // (rights keep most people's agents out of here; in a container, or as administrator, they do not)
+    static WINDOWS: OnceLock<Regex> = OnceLock::new();
+    if of_the_system(path) || WINDOWS.get_or_init(|| re(r"(?i)^(?:[a-z]:|/[a-z])[/\\]+windows[/\\]+(?:system32|syswow64|winsxs|boot)\b")).is_match(path) {
+        return Some((Verdict::Ask, "changes a file of the system"));
     }
     None
 }
@@ -1442,7 +1449,8 @@ fn start_file(commands: &[Vec<String>]) -> bool {
 /// `mv src /tmp/x`, `Move-Item src "$env:TEMP\\gone"`: still there, until the system tidies up.
 fn put_aside(commands: &[Vec<String>]) -> Option<&'static str> {
     commands.iter().any(|c| {
-        if !matches!(c[0].to_ascii_lowercase().as_str(), "mv" | "move" | "move-item" | "mi") {
+        let moves = c[0] == "rsync" && c.iter().any(|a| a == "--remove-source-files") && !rsync_only_shows(&c[1..]);
+        if !moves && !matches!(c[0].to_ascii_lowercase().as_str(), "mv" | "move" | "move-item" | "mi") {
             return false;
         }
         let to = c.iter().position(|a| a.len() > 4 && "-destination".starts_with(&a.to_ascii_lowercase()) || a == "-t").and_then(|i| c.get(i + 1));
@@ -1487,6 +1495,8 @@ fn mass_delete(commands: &[Vec<String>]) -> Option<&'static str> {
     const TREE: &str = "deletes folders without the trash (rm -r)";
     const ALL: &str = "deletes every file in a folder";
     const FOUND: &str = "deletes everything a search finds";
+    const EMPTY: &str = "empties files";
+    let many = |f: &[&String]| f.len() > 2 || f.iter().any(|t| t.contains('*'));
     // `find . -name '*.pyc'`, `find . -name node_modules`: only what tools make again
     let narrow = |c: &[String]| {
         // `-not -path './node_modules/*'` makes the search smaller
@@ -1513,7 +1523,7 @@ fn mass_delete(commands: &[Vec<String>]) -> Option<&'static str> {
     };
     let small_search = commands.iter().filter(|c| c[0] == "find").all(|c| narrow(c)) && commands.iter().any(|c| c[0] == "find");
     let loops = commands.iter().any(|c| c[0] == "read" || c[0] == "xargs");
-    commands.iter().find_map(|c| {
+    commands.iter().enumerate().find_map(|(at, c)| {
         let args = &c[1..];
         // where the output goes is not a word of the command
         let end = args.iter().position(|a| a == ">").unwrap_or(args.len());
@@ -1542,7 +1552,32 @@ fn mass_delete(commands: &[Vec<String>]) -> Option<&'static str> {
             "tar" | "gtar" => long("--remove-files").then_some("deletes the files it packs"),
             "zip" => (short(&['m']) || long("--move")).then_some("deletes the files it packs"),
             "shred" | "srm" => Some("destroys files beyond recovery"),
-            "truncate" => (files.len() > 2 || files.iter().any(|t| t.contains('*'))).then_some("empties files"),
+            "truncate" => (files.len() > 2 || files.iter().any(|t| t.contains('*') || loops && !small_search && t.contains(UNKNOWN))).then_some(EMPTY),
+            // `fd . src -x rm`
+            "fd" | "fdfind" => {
+                let at = args.iter().position(|a| matches!(a.as_str(), "-x" | "-X" | "--exec" | "--exec-batch"));
+                let deletes = at.and_then(|i| args.get(i + 1)).is_some_and(|x| matches!(x.rsplit('/').next().unwrap_or(x), "rm" | "unlink" | "shred" | "truncate"));
+                let junk = args.windows(2).filter(|w| w[0] == "-e" || w[0] == "--extension").map(|w| format!(".{}", w[1])).collect::<Vec<_>>();
+                (deletes && !(!junk.is_empty() && junk.iter().all(|e| JUNK.iter().any(|j| e.ends_with(j)))) && !args.iter().any(|a| BUILD_DIRS.contains(&a.as_str()))).then_some(FOUND)
+            }
+            // `: > "$f"` for whatever a search or a list finds
+            ":" | "true" | "cat" | "printf" | "echo" if (loops || commands.iter().any(|c| c[0] == "find")) && !small_search && args.iter().all(|a| a.is_empty() || a == "-n" || a == "/dev/null") => {
+                (c.len() > end + 1 && (c[0] == ":" || c[0] == "true" || !args.is_empty()) && c[end + 2..].iter().any(|t| t.contains(UNKNOWN) || t == "{}")).then_some(EMPTY)
+            }
+            // `sed -i d src/*`, `awk -i inplace 0 src/*`, `perl -pi -e '$_=""' src/*`: nothing of any line stays
+            "sed" | "gsed" if args.iter().any(|a| a.starts_with("--in-place") || a.starts_with('-') && !a.starts_with("--") && a.contains('i')) => {
+                (files.first().is_some_and(|f| matches!(f.replace(' ', "").as_str(), "d" | "1,$d" | "/.*/d" | "/^/d" | "//d")) && many(&files[1..])).then_some(EMPTY)
+            }
+            "awk" | "gawk" if args.windows(2).any(|w| w[0] == "-i" && w[1] == "inplace") => (files.get(1).is_some_and(|f| matches!(f.trim(), "0" | "" | "{}")) && many(&files[2..])).then_some(EMPTY),
+            "perl" if args.iter().any(|a| a.starts_with('-') && a.contains('i')) => {
+                (files.first().is_some_and(|f| matches!(f.replace([' ', ';'], "").as_str(), "$_=\"\"" | "$_=''" | "undef$_")) && many(&files[1..])).then_some(EMPTY)
+            }
+            // `: | tee src/*`, `tee src/* < /dev/null`
+            "tee" if !args.iter().any(|a| a == "-a" || a == "--append") && many(&files) => at
+                .checked_sub(1)
+                .map(|i| &commands[i])
+                .is_some_and(|b| matches!(b[0].as_str(), ":" | "true") || matches!(b[0].as_str(), "<" | "cat") && b.get(1).is_some_and(|a| a == "/dev/null") || matches!(b[0].as_str(), "printf" | "echo") && b.len() > 1 && b[1..].iter().all(|a| a.is_empty() || a == "-n"))
+                .then_some(EMPTY),
             // `$X -rf src`: a program nobody can name, with rm's options
             n if n.contains(UNKNOWN) && args.iter().any(|a| matches!(a.as_str(), "-rf" | "-fr" | "-Rf" | "-fR")) => Some("may delete folders: it runs a program whose name is put together while it runs"),
             "git" if args.first().is_some_and(|a| a == "rm") => (short(&['r']) && short(&['f']) && !long("--cached")).then_some("deletes folders, also files with uncommitted changes (git rm -rf)"),

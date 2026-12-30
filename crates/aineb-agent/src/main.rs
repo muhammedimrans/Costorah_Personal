@@ -4,6 +4,7 @@ mod again;
 mod agents;
 mod alert;
 mod apparmor;
+mod archive;
 mod auditstore;
 mod boxwire;
 mod canaries;
@@ -540,7 +541,8 @@ fn main() {
             if let Some(p) = state::Config::load(&state::state_dir()).listen.rsplit(':').next().and_then(|p| p.parse().ok()) {
                 policy::OWN_PORT.store(p, std::sync::atomic::Ordering::SeqCst);
             }
-            let c = setup::check(&state::state_dir(), tool, &text);
+            let cwd = std::env::current_dir().map(|d| state::plain_path(d).to_string_lossy().into_owned()).unwrap_or_default();
+            let c = setup::check(&state::state_dir(), tool, &text, &cwd);
             print!("{}", setup::render_check(tool, &text, &c));
             println!("(A fresh conversation. After an agent has read a web page or a secret, Costorah is stricter.)");
         }
