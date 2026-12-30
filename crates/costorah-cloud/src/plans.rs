@@ -195,7 +195,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 // ---------- the mails ----------
 
 /// The date in UTC, as in "5 January 2027".
-fn day(t: i64) -> String {
+pub(crate) fn day(t: i64) -> String {
     const M: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     // days since 1970 to a civil date (Howard Hinnant's algorithm)
     let z = t.div_euclid(DAY) + 719_468;

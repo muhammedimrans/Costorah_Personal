@@ -42,6 +42,7 @@
 pub mod beta;
 pub mod billing;
 pub mod db;
+mod letter;
 pub mod mail;
 pub mod maillogin;
 pub mod phone;
@@ -773,7 +774,7 @@ async fn signup_email(State(st): St, headers: HeaderMap, Json(r): Json<EmailReq>
                 .map_err(internal)?;
         }
         st.mailer
-            .send(&from, &email, "Your Costorah sign-up code", &format!("Your Costorah code is {code}\n\nIt works for 15 minutes. If you did not ask for it, you can ignore this e-mail."))
+            .send_code(&from, &email, "Your Costorah sign-up code", &format!("Your Costorah code is {code}\n\nIt works for 15 minutes. If you did not ask for it, you can ignore this e-mail."), &code)
             .map_err(mail_busy)?;
     }
     Ok(Json(json!({ "sent": true, "expires_in": EMAIL_CODE_SECS })))

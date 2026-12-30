@@ -152,7 +152,7 @@ async fn start(State(st): St, headers: HeaderMap, Json(r): Json<StartReq>) -> R<
             st.origin_str()
         );
         // not in the answer: only an address with an account can get here
-        if let Err(e) = st.mailer.send(&st.cfg.mail_from, &email, "Your Costorah sign-in code", &body) {
+        if let Err(e) = st.mailer.send_code(&st.cfg.mail_from, &email, "Your Costorah sign-in code", &body, &format!("{} {}", &code[..4], &code[4..])) {
             eprintln!("costorah-cloud: could not send a sign-in code: {e}");
         }
     }

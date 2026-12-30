@@ -2,6 +2,7 @@
 # Installed on the VM as /usr/local/sbin/costorah-mail-setup. Sets up msmtp so the cloud can send sign-up codes
 # through your mail provider's SMTP server, then restarts the cloud:
 #   sudo costorah-mail-setup
+# Resend: server smtp.resend.com, port 465, user name resend, password: an API key with sending access only.
 # Google Cloud blocks outgoing port 25, so use the provider's port 587 (STARTTLS) or 465 (TLS).
 # The password is written to /etc/msmtprc, readable only by root and the costorah group.
 set -euo pipefail
@@ -10,11 +11,11 @@ ENVFILE=/etc/costorah/cloud.env
 [ -f "$ENVFILE" ] || { echo "$ENVFILE missing; run deploy.sh first" >&2; exit 1; }
 
 ask() { local v; read -r -p "$1: " v; printf '%s' "$v"; }
-host="$(ask 'SMTP server (e.g. smtp-relay.brevo.com)')"
-port="$(ask 'Port [587]')"; port="${port:-587}"
-user="$(ask 'SMTP user name')"
-from="$(ask 'From address the provider lets you send as (e.g. no-reply@costorah.com)')"
-read -r -s -p "SMTP password (not shown): " pass; echo
+host="$(ask 'SMTP server (Resend: smtp.resend.com)')"
+port="$(ask 'Port [587] (Resend: 465)')"; port="${port:-587}"
+user="$(ask 'SMTP user name (Resend: resend)')"
+from="$(ask 'From address the provider lets you send as (e.g. support@costorah.com)')"
+read -r -s -p "SMTP password or API key (not shown): " pass; echo
 
 [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "not a host name" >&2; exit 1; }
 [[ "$port" =~ ^(587|465|2525)$ ]] || { echo "use port 587, 465 or 2525 (Google Cloud blocks 25)" >&2; exit 1; }
@@ -58,7 +59,7 @@ mv -f "$ENVFILE.new" "$ENVFILE"
 test_to="$(ask 'Send a test message to (empty to skip)')"
 if [ -n "$test_to" ]; then
   [[ "$test_to" =~ ^[^@[:space:]\<\>\"]+@[A-Za-z0-9.-]+$ ]] || { echo "not an e-mail address" >&2; exit 1; }
-  if printf 'From: Costorah <%s>\r\nTo: %s\r\nSubject: Costorah mail test\r\n\r\nMail from the Costorah test cloud works.\r\n' "$from" "$test_to" |
+  if printf 'From: Costorah <%s>\r\nTo: %s\r\nSubject: Costorah mail test\r\n\r\nMail from the Costorah account server works.\r\n' "$from" "$test_to" |
     runuser -u costorah -- env HOME=/var/lib/costorah /usr/bin/msmtp -t; then
     echo "sent; check $test_to"
   else
