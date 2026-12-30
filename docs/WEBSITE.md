@@ -1,8 +1,8 @@
 # Costorah Personal: the public website
 
 The website lives in [`site/`](../site): ten plain HTML pages and one stylesheet, no JavaScript, no build step, no analytics. It is
-meant for Cloudflare Pages on a subdomain of costorah.com (planned: `personal.costorah.com`). It is separate from the
-cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-cloud` on a VM; see the README).
+served by Cloudflare Pages at `personal.costorah.com`; every change to `main` goes online by itself. It is separate from the
+account server (`app.costorah.com`, which runs `costorah-cloud` on a VM; see [deploy/gcp](../deploy/gcp/README.md)).
 
 | File | What |
 |---|---|
@@ -11,7 +11,7 @@ cloud server that testers sign in to (`app.costorah.com`, which runs `costorah-c
 | `site/technology.html` | Technology (`/technology`): each part in plain words, what it is built on, the test behind it |
 | `site/follow-a-session.html` | Follow a session (`/follow-a-session`): seven steps of a made-up session, switched with radio buttons and CSS, no JavaScript |
 | `site/security.html` | Security (`/security`): what the audit tested, what is fixed in which version, what code cannot close, how to update |
-| `site/install.html` | Install (`/install`): laptop, phone, running your own cloud |
+| `site/install.html` | Install (`/install`): laptop, phone, day to day |
 | `site/plans.html` | Plans (`/plans`): what Free, Pro and Power have, what the beta costs, paying. The limits come from `Plan` in `crates/costorah-cloud/src/billing.rs` |
 | `site/docs.html` | Docs (`/docs`): guides on GitHub, commands, answers, words, tests, questions |
 | `site/login.html` | Log in (`/login`): sends visitors on to `app.costorah.com` |
@@ -88,7 +88,7 @@ change in a real browser.
    by hand alone gives a 522 error until the domain is added in Pages.
 3. Wait for the domain's status to read **Active** (usually a few minutes; the certificate is issued automatically).
 
-**Keep `app.costorah.com` off this Pages project.** It must point at the cloud server's VM (an `A` record, see the
+**Keep `app.costorah.com` off this Pages project.** It must point at the account server's VM (an `A` record, see the
 deployment guide). If `app.costorah.com` was added to the Pages project's custom domains, remove it there.
 
 ## Changing names later

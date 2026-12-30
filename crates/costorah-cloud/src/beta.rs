@@ -1,6 +1,6 @@
 //! Phase 6: private beta and open sign-up.
 //!
-//! `COSTORAH_SIGNUP` sets who may make an account: `open` (anyone, the default for a self-hosted cloud), `invite`
+//! `COSTORAH_SIGNUP` sets who may make an account: `open` (anyone, the default), `invite`
 //! (an invite code is needed: the private beta) or `closed` (nobody new; existing accounts keep working). Invite codes
 //! are made on the server with `costorah-cloud invite create`; only their SHA-256 is stored, with a number of uses and
 //! an expiry. `costorah-cloud stats` prints counts for watching the beta (accounts, active laptops, plans, phone

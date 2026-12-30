@@ -221,7 +221,7 @@ fi
 rm -f "$cf_tmp"
 
 cat >/etc/nginx/conf.d/costorah-limits.conf <<'LIMITS'
-# docs/LAUNCH.md: about 30 requests a minute per client on sign-up, sign-in, recovery and device codes. An IPv6 client
+# About 30 requests a minute per client on sign-up, sign-in, recovery and device codes. An IPv6 client
 # counts by its /64, because one customer has all of those addresses.
 map $remote_addr $costorah_client {
     default $binary_remote_addr;
@@ -230,9 +230,12 @@ map $remote_addr $costorah_client {
 }
 limit_req_zone $costorah_client zone=costorah_auth:10m rate=30r/m;
 limit_req_status 429;
-# the usual log line without the part after "?" and without the referring page: invite and laptop codes travel there
-log_format costorah '$remote_addr - [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent "$http_user_agent"';
 LIMITS
+
+# No record of visitors (docs/legal/PRIVACY.md): no access log, and of errors only those that stop nginx, because the
+# others carry the visitor's IP address. The line goes into every server block, or nginx.conf's own logs would count.
+no_log='    access_log off;
+    error_log /var/log/nginx/error.log emerg;'
 
 write_site() { # $1 = with-tls | http-only
   {
@@ -242,13 +245,14 @@ server {
     listen 80 default_server;
     listen [::]:80 default_server;
     server_name _;
+$no_log
     return 444;
 }
 server {
     listen 80;
     listen [::]:80;
     server_name $DOMAIN;
-    access_log /var/log/nginx/access.log costorah;
+$no_log
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
     location / { return 301 https://\$host\$request_uri; }
 }
@@ -259,6 +263,7 @@ server {
     listen 443 ssl default_server;
     listen [::]:443 ssl default_server;
     server_name _;
+$no_log
     ssl_reject_handshake on;
 }
 server {
@@ -270,8 +275,7 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:costorah_tls:10m;
     # Strict-Transport-Security and the other security headers come from costorah-cloud itself
-    access_log /var/log/nginx/access.log costorah;
-    error_log /var/log/nginx/error.log crit;  # lower levels write whole addresses, with the codes in them
+$no_log
     server_tokens off;
     client_max_body_size 256k;
 
@@ -320,6 +324,10 @@ if curl -fsS --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/v1/signup/mode";
   echo "https://$DOMAIN answers."
 else
   die "nginx does not answer for https://$DOMAIN"
+fi
+if [ -s /var/log/nginx/access.log ] || [ -e /var/log/nginx/access.log.1 ]; then
+  echo "Visitor logs from before are still in /var/log/nginx (nothing new is added). To delete them for good:"
+  echo "  sudo find /var/log/nginx -name '*.log*' -delete && sudo systemctl restart nginx"
 fi
 grep -q '^COSTORAH_MAIL=stderr' "$ENVFILE" && echo "Mail is not set up yet: sign-up codes are in 'journalctl -u costorah-cloud'. Run: sudo costorah-mail-setup"
 echo "Deployed commit ${COMMIT:0:12}."

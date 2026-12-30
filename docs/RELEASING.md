@@ -110,6 +110,6 @@ its manifest is signed with a fresh expiry; otherwise built-in updates and new i
   workflow gives each macOS binary an ad-hoc signature, which Apple silicon needs to run it at all).
 - Windows code signing needs a code-signing certificate (paid). Until then the .exe is unsigned: `install.ps1` and
   `npx costorah` download it with PowerShell and Node, which do not mark it as downloaded from the internet, so
-  SmartScreen should not stop it there (not yet tried on a real PC); downloaded in a browser, SmartScreen and Defender
+  SmartScreen does not stop it there (it installed on a real Windows 11 PC); downloaded in a browser, SmartScreen and Defender
   may warn.
 - An apt repository for the `.deb` (for now people download it from the release page).

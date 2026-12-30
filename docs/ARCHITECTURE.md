@@ -1,19 +1,15 @@
 # Costorah: architecture
 
-Costorah is a public, self-service product. A person signs up on the web, installs the `aineb-agent` binary on their
-laptop, connects their AI agents (Claude Code first, then Cursor, MCP servers and local automations), and sets rules
+A person installs the `aineb-agent` program on their
+laptop, connects their AI agents (Claude Code, Cursor, Codex CLI, Gemini CLI, OpenCode, Grok Build, MCP servers), and sets rules
 for what those agents may do. Every tool call an agent makes is checked on the laptop before it runs. Risky actions go
 to the person's phone for approval, a kill switch stops everything, and a signed log shows what happened.
 
-- **Launch audience:** developers and power users running autonomous agents on macOS or Linux. Windows after the beta.
+- **For:** developers and power users who run AI agents on their own computer, with Windows, Linux or macOS.
 - **Promise:** your agents can act on their own, spending money included, without wiping your files, leaking your
-  keys, or being hijacked by a web page.
+  keys, or being hijacked by a web page. It lowers the risk; it does not remove it.
 - **Local-first:** prompts, files, tool output and the full log never leave the laptop.
-- **Business model:** a free tier, then paid monthly plans (phone approvals, more devices, spending limits, longer
-  history). See [PLAN.md](PLAN.md).
-
-The living version of this document, with drawn diagrams, is the Claude Doc "Costorah: architecture and build plan".
-This file is the copy kept with the code.
+- **Plans:** the protection is free. Paid plans will add the phone and more laptops ([plans](https://personal.costorah.com/plans)).
 
 ## Overview
 
@@ -22,13 +18,13 @@ never sees prompts, files or tool output.
 
 ```mermaid
 flowchart LR
-  subgraph Laptop["Person's laptop (macOS, Linux)"]
-    A["AI agents<br/>Claude Code, Cursor,<br/>MCP servers, own scripts"] --> C["Connectors<br/>Claude Code hooks,<br/>MCP proxy, SDK guard"]
+  subgraph Laptop["Person's laptop (Windows, Linux, macOS)"]
+    A["AI agents<br/>Claude Code, Cursor, Codex,<br/>Gemini, OpenCode, Grok, MCP servers"] --> C["Connectors<br/>hooks of the agents,<br/>MCP proxy"]
     C --> G["aineb-agent<br/>decision engine, device key,<br/>signed audit log, kill switch"]
     G --> D["Local dashboard<br/>localhost"]
   end
-  subgraph Cloud["Costorah Cloud (hosted)"]
-    B["Billing<br/>Stripe, Razorpay"] --> API["Cloud API<br/>accounts + passkeys, device enrolment,<br/>policy sync, approval + kill relay, metering"]
+  subgraph Cloud["app.costorah.com"]
+    API["Account server<br/>accounts + passkeys, laptop login,<br/>signed rules, approval + kill relay, plans"]
   end
   G <-- "up: approval request (summary + hash)<br/>down: policy, signed answers, kill" --> API
   API <--> P["Phone (web app)<br/>push, approve with passkey,<br/>one-tap kill"]
@@ -38,75 +34,77 @@ The phone signs each approval with the person's passkey, so the cloud can relay 
 
 ## Trust boundaries
 
-| Data | Where it lives | Who can read it |
-|---|---|---|
-| Prompts, files, tool input and output | Laptop only | The person |
-| Audit log (plain text + HMAC, hash chain, signed checkpoints) | Laptop: state directory, mode 0600 | The person |
-| Device key (Ed25519) | Laptop: state directory now, Keychain / Secret Service later | aineb-agent |
-| Local API token | Laptop: `token`, mode 0600 | The person's own processes |
-| Account (e-mail, passkey public keys) | Cloud | Costorah |
-| Device public keys, device names | Cloud | Costorah |
-| Approval requests: agent, one-line summary, amount, action hash | Cloud, short retention | Costorah, the person |
-| Deleted files that can be put back: names, project folder, agent, time | Cloud, 8 days | Costorah, the person |
-| Usage counts for plans | Cloud | Costorah |
+| Data | Where it lives | How long | Who sees it |
+|---|---|---|---|
+| Prompts, files, tool input and output | Laptop only | your files | You |
+| Activity log (plain text, HMAC, hash chain, signed checkpoints) | Laptop: state folder, for you only | until you delete it | You |
+| Device key (Ed25519) | Laptop: Keychain, Secret Service or DPAPI, otherwise a file for you only | until you log out or remove it | aineb-agent |
+| Local API token | Laptop: `token`, for you only | as long as Costorah is installed | Your own programs |
+| Account: e-mail, passkey public keys | Account server | until you delete the account | You (*) |
+| Laptops: public keys, names, last check-in | Account server | until you remove the laptop | You (*) |
+| Approval requests: agent, one-line summary, action hash, answer | Account server | 30 days | You (*) |
+| Deleted files that can be put back: names, project folder, agent, time | Account server | 8 days | You (*) |
+| Your plan | Account server | until you delete the account | You (*) |
+
+(*) In your account, only you see it, and it is deleted after the time shown. We don't look at it. It is not end-to-end encrypted,
+though: whoever runs or breaks into the server could read it. That is why only names and short summaries go there, with known
+keys removed on the laptop first. How many laptops you use is counted from the list when it is needed, not stored. The
+[privacy policy](legal/PRIVACY.md) (draft) has the full list.
 
 ## Components
 
 ### 1. aineb-agent (laptop, Rust) — `crates/aineb-agent`
 
-A background service started at login (launchd on macOS, a systemd user unit on Linux).
+A background service started at login (Task Scheduler on Windows, a systemd user unit on Linux, launchd on macOS).
 
 - Runs the decision engine locally and answers "may this tool call run?" in milliseconds.
 - Holds the device key; writes the signed audit log; keeps the kill-switch state across restarts.
 - Local API on `127.0.0.1:7460` only, every request needs the token from the 0600 `token` file.
-- Later: pulls signed policy from the cloud and caches it; keeps an outbound connection for approvals and kill
-  signals. Without a cloud connection, risky actions fall back to the agent's own prompt and are never allowed
+- With an account: gets the signed rules from the account server and keeps them; holds an outbound connection for approvals and kill
+  signals. Without that connection, risky actions fall back to the agent's own prompt and are never allowed
   silently.
 
 ### 2. Agent connectors (laptop)
 
-- **Claude Code hooks** (built): PreToolUse decides, PostToolUse records what came back (taint).
-- **Cursor hooks** (next): same pattern.
+- **Hooks** of Claude Code, Cursor, Codex CLI, Gemini CLI and Grok Build, and a plugin for OpenCode: one call before each tool decides, one
+  after it records what came back (taint).
 - **MCP proxy**: `aineb-agent mcp wrap` rewrites MCP client configs so every server runs behind `aineb-core::mcp`
   tool pinning and per-tool rules. Covers agents without a hook system. Remote (HTTP/SSE) servers with fixed
   headers go through a stdio-to-HTTP bridge (`mcp run --url`). If the service is down, tool calls are refused
   (fail closed); a call that needs the person's OK passes only to agents whose own hooks ask (`mcp_ask: auto`).
-- **SDK guard**: a small Python / TypeScript library for people who write their own agents.
 
 ### 3. Local dashboard (laptop)
 
 Served by aineb-agent on localhost: what each agent did in plain language, block and allow buttons, rules, kill switch.
 Reads the local log directly; nothing is uploaded to show it.
 
-### 4. Costorah Cloud (hosted API)
+### 4. Account server (app.costorah.com)
 
-- **Accounts:** e-mail + passkey sign-up, no passwords; optional GitHub or Google sign-in.
+- **Accounts:** a code by e-mail makes the account, a passkey comes now or later; no passwords. For now, sign-up needs an invite code.
 - **Device enrolment:** `aineb-agent login` opens the browser, the person approves, the cloud stores the device's
-  public key. Devices can be renamed, paused, removed.
-- **Policy sync:** rules set on the web are signed and pushed to devices.
+  public key. Laptops can be renamed and removed.
+- **Rules:** those set on the web are signed and sent to the laptops, and can only make things stricter.
 - **Approval relay:** laptop → cloud → phone push → passkey signature → cloud → laptop.
 - **Kill-switch relay:** one tap reaches every device within seconds.
-- **Usage metering:** counts devices, agents and approvals per account. Counts only, no content.
 
-### 5. Web app and phone approvals (hosted)
+### 5. Web app and phone approvals
 
 One web app, installable on the phone home screen (PWA), so no app-store app is needed at first. Screens: sign-up,
-devices, agents, rules, spending limits, approvals inbox, kill switch, billing.
+approvals, deleted files, laptops, rules, spending limits, account and plan, kill switch.
 
-### 6. Beta and launch tools
+### 6. Sign-up and counts
 
-The cloud's sign-up can be open, invite-only or closed (`COSTORAH_SIGNUP`); invite codes are stored hashed and made
-with `costorah-cloud invite create`. On the laptop, `aineb-agent doctor` checks the install, and `aineb-agent stats` /
-`false-alarm` / `report` measure how often Costorah asked from the local log. Nothing of that is uploaded; the report
-is printed for the person to share themselves.
+Sign-up can be open, invite-only or closed (`COSTORAH_SIGNUP`); invite codes are stored hashed. On the laptop, `aineb-agent doctor`
+checks the install, and `aineb-agent stats` / `false-alarm` / `report` measure how often Costorah asked, from the local log. Nothing of
+that is uploaded.
 
-### 7. Billing (hosted)
+### 7. Plans
 
-Stripe Checkout and customer portal (built in Phase 5, `crates/costorah-cloud/src/billing.rs`); Razorpay for UPI if
-needed. The cloud enforces the plan's laptop count and phone approvals. A lapsed payment downgrades features; it never
+`crates/costorah-cloud/src/billing.rs` and `plans.rs` hold what Free, Pro and Power have. They are switched off: today every account
+has everything, and nothing is sold. A plan that ends downgrades the phone and the number of laptops; it never
 switches protection off, and the remote kill switch is never behind a plan.
 
-## How a tool call is decided (built)
+## How a tool call is decided
 
 1. Kill switch on → deny.
 2. Policy rules over the call (`policy.rs`, plus the person's `rules.json`):
@@ -173,7 +171,7 @@ until Apple grants the entitlements. HTTPS traffic is not inspected; the filter 
 
 | Path | What |
 |---|---|
-| `crates/aineb-core` | Decision engine copied from the corporate Costorah AINEB code (changes marked `PERSONAL:`) |
+| `crates/aineb-core` | Decision engine: taint tracking, approvals, secret detection, canaries, MCP pinning, signed log |
 | `crates/aineb-agent` | Laptop service, hook program, installer, CLI |
-| `crates/costorah-cloud` | Accounts, passkeys, device login, signed policy sync, and the web app it serves (Phase 3); phone approvals, Web Push and the remote kill switch (Phase 4); plans and Stripe billing (Phase 5) |
-| `docs/` | This file, [PLAN.md](PLAN.md) |
+| `crates/costorah-cloud` | The account server behind app.costorah.com and its web app: accounts, passkeys, laptop login, signed rules, phone approvals, Web Push, remote kill switch, plans |
+| `docs/` | This file, the [guide](GUIDE.md), the [threat model](THREAT_MODEL.md), the [plan](PLAN.md) |
