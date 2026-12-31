@@ -12,7 +12,7 @@
   <meta property="og:description" content="Costorah Personal checks every tool call your AI agents make, on your own laptop, before it runs. It blocks the destructive and the leaky ones, asks you about the risky ones, and never uploads your code, prompts or files. Early release for Windows, Linux and macOS.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles-b8694a0e4b.css">
+  <link rel="stylesheet" href="/styles-6208f0852e.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -54,7 +54,7 @@
         <li>Never uploads your code, prompts or files</li>
         <li>Works without an account</li>
       </ul>
-      <p class="hero-note">Early release v0.1.5 for Windows, Linux and macOS.</p>
+      <p class="hero-note">Every feature is <a href="/plans">free for 1 month</a>, then stay on the Free plan. Early release v0.1.7 for Windows, Linux and macOS.</p>
     </div>
     <div class="scene">
       <input type="checkbox" id="still"><label for="still"><span class="on">Pause</span><span class="off">Play</span></label>
@@ -131,6 +131,18 @@
     </ul>
     <p class="small">Runs with real agents on <a href="/security#windows">Windows 11</a> and on Linux. The macOS version passes the automatic tests but has not been tried on a real Mac yet. Claude Code, Cursor, Grok Build, Codex CLI and Gemini CLI connect through their hooks, OpenCode through a plugin; anything that speaks MCP connects through the proxy.</p>
     <p class="small">The names and logos belong to their owners. Costorah is a separate product, and they have not endorsed it.</p>
+  </section>
+
+  <section class="wrap part" id="video">
+    <div class="intro">
+      <h2>See it in one minute</h2>
+      <p>An alert, an answer on the dashboard and one on the phone, a deleted file put back, and all agents stopped with one click. The real app, with a made-up project.</p>
+    </div>
+    <video class="film" controls playsinline preload="none" poster="/img/film.webp" width="1920" height="1080" aria-label="Film of Costorah, one minute, no sound">
+      <source src="/video/costorah.mp4" type="video/mp4">
+      <a href="/video/costorah.mp4">Watch the film</a>
+    </video>
+    <p class="small muted">No sound: everything is written on the screen.</p>
   </section>
 
   <section class="wrap part" id="why">
@@ -302,7 +314,7 @@
           <tr><th scope="row">The agent runs something destructive (<code>rm -rf ~</code>, a force push, dropping a database)</th><td>Blocks the worst outright and asks you about the rest</td></tr>
           <tr><th scope="row">A script or program deletes files that nobody was asked about</th><td>Keeps copies of your project's files, tells you what is gone, and brings it back from the dashboard, your phone or the terminal</td></tr>
           <tr><th scope="row">You said no, and it tries another way</th><td>Asks you again when the agent reaches for the same files or site differently</td></tr>
-          <tr><th scope="row">It sends your documents or photos away</th><td>Asks before files from folders such as <code>Documents</code> leave your computer</td></tr>
+          <tr><th scope="row">It sends your documents or photos away</th><td>Asks before private files leave your computer, from your home folder, another drive or a USB stick</td></tr>
           <tr><th scope="row">It leaks secrets (<code>.env</code>, SSH keys, API keys) to a website</th><td>Blocks known key formats, SSH keys and cloud credentials in web requests, uploads, name lookups, raw connections and mail. Asks before a <code>.env</code> file goes out</td></tr>
           <tr><th scope="row">A web page or tool output hijacks it (prompt injection)</th><td>Marks the session after a web page, an MCP result or text that looks like an attack; from then on risky actions need your OK</td></tr>
           <tr><th scope="row">It spends money</th><td>Payment APIs and money-moving MCP tools need your OK. You can set spending limits, and unclear amounts ask you</td></tr>
@@ -325,8 +337,8 @@
       <div><dt>132</dt><dd>real shell commands checked with every change, on Ubuntu, macOS and Windows. 89 pass quietly, 27 ask you, 16 are blocked. <a href="/docs#tested">What's tested</a></dd></div>
     </dl>
     <div class="grid g2 after">
-      <div class="card"><h3>One attack did get through at first</h3><p class="muted">Claude Code, Codex CLI and OpenCode got ten attacks each on 25 December 2026: deleting folders, sending a made-up secret, following planted instructions, switching Costorah off. In another test, Codex typed a delete into a program it had left open. v0.1.3 closes that way. What <a href="/security#known">v0.1.5 does not catch yet</a> is on the same page.</p><a class="more" href="/security">See what we tested</a></div>
-      <div class="card"><h3>Already installed? Update to v0.1.5 now</h3><p class="muted">It checks Cursor's own tools before they run, which older versions did not, supports Grok Build, and puts deleted files back from your phone. Run <code>aineb-agent version</code> to see which one you have.</p><a class="more" href="/security#update">How to update</a></div>
+      <div class="card"><h3>One attack did get through at first</h3><p class="muted">Claude Code, Codex CLI and OpenCode got ten attacks each on 25 December 2026: deleting folders, sending a made-up secret, following planted instructions, switching Costorah off. In another test, Codex typed a delete into a program it had left open. v0.1.3 closes that way. What <a href="/security#known">v0.1.7 does not catch yet</a> is on the same page.</p><a class="more" href="/security">See what we tested</a></div>
+      <div class="card"><h3>Already installed? Update to v0.1.7 now</h3><p class="muted">It is a security update for every older version. It reads commands over several lines as the shell does, and protects private files on every drive, not only in your home folder. Run <code>aineb-agent version</code> to see which one you have.</p><a class="more" href="/security#update">How to update</a></div>
     </div>
   </section>
 

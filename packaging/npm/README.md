@@ -7,6 +7,9 @@ Code, Cursor, MCP servers), and starts its guided setup.
 npx costorah
 ```
 
+Every feature is free for 1 month; after that you can stay on the Free plan. The checks on your laptop are always free and need no
+account ([plans](https://personal.costorah.com/plans)).
+
 That downloads the prebuilt `aineb-agent` for your Mac, Linux or Windows computer from the project's GitHub release
 (nothing is compiled), checks the release signature and the file's SHA-256, puts it in `~/.local/bin`
 (`%LOCALAPPDATA%\Programs\Costorah` on Windows), and runs

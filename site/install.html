@@ -12,7 +12,7 @@
   <meta property="og:description" content="Install Costorah Personal on Linux, macOS or Windows, connect Claude Code, Cursor, Grok Build, Codex CLI, Gemini CLI or OpenCode, and add your phone for approvals.">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/styles-b8694a0e4b.css">
+  <link rel="stylesheet" href="/styles-6208f0852e.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -43,7 +43,7 @@
 <main id="main">
   <section class="wrap page-hero">
     <h1>Up and running on your laptop.</h1>
-    <p class="lead">Costorah works on its own, with no account. Add your phone when you want approvals and the remote kill switch.</p>
+    <p class="lead">Costorah works on its own, with no account. Add your phone when you want approvals and the remote kill switch: every feature is <a href="/plans">free for 1 month</a>, then you can stay on the Free plan.</p>
   </section>
 
   <section class="wrap grid g3">
@@ -83,7 +83,7 @@
           Or anywhere, if you have Node.js 18 or later:
 <pre class="code" tabindex="0"><code>npx costorah</code></pre>
           Setup finds Claude Code, Cursor, Grok Build, Codex CLI, Gemini CLI and OpenCode, offers to put your MCP servers behind Costorah, starts the background service with your login, can connect your account, and ends with a check. Press Enter to take the suggested answer at each step; add <code>--yes</code> to take them all.</li>
-        <li><strong>Check the version.</strong> It should say 0.1.5 or later. Older versions miss important security fixes; if you have one, <a href="/security#update">update it</a>.
+        <li><strong>Check the version.</strong> It should say 0.1.7 or later. Older versions miss important security fixes; if you have one, <a href="/security#update">update it</a>.
 <pre class="code" tabindex="0"><code>aineb-agent version</code></pre></li>
         <li><strong>Using Codex CLI?</strong> Codex runs a new hook only after you trust it: open Codex, type <code>/hooks</code>, trust Costorah's two hooks and make sure both are switched on. Until then Codex runs without Costorah. Gemini CLI needs version 0.26 or later; OpenCode loads Costorah's plugin when it starts. Codex, Gemini CLI and OpenCode can't ask you in their own window, so a call Costorah would ask about waits for your phone or the dashboard and is refused if nobody answers.
 <pre class="code" tabindex="0"><code>aineb-agent install codex      # or: gemini, opencode</code></pre></li>
