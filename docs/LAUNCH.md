@@ -6,7 +6,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 
 | | State |
 |---|---|
-| Released version | 0.1.7 |
+| Released version | 0.1.8 |
 | Account server | Running at app.costorah.com |
 | Sign-up | **By invite only** (`COSTORAH_SIGNUP=invite`): nobody can make an account without a code. The app itself needs none |
 | Plans | Off. Everything is free. The website and the README promise 1 month with every feature, then the Free plan |
@@ -15,7 +15,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 ## Done
 
 - [x] Account server on Google Cloud, with a limit for each client and daily snapshots kept for 7 days
-- [x] Release key and recovery key, protections on GitHub, seven releases
+- [x] Release key and recovery key, protections on GitHub, eight releases
 - [x] Real agents on Windows 11 and on Linux: Claude Code, Codex CLI, Cursor, Grok Build, OpenCode
 - [x] The desktop apps of Cursor, Claude and ChatGPT, tried by hand
 - [x] Approve, refuse and put a file back on a real phone
