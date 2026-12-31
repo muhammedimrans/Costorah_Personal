@@ -459,3 +459,4 @@ footer { margin-top: var(--gap); border-top: 1px solid var(--line); }
   table:not(.versions) :is(th, td) { padding: 0 0 .35rem; border: 0; }
   .versions :is(th, td) { padding: .75rem .6rem .75rem 0; font-size: .93rem; }
 }
+.film{display:block;width:100%;height:auto;border-radius:16px;background:#121315}

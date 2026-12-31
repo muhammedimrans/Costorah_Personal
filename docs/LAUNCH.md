@@ -1,21 +1,21 @@
 # Costorah Personal: beta and launch checklist
 
-State: 30 December 2026. **(Khan)** marks decisions and accounts that only he can make. [PLAN.md](PLAN.md) says what is built.
+State: 31 December 2026. **(Khan)** marks decisions and accounts that only he can make. [PLAN.md](PLAN.md) says what is built.
 
 ## Where we stand
 
 | | State |
 |---|---|
-| Released version | 0.1.5 |
+| Released version | 0.1.7 |
 | Account server | Running at app.costorah.com |
 | Sign-up | **By invite only** (`COSTORAH_SIGNUP=invite`): nobody can make an account without a code. The app itself needs none |
-| Plans | Off. Everything is free |
+| Plans | Off. Everything is free. The website and the README promise 1 month with every feature, then the Free plan |
 | Payments | None yet |
 
 ## Done
 
 - [x] Account server on Google Cloud, with a limit for each client and daily snapshots kept for 7 days
-- [x] Release key and recovery key, protections on GitHub, five releases
+- [x] Release key and recovery key, protections on GitHub, seven releases
 - [x] Real agents on Windows 11 and on Linux: Claude Code, Codex CLI, Cursor, Grok Build, OpenCode
 - [x] The desktop apps of Cursor, Claude and ChatGPT, tried by hand
 - [x] Approve, refuse and put a file back on a real phone
@@ -26,8 +26,7 @@ State: 30 December 2026. **(Khan)** marks decisions and accounts that only he ca
 
 ## Before the beta starts
 
-- [ ] Update the account server first, then release the version with the newest fixes (its phone part needs the new server)
-- [ ] **(Khan)** Update the server, so that it writes no visitor log, and delete the old log files
+- [ ] **(Khan)** Keep the account server on the newest `main` ([how](../deploy/gcp/README.md))
 - [ ] **(Khan)** Add, remove and keep a passkey with Windows Hello on the running server
 - [ ] **(Khan)** Check that the codes by e-mail arrive at Gmail and Outlook, not in spam
 - [ ] **(Khan)** Decide: codes for invited people, or open sign-up. Without a code nobody can use the phone part, although the website
