@@ -27,7 +27,7 @@ blocked. The decision is made on your own laptop.
 https://github.com/user-attachments/assets/1543de7f-cb48-4fa9-9e7b-327dec190151
 
 <p align="center">
-  <sub>The real app, with a made-up project. The film is also <a href="https://personal.costorah.com/#video">on the website</a>, with captions.</sub>
+  <sub><b>With sound:</b> press the speaker button, GitHub starts films muted. The real app, with a made-up project. The film is also <a href="https://personal.costorah.com/#video">on the website</a>, with captions.</sub>
 </p>
 
 > [!TIP]
