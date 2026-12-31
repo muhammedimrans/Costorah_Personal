@@ -27,7 +27,8 @@ blocked. The decision is made on your own laptop.
 <p align="center">
   <a href="https://personal.costorah.com/#video"><img src="docs/readme/demo.gif" alt="A film of Costorah in about one minute: a step is allowed, asked about or blocked; an alert appears, the question is answered on the dashboard and another one on the phone; a deleted file is put back; all agents are stopped with one click." width="100%"></a>
   <br>
-  <sub>The real app with a made-up project. <a href="https://personal.costorah.com/#video">Watch it in full quality</a> (one minute, no sound).</sub>
+  <b><a href="https://personal.costorah.com/#video">Watch the film with sound</a></b> (one minute)<br>
+  <sub>The real app, with a made-up project.</sub>
 </p>
 
 > [!TIP]
