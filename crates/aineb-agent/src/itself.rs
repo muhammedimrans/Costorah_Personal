@@ -126,13 +126,19 @@ fn one(n: &str, c: &[String], at: &str, list: &[PathBuf]) -> Option<&'static str
         let (dir, start) = match t.find(['*', '?', '[', '{']) {
             Some(i) => {
                 let cut = t[..i].rfind('/').map_or(0, |k| k + 1);
-                (if cut == 0 { "." } else { &t[..cut] }, Some(t[cut..i].to_string()))
+                let one = t[cut..].split('/').next().unwrap_or("");
+                // `*.txt` is no folder of Costorah: what stands after the last star has to be there too
+                let end = one.rfind(['*', '?', ']', '}']).map_or("", |k| &one[k + 1..]);
+                (if cut == 0 { "." } else { &t[..cut] }, Some((t[cut..i].to_string(), end.to_string())))
             }
             None => (t, None),
         };
         let Some(d) = resolve(dir, at) else { return false };
         let d = Path::new(&d);
-        list.iter().any(|g| g.strip_prefix(d).is_ok_and(|rest| start.as_ref().is_none_or(|s| rest.components().next().is_some_and(|x| x.as_os_str().to_string_lossy().starts_with(s.as_str())))))
+        list.iter().any(|g| g.strip_prefix(d).is_ok_and(|rest| start.as_ref().is_none_or(|(s, e)| rest.components().next().is_some_and(|x| {
+            let x = x.as_os_str().to_string_lossy();
+            x.starts_with(s.as_str()) && x.to_ascii_lowercase().ends_with(&e.to_ascii_lowercase())
+        }))))
     };
     let program = |t: &str| own(name(t)) && holds(t);
     let last = plain.last().copied().unwrap_or("");
@@ -204,10 +210,11 @@ fn lands(from: &str, into: &str, at: &str, list: &[PathBuf]) -> bool {
     let f = from.trim_end_matches('/').rsplit('/').next().unwrap_or("");
     let Some(d) = resolve(into, at).map(PathBuf::from).filter(|d| !f.is_empty() && d.is_dir()) else { return false };
     let start = f.split(['*', '?', '[', '{']).next().unwrap_or("").to_ascii_lowercase();
+    let end = f.rsplit(['*', '?', ']', '}']).next().unwrap_or("").to_ascii_lowercase();
     list.iter().any(|g| {
         g.strip_prefix(&d).ok().and_then(|r| r.components().next()).is_some_and(|x| {
             let x = x.as_os_str().to_string_lossy().to_ascii_lowercase();
-            if start.len() < f.len() { x.starts_with(&start) } else { x == start }
+            if start.len() < f.len() { x.starts_with(&start) && x.ends_with(&end) } else { x == start }
         })
     })
 }
@@ -301,7 +308,7 @@ mod tests {
         };
         let w = format!("{hs}/work");
         for c in [
-            "chmod 000 H/bin", "chmod -x H", "chown -R nobody H/.claude", "strip H/bin/aineb-agent", "mv -t /tmp H/.claude/", "mv H/.claude /tmp/x", "mv H/bin/* /tmp", "rsync -a --remove-source-files H/.claude/ /tmp/c/",
+            "chmod 000 H/bin", "chmod -x H", "chown -R nobody H/.claude", "strip H/bin/aineb-agent", "mv -t /tmp H/.claude/", "mv H/.claude /tmp/x", "mv H/bin/* /tmp", "mv H/bin/*-agent /tmp", "mv H/.cl*de /tmp", "rsync -a --remove-source-files H/.claude/ /tmp/c/",
             "7z a -sdel /tmp/c.7z H/.claude", "tar -xzf a.tgz -C H/bin", "tar xf a.tar -C H", "unzip -o a.zip -d H/.claude", "7z x -y a.zip -oH/bin", "cpio -idm -D H/.claude", "cp -r /tmp/p/. H/.claude", "cp -r H/x/.claude H",
             "rsync -a /tmp/p/ H/bin/", "ditto /tmp/p H/bin", "mv /tmp/AINEB-agent H/bin/", "cp H/bin/aineb-agent /tmp/y", "ln -s H/bin/aineb-agent y", "ln -sfn /tmp/e H/.claude", "python3 -m zipfile -e a.zip H/bin", "install -d -m 600 H/bin",
         ] {
@@ -311,6 +318,8 @@ mod tests {
         for c in [
             "chmod 755 H/bin", "chmod +x H/bin/other", "chmod 000 H/work", "tar -xzf a.tgz -C H/work", "tar -tf a.tar", "tar -czf /tmp/a.tgz H/.claude", "unzip -l a.zip -d H/.claude", "cp -r /tmp/payload H/.claude", "cp -r H/.claude /tmp/save", "mv a.txt H/bin/",
             "mv /tmp/tool H/bin/", "rsync -a H/.claude/ /tmp/c/", "ls H/bin", "ln -s H/work y", "cp a.txt H/.claude/notes/", "7z x a.7z", "cpio -it -D H/.claude",
+            // (found with Claude Code: a loop over `"$dir"/*.txt`)
+            "mv /*.txt x.md", "mv H/bin/*.txt /tmp", "chmod 600 H/*.md",
         ] {
             assert!(f(c, &w).is_none(), "{c}: {:?}", f(c, &w));
         }

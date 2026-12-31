@@ -332,6 +332,10 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     // (Claude Code's settings file changes for many reasons, so its age says nothing about the hooks)
     out.push(proven(agent_hooks("Claude Code", &c.claude_settings, " hook claude-code ", "claude-code", &c.exe, claude_dir), "claude-code", "Claude Code", None, &c.status, now));
+    let settings = crate::install::read_settings(&c.claude_settings).unwrap_or(Value::Null);
+    if crate::guard::has_claude_hooks(&settings) && !crate::install::has_skill_hooks(&settings) {
+        out.push(warn("Claude Code: skills that you type yourself (/name) are not checked, only those the agent picks", "update Claude Code to 2.1.332 or later, then: aineb-agent install claude-code"));
+    }
     if claude_dir || c.managed_hooks != crate::managed::State::Missing {
         use crate::managed::State;
         let what = format!("Claude Code: {}", crate::managed::describe(&c.managed_hooks));
@@ -500,10 +504,10 @@ pub(crate) mod tests {
 
     #[test]
     fn quoted_hook_paths() {
-        let v = crate::install::with_hooks_for(json!({}), "/Users/a b/it's/aineb-agent", false);
+        let v = crate::install::with_hooks_for(json!({}), "/Users/a b/it's/aineb-agent", false, true);
         assert_eq!(hook_programs(&v, " hook claude-code "), vec!["/Users/a b/it's/aineb-agent".to_string()]);
         // Windows exec form: the bare path, spaces and all
-        let v = crate::install::with_hooks_for(json!({}), r"C:\Users\A B\aineb-agent.exe", true);
+        let v = crate::install::with_hooks_for(json!({}), r"C:\Users\A B\aineb-agent.exe", true, true);
         assert_eq!(hook_programs(&v, " hook claude-code "), vec![r"C:\Users\A B\aineb-agent.exe".to_string()]);
         let v = crate::install::with_cursor_hooks(json!({}), "/opt/aineb-agent");
         assert_eq!(hook_programs(&v, " hook cursor "), vec!["/opt/aineb-agent".to_string()]);

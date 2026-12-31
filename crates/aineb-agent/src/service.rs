@@ -153,6 +153,8 @@ pub struct Service {
     fetched: Mutex<Vec<String>>,
     /// the exact addresses that a conversation has fetched: asking for the same page again tells nobody anything new
     pages: Mutex<std::collections::HashMap<[u8; 32], std::collections::HashSet<String>>>,
+    /// the skills on this laptop, what is in them and what the person said about them
+    pub skills: crate::skillstore::Skills,
     /// files each conversation removed one by one without a question: since when, how many
     bit_by_bit: Mutex<HashMap<[u8; 32], (u64, usize)>>,
     /// files each conversation emptied with its edit tool, in the last minutes
@@ -234,7 +236,7 @@ fn sess_label(k: &[u8; 32]) -> String {
 pub fn box_route_allowed(method: &str, path: &str) -> bool {
     let agent_call = path
         .strip_prefix("/v1/")
-        .and_then(|p| p.strip_suffix("/pre-tool-use").or_else(|| p.strip_suffix("/post-tool-use")))
+        .and_then(|p| p.strip_suffix("/pre-tool-use").or_else(|| p.strip_suffix("/post-tool-use")).or_else(|| p.strip_suffix("/typed-skill")))
         .map(|a| KNOWN_AGENTS.contains(&a))
         .unwrap_or(false);
     match method {
@@ -355,6 +357,8 @@ impl Service {
             undo_sent: Mutex::new((None, 0)),
             fetched: Mutex::new(vec![]),
             pages: Mutex::new(Default::default()),
+            // (a test does not read the skills of whoever runs it)
+            skills: crate::skillstore::Skills::open(&dir, &if cfg!(test) { dir.join("home") } else { crate::state::home() }),
             asked: Mutex::new(Default::default()),
             own: Mutex::default(),
             linked: Mutex::new(cfg.history),
@@ -1152,6 +1156,27 @@ impl Service {
                 a.raise(Verdict::Ask, format!("{w} ({rule})"));
             }
         }
+        // a skill that is about to be used, and one that a command is about to bring to an agent
+        if a.verdict != Verdict::Deny {
+            if let Some(o) = self.skills.before(agent, &sess, tool, &tool_input, &named, cwd, now()) {
+                if o.verdict == Verdict::Deny || judged.allowed_by.is_none() {
+                    if o.verdict == Verdict::Ask && a.reasons.is_empty() {
+                        self.skills.asks(tool, &subject, &o.path);
+                    }
+                    a.raise(o.verdict, o.why);
+                }
+            } else if a.verdict == Verdict::Ask {
+                if let Some(w) = tool_input["command"].as_str().and_then(|c| self.skills.brings(c, cwd)) {
+                    a.raise(Verdict::Ask, w);
+                }
+            }
+        }
+        // a command that a skill runs while it loads: nobody can be asked there, and the person looked at this skill
+        if a.verdict == Verdict::Ask && !judged.asked && input["hook_event_name"] == "PreSkillShellCommand" && self.skills.trusts(input["command_name"].as_str().unwrap_or(""), tool_input["command"].as_str().unwrap_or(""), cwd, now()) {
+            a.verdict = Verdict::Allow;
+            a.reasons.clear();
+            self.audit_plain(&sess_label(&sess), "skill", "trusted", &format!("runs {} for the skill {}, which you trust", a.target, input["command_name"].as_str().unwrap_or("")));
+        }
         if let Some(name) = Some(&tool_input).filter(|_| hidden).and_then(|i| crate::keys::stand_in_used(&judge::texts(i), &keys)) {
             a.raise(Verdict::Deny, format!("holds the stand-in of a value Costorah hides from you ({name}). Leave that line as it is and change only the others, or use the value by its name, as a variable"));
         }
@@ -1290,6 +1315,55 @@ impl Service {
         }
     }
 
+    /// The person typed `/skill` themselves. Claude Code asks no tool hook about that, and can only stop it, not ask.
+    pub fn typed_skill(&self, agent: &str, v: &Value) -> Answer {
+        self.note_agent(agent);
+        let name = v["command_name"].as_str().unwrap_or("");
+        let cwd = v["cwd"].as_str().unwrap_or("");
+        let sess = session_key(agent, v["session_id"].as_str().unwrap_or(""));
+        let input = json!({ "skill": name });
+        let Some(o) = self.skills.before(agent, &sess, "Skill", &input, &[], cwd, now()) else { return Answer::NoObjection };
+        let detail = format!("Skill /{name} (typed)");
+        if o.verdict == Verdict::Deny {
+            self.audit_plain(&sess_label(&sess), "skill", "refused", &format!("{detail} | {}", o.why));
+            return Answer::Deny(format!("Costorah stopped this: it {}. To use it again: `aineb-agent skills forget {name}`, or the dashboard under Skills.", o.why));
+        }
+        let subject = policy::subject("Skill", &input);
+        self.skills.asks("Skill", &subject, &o.path);
+        let act = Action { method: "Skill".into(), path: name.into(), body: vec![], effect: aineb_core::taint::Effect::Read };
+        let why = [format!("this {}", o.why)];
+        let answer = self.wait_for_person(&sess, agent, "Skill", &format!("/{name}"), &subject, &why, &act, format!("Costorah stopped this skill before it started: it {}. Then type it again.", o.why));
+        if matches!(answer, Answer::Allow | Answer::NoObjection) {
+            self.skills.after(agent, &sess, "Skill", &input, &[], cwd);
+        } else {
+            self.audit_plain(&sess_label(&sess), "skill", "held", &format!("{detail} | {}", o.why));
+        }
+        answer
+    }
+
+    /// The person trusts or blocks a skill, or takes that back.
+    pub fn say_skill(&self, v: &Value) -> Result<Value, String> {
+        let (id, say) = (v["id"].as_str().ok_or("id is required")?, v["say"].as_str().ok_or("say is required: trust, block or forget")?);
+        let name = self.skills.say(id, say, v["seen"].as_u64(), now())?;
+        self.audit_plain("person", "skill", match say { "trust" => "trust", "block" => "block", _ => "forget" }, &format!("the skill {name} ({id})"));
+        Ok(json!({ "skill": name, "say": say }))
+    }
+
+    /// One look at all skills. `quiet`: the very first, which tells about nothing that was there before Costorah looked.
+    fn skills_round(&self, quiet: bool) {
+        let news = self.skills.round(now());
+        crate::state::give_back_memory();
+        for k in &news {
+            self.audit_plain("skills", "skill", "look", &format!("{} ({}): it {}", k.name, k.agent, k.open().first().map(|f| f.why.as_str()).unwrap_or("")));
+        }
+        if let (Some(k), false) = (news.first(), quiet) {
+            if self.live().desktop_alerts {
+                let more = if news.len() > 1 { format!(" and {} more", news.len() - 1) } else { String::new() };
+                crate::alert::notify("Look at a new skill".into(), format!("The skill {}{more} holds something that skills do not need. See the Costorah dashboard, under Skills.", k.name));
+            }
+        }
+    }
+
     /// PostToolUse: the call ran. Record what came back: untrusted text with planted instructions taints the
     /// session; secrets in the output mark it as having seen sensitive data.
     pub fn post_tool_use(&self, agent: &str, input: &Value) -> Value {
@@ -1301,10 +1375,14 @@ impl Service {
         if let Some(c) = tool_input["command"].as_str() {
             self.pinned.ran(c, input["cwd"].as_str().unwrap_or(""));
         }
+        if let Some(c) = tool_input["command"].as_str() {
+            self.skills.ran(c);
+        }
         let text = judge::response_text(input);
         let judge::Observed { mut a, outside: untrusted, secrets, injection } = judge::observe(self.cfg.mcp_untrusted, &self.protected, input);
         let cwd = input.get("cwd").and_then(|v| v.as_str()).unwrap_or("");
         let named = policy::named_files(tool, &tool_input, cwd);
+        self.skills.after(agent, &sess, tool, &tool_input, &named, cwd);
         let from_secrets = {
             let l = self.secret_files.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             !l.is_empty() && named.iter().any(|f| l.contains(f))
@@ -1820,7 +1898,12 @@ impl Service {
             let x = w.get(id).ok_or("this question is no longer waiting: it was answered on your phone, or the wait ended and your agent asked in its own window")?;
             (x.tool.clone(), x.subject.clone(), x.tx.clone())
         };
-        let rule = |action: &str| self.add_rule(&json!({ "tool": tool, "match": if action == "allow" { rules::exact(&subject) } else { format!("^{}", regex::escape(&subject)) }, "action": action, "reason": "set from the dashboard" }));
+        // about a skill, "always" is about the skill, whatever else the call says
+        let skill = self.skills.asked(&tool, &subject);
+        let rule = |action: &str| match &skill {
+            Some(p) => self.say_skill(&json!({ "id": p, "say": if action == "allow" { "trust" } else { "block" } })).map(|_| 0),
+            None => self.add_rule(&json!({ "tool": tool, "match": if action == "allow" { rules::exact(&subject) } else { format!("^{}", regex::escape(&subject)) }, "action": action, "reason": "set from the dashboard" })),
+        };
         let reply = match v["answer"].as_str().unwrap_or("") {
             "approve" => Reply::Here(true, String::new()),
             "deny" => Reply::Here(false, String::new()),
@@ -2047,6 +2130,12 @@ impl Service {
                     Err(e) => e,
                 };
             }
+            if let Some(agent) = agent_route("/typed-skill") {
+                return match body() {
+                    Ok(v) => (200, self.typed_skill(agent, &v).to_json()),
+                    Err(e) => e,
+                };
+            }
             if let Some(agent) = agent_route("/post-tool-use") {
                 return match body() {
                     Ok(v) => (200, self.post_tool_use(agent, &v)),
@@ -2106,6 +2195,14 @@ impl Service {
                 Err(e) => e,
             },
             ("GET", "/v1/status") => (200, self.status()),
+            ("GET", "/v1/skills") => (200, self.skills.list()),
+            ("POST", "/v1/skills") => match body() {
+                Ok(v) => match self.say_skill(&v) {
+                    Ok(r) => (200, r),
+                    Err(e) => (400, json!({ "error": e })),
+                },
+                Err(e) => e,
+            },
             ("GET", "/v1/undo") => (200, self.undo_list()),
             ("GET", "/v1/undo/files") => (200, json!({ "on": self.copies.on(), "files": self.gone_files() })),
             ("POST", "/v1/undo") => match body() {
@@ -2358,6 +2455,22 @@ pub fn spawn_guard(svc: Arc<Service>) {
             }
             n = n.wrapping_add(1);
             std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+/// Reads the skills of the agents: soon after the start, after a command that may have brought some, and every ten minutes.
+/// Only what is new or changed is read again.
+pub fn spawn_skills(svc: Arc<Service>) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        for n in 0u64.. {
+            if n % 60 == 0 || svc.skills.hurry() {
+                let quiet = svc.skills.first();
+                // a fault in here must not end the looks
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| svc.skills_round(quiet)));
+            }
+            std::thread::sleep(Duration::from_secs(10));
         }
     });
 }

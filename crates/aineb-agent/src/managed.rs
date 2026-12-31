@@ -33,7 +33,7 @@ pub fn path() -> PathBuf {
 
 /// What the file holds for this copy of Costorah.
 pub fn text(exe: &str) -> String {
-    serde_json::to_string_pretty(&crate::install::with_hooks(serde_json::json!({}), exe)).unwrap() + "\n"
+    serde_json::to_string_pretty(&crate::install::with_hooks_for(serde_json::json!({}), exe, cfg!(windows), false)).unwrap() + "\n"
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

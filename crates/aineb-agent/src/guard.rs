@@ -220,7 +220,9 @@ pub fn has_claude_hooks(v: &Value) -> bool {
 /// plus the round trips), and the one for failed calls is there (since v0.1.3).
 pub fn claude_hooks_current(v: &Value) -> bool {
     let failed = v["hooks"]["PostToolUseFailure"].as_array().is_some_and(|a| a.iter().any(|h| h["hooks"].as_array().is_some_and(|x| x.iter().any(|x| crate::install::hook_line(x).ends_with(" hook claude-code post")))));
-    failed &&
+    // (the two for skills came with 0.1.9: both missing is an older install, one missing is a change)
+    let skills = crate::install::has_skill_hooks(v) || !crate::install::has_skill_hooks(&crate::install::with_hooks(serde_json::json!({}), "aineb-agent"));
+    failed && skills &&
     v["hooks"]["PreToolUse"].as_array().map(|a| {
         a.iter().flat_map(|h| h["hooks"].as_array().cloned().unwrap_or_default()).any(|x| {
             let line = crate::install::hook_line(&x);

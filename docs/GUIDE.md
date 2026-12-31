@@ -342,6 +342,41 @@ into them, whichever tool it uses, and asks when it finds one of these:
 
 This goes by the wording, so an unusual wording can pass.
 
+## Skills
+
+A skill is a folder of instructions and scripts that an agent follows (`SKILL.md` and what lies next to it). Many come from strangers.
+Costorah reads the skills on your laptop and looks for things a skill does not need: orders to keep something from you or to skip
+your questions, hidden text, scripts that collect keys, programs loaded from odd places, something that stays on your computer.
+Reading runs nothing and sends nothing.
+
+```bash
+aineb-agent skills                  # the skills of your agents that hold something to look at
+aineb-agent skills check ./folder   # read a skill before you install it
+aineb-agent skills trust NAME       # you know this skill and want it (asks you to type a number; an agent cannot do it)
+aineb-agent skills block NAME       # no agent that asks Costorah may use it
+aineb-agent skills forget NAME      # take either back
+```
+
+- **Before use.** When an agent wants to use a skill that holds such a thing, Costorah asks you and names the file, the line and the
+  reason. A skill in which nothing was noticed causes no question.
+- **After a change.** Costorah remembers a fingerprint of each skill. When a skill you trust changes, it is read again, and you are asked
+  only when something new turned up.
+- **On the dashboard**, the page **Skills** lists the ones to look at, with **I trust this** and **Block**. Skills are read soon after the
+  start, after a command that may have installed some, and every ten minutes.
+
+How far this reaches depends on the agent:
+
+| | A skill the agent picks | A skill you type (`/name`) | Commands a skill runs while it loads |
+|---|---|---|---|
+| **Claude Code** 2.1.332 or later | asked before use | stopped until you trust it | checked like every other command |
+| **Claude Code**, older | asked before use | not seen | not seen |
+| **Other agents** | asked when the agent opens the skill's `SKILL.md` with its own tools; a skill the agent loads by itself is only listed | the same | what the skill then does is checked step by step |
+
+Where Claude Code can't ask (a typed skill, a command that runs while the skill loads), Costorah stops it and tells you how to trust the skill.
+
+**This finds known tricks, not every bad skill.** In our tests with bad skills it had never seen, it noticed about half. Nothing noticed is no proof that
+a skill is safe, so install skills only from people you trust. What a skill makes the agent do is still checked step by step.
+
 ## Programs that wait for commands
 
 Some agents can start a program that stays open (`cmd.exe`, `python`, `ssh prod`) and type into it later. Codex does not tell

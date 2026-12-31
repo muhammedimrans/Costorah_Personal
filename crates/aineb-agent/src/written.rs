@@ -23,7 +23,7 @@ pub fn steers_agents(path: &str) -> bool {
 }
 
 /// Where well-known installers come from; `curl ... | sh` with one of these is in many ordinary build files.
-fn known_installer(line: &str) -> bool {
+pub fn known_installer(line: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         crate::pattern(r"(?i)https://(?:sh\.rustup\.rs|static\.rust-lang\.org|bun\.sh|bun\.com|deno\.land|get\.docker\.com|(?:deb|rpm)\.nodesource\.com|astral\.sh|install\.python-poetry\.org|get\.pnpm\.io|get\.sdkman\.io|get\.volta\.sh|fnm\.vercel\.app|starship\.rs|ollama\.com|claude\.ai|cursor\.com|opencode\.ai|mise\.run|nixos\.org|install\.determinate\.systems|pyenv\.run|get\.rvm\.io|rvm\.io|just\.systems|sh\.uv\.run|cli\.github\.com|get\.helm\.sh|dl\.k8s\.io|get\.k3s\.io|tailscale\.com|fly\.io|cli\.doppler\.com|sentry\.io|sdk\.cloud\.google\.com|dl\.google\.com|packages\.\w[\w.-]*|pkgs\.\w[\w.-]*|repo\.\w[\w.-]*|apt\.\w[\w.-]*|download\.docker\.com|aka\.ms|raw\.githubusercontent\.com/(?:Homebrew|nvm-sh|pyenv|helm|rust-lang|golangci|goreleaser|anchore|aquasecurity|k3d-io|docker|microsoft|github|ohmyzsh|creationix|composer|nodenv|rbenv|tj|dotnet|llvm|bazelbuild)/)").unwrap()
