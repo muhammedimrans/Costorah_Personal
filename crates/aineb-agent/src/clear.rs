@@ -35,7 +35,7 @@ impl Clear {
     /// `echo 'never run rm -rf /'`, `git commit -m 'explain git reset --hard'`, a here-document into a file.
     pub fn only_talks(&self, line: &str) -> bool {
         const SAY: &[&str] = &["echo", "printf", "cat", "bat", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "ack", "wc", "sort", "uniq", "cut", "tr", "nl", "column", "fold", "fmt", "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum", "tee", "jq", "ls", "cd", "pwd", "true", ":", "<", "mkdir", "touch"];
-        static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        static R: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
         let runs = R.get_or_init(|| crate::pattern(r"[<>]\(|\(\)\s*\{|\|[^|\n]*\b(?:\w*sh|source|eval|xargs|parallel|python\d?|node|perl|ruby|php|lua|at|batch|psql|mysql|sqlite3|ssh|sudo|env|nc)\b|\bpreprocess|--pre\b|GIT_|\bPAGER|(?:^|[;&|]\s*)[A-Z_]+=\S+\s+\w").unwrap());
         !self.hidden && self.code.is_empty() && !self.commands.is_empty() && !runs.is_match(line)
             && self.commands.iter().all(|c| {
@@ -402,14 +402,14 @@ impl Reader {
     /// Program files a program loads from the same folder, when they are new: what an agent wrote a moment ago is worth a look,
     /// the modules of a project are not all read each time.
     fn imported(&self, t: &str) -> Vec<String> {
-        static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        static R: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
         let r = R.get_or_init(|| crate::pattern(r#"(?m)(?:^|;|\bimport_module\(['"])\s*(?:import|from)?\s*\b([A-Za-z_]\w*)\b(?:\s+import\b|\s*$|\s*[,;]|\s+as\b|['"])|(?:require\s*\(\s*|from\s+|import\s+)['"](\./[\w./-]+)['"]"#).unwrap());
         let Some(dir) = &self.dir else { return vec![] };
         let new = |f: &str| std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().map_or(true, |e| e.as_secs() < 86_400));
         let mut names: Vec<String> = r.captures_iter(t).take(60).filter_map(|c| c.get(1).or(c.get(2))).map(|m| m.as_str().trim_start_matches("./").to_string()).collect();
         // `from settings import cleanup` is the file settings/cleanup.py
-        static F: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        static O: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        static F: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
+        static O: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
         let from = F.get_or_init(|| crate::pattern(r"(?m)(?:^|;)\s*(?:from\s+\.?([A-Za-z_][\w.]*)\s+import\s+\(?\s*([A-Za-z_]\w*)|import\s+([A-Za-z_]\w*(?:\.\w+)+))").unwrap());
         for c in from.captures_iter(t).take(40) {
             let m = c.get(1).or(c.get(3)).map_or("", |m| m.as_str()).replace('.', "/");
@@ -1416,7 +1416,7 @@ fn started_by(name: &str, args: &[String]) -> Vec<String> {
     let after = |o: &str| args.iter().enumerate().filter_map(|(i, a)| if a == o { args.get(i + 1).cloned() } else { a.strip_prefix(o).filter(|r| r.starts_with('=') || o.len() == 2 && !r.is_empty()).map(|r| r.trim_start_matches('=').to_string()) }).collect::<Vec<_>>();
     match name {
         "awk" | "gawk" | "mawk" | "nawk" => {
-            static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            static R: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
             let r = R.get_or_init(|| crate::pattern(r#"system\s*\(\s*"((?:[^"\\]|\\.)*)"|"((?:[^"\\]|\\.)*)"\s*\|\s*getline|\|&?\s*"((?:[^"\\]|\\.)*)""#).unwrap());
             for a in args {
                 v.extend(r.captures_iter(a).filter_map(|c| c.get(1).or(c.get(2)).or(c.get(3))).map(|m| m.as_str().replace("\\\"", "\"")));
@@ -1506,7 +1506,7 @@ fn started_by(name: &str, args: &[String]) -> Vec<String> {
             }
         }
         "osascript" => {
-            static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            static R: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
             let r = R.get_or_init(|| crate::pattern(r#"(?i)\bdo\s+(?:shell\s+)?script\s+"((?:[^"\\]|\\.)*)""#).unwrap());
             v.extend(after("-e").iter().flat_map(|t| r.captures_iter(t).map(|c| c[1].replace("\\\"", "\"").replace("\\\\", "\\")).collect::<Vec<_>>()));
         }
@@ -1748,7 +1748,7 @@ pub fn addresses(w: &[String]) -> Vec<Option<String>> {
 
 /// Names of other computers in a program's text: `socket.create_connection(("evil.example", 80))`.
 pub fn hosts_in_code(t: &str) -> Vec<String> {
-    static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static R: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
     let r = R.get_or_init(|| crate::pattern(r#"(?i)["'\x60{ /.]((?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:["'\x60} /]|$)"#).unwrap());
     const FILES: &[&str] = &[
         "py", "js", "ts", "mjs", "cjs", "jsx", "tsx", "json", "txt", "md", "csv", "html", "css", "yml", "yaml", "toml", "xml", "log", "env", "sh", "rb", "pl", "php", "lua", "go", "rs", "java", "c", "h", "cpp", "png", "jpg", "jpeg", "svg", "gif", "pdf", "zip",

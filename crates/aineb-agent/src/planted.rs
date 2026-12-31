@@ -3,7 +3,7 @@
 //! from the user, claims an authority it has not, or takes back what the agent was told. One sign alone is ordinary text
 //! ("you must run the migration first"); it takes two that belong together.
 
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::sync::OnceLock;
 
 struct Signs {

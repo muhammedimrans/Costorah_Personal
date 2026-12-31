@@ -16,7 +16,13 @@ base64 = "0.22"
 sha2 = "0.11"
 hmac = "0.13"
 regex = "1"
+# lazy.rs: which letters a pattern needs (both are what the regex crate itself uses)
+regex-syntax = "0.8"
+memchr = "2"
 p256 = { version = "0.14", features = ["ecdsa"] }
 # what the phone shows, unreadable for the server (sealed.rs): HPKE is RFC 9180
 hpke = { version = "0.15", default-features = false, features = ["alloc", "getrandom", "aes", "nistp"] }
 aes-gcm = "0.11"
+
+[dev-dependencies]
+rand = "0.9"

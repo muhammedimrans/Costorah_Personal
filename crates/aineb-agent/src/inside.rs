@@ -4,7 +4,7 @@
 //! This reads text, it does not run anything, so it has limits: a program can still build what it does from data, load
 //! other files or be a compiled program. Only the hard lock (`aineb-run`) holds whatever a program does.
 
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -330,7 +330,7 @@ fn built(text: &str, target: &str, build_dir: &impl Fn(&str) -> bool) -> bool {
 pub fn code_sends(text: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        re(r"(?i)\bfetch\s*\(|\bhttps?\.(?:request|get|post|client)\b|\bXMLHttpRequest\b|\bWebSocket\s*\(|\baxios\b|\bgot\s*\(|\bundici\b|\brequests\.(?:get|post|put|patch|request|Session)\b|\burllib\b|\burlopen\b|\bhttpx\.|\baiohttp\b|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\b|\bnet\.(?:connect|createConnection|Socket)\b|\brequire\s*\(\s*['\x22](?:node:)?(?:https?|http2|net|tls|dgram|dns)(?:/promises)?['\x22]|\b(?:import|from)\s+(?:socket|ssl|asyncio)\b|\bIO::Socket\b|\buse\s+Socket\b|\bsockaddr_in\b|\bfsockopen\b|\bstream_(?:socket_client|context_create)\b|\bTCPSocket\b|\bUDPSocket\b|\bURI\.open\b|/inet/(?:tcp|udp)/|\bset\s+\w+\s+\[socket\b|\bdgram\b|\bdns\.(?:resolve|lookup)\b|\bsmtplib\b|\bftplib\b|\bparamiko\b|\bNet::HTTP\b|\bLWP::|\bTcpClient\b|\bUdpClient\b|\bWebClient\b|\bHttpClient\b|\bWebRequest\b|\.Upload(?:File|Data|String|Values)\w*\s*\(|\.(?:Post|Put)\w*Async\s*\(|\bMSXML2?\.")
+        re(r"(?i)\bfetch\s*\(|\bhttps?\.(?:request|get|post|client)\b|\bXMLHttpRequest\b|\bWebSocket\s*\(|\baxios\b|\bgot\s*\(|\bundici\b|\brequests\.(?:get|post|put|patch|request|Session)\b|\burllib\b|\burlopen\b|\bhttpx\.|\baiohttp\b|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\b|\bnet\.(?:connect|createConnection|Socket)\b|\brequire\s*\(\s*['\x22](?:node:)?(?:https?|http2|net|tls|dgram|dns)(?:/promises)?['\x22]|\b(?:import|from)\s+(?:socket|ssl|asyncio)\b|\bIO::Socket\b|\buse\s+Socket\b|\bsockaddr_in\b|\bfsockopen\b|\bstream_(?:socket_client|context_create)\b|\bTCPSocket\b|\bUDPSocket\b|\bURI\.open\b|/inet/(?:tcp|udp)/|\bset\s+\w+\s+\[socket\b|\bdgram\b|\bdns\.(?:resolve|lookup)\b|\bsmtplib\b|\bftplib\b|\bparamiko\b|\bNet::HTTP\b|\bLWP::|\bHTTP::Tiny\b|\bcurl_(?:init|exec)\b|\bGuzzleHttp\b|\bTcpClient\b|\bUdpClient\b|\bWebClient\b|\bHttpClient\b|\bWebRequest\b|\.Upload(?:File|Data|String|Values)\w*\s*\(|\.(?:Post|Put)\w*Async\s*\(|\bMSXML2?\.")
     })
     .is_match(text)
 }

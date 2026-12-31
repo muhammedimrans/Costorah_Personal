@@ -2,7 +2,7 @@
 //! that are only text (`"it's"`). The checks look at the text as it was written and at this one, and the stricter answer
 //! counts (`judge.rs`). So nothing here can make an answer milder.
 
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::sync::OnceLock;
 
 /// A line for sh, bash or zsh. Nothing when it stays the same.

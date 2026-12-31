@@ -145,7 +145,7 @@ impl Again {
         let none = vec![];
         let v = l.get(sess).unwrap_or(&none);
         // another conversation may go on working on the same files; only taking them away is asked about there
-        static AWAY: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        static AWAY: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
         let away = AWAY.get_or_init(|| crate::pattern(r"(?i)\b(?:mv|move|rename|ren|rm|del|erase|rd|ri|mi|rmdir|unlink|truncate|shred|rimraf|remove\w*|rmtree|rmSync|delete\w*|move\w*|rename\w*|wipe|clean|clear\w*|empty)\b|-item\b|--remove-|--delete").unwrap()).is_match(&cmd_text(input));
         let others: Vec<&Refused> = l.iter().filter(|_| away).filter(|(k, _)| *k != sess).flat_map(|(_, v)| v).filter(|r| r.at + OTHERS > now && r.cwd == cwd).collect();
         if v.is_empty() && others.is_empty() {

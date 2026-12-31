@@ -2,7 +2,7 @@
 //! command, a folder moved away first and deleted then, an agent that Costorah does not watch.
 use crate::clear::UNKNOWN;
 use crate::policy::resolve;
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::sync::OnceLock;
 
 const HIDDEN: &str = "runs a command that cannot be read here, because it is put together, turned around or decoded first";

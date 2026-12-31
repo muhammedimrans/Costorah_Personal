@@ -1,7 +1,7 @@
 //! What PowerShell and cmd.exe make of a command line: `& 'Remove-Item'`, `sal zz ri; zz -r src`, `cmd /c "@rd/s/q src"` and
 //! `'rd /s /q src' | cmd` all delete the same folder. The sister of `clear.rs`, which reads for sh and bash.
 
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 

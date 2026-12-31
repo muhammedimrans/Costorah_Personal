@@ -3,7 +3,7 @@
 //! Sending a file or what a command prints there asks first. Looking at such a site, or sending `{"a": 1}`, does not.
 use std::sync::OnceLock;
 
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use serde_json::json;
 
 use crate::egress::{self, EgressFile};

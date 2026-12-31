@@ -144,7 +144,7 @@ pub struct Service {
     /// the account's plan, from the last heartbeat; None until known, or when the server does not say
     plan: Mutex<Option<String>>,
     /// undo (copies.rs)
-    copies: crate::copies::Copies,
+    copies: std::sync::Arc<crate::copies::Copies>,
     /// what was refused in each conversation (again.rs)
     again: crate::again::Again,
     /// conversations whose next command is asked about, because the last one did more than Costorah had foreseen
@@ -342,7 +342,7 @@ impl Service {
         let (history, history_problem) = History::open(&dir, now());
         let svc = Service {
             history,
-            copies: crate::copies::Copies::open(&dir, cfg.undo_mb),
+            copies: std::sync::Arc::new(crate::copies::Copies::open(&dir, cfg.undo_mb)),
             pinned: crate::pinned::Pinned::new(&dir),
             origins: Default::default(),
             again: Default::default(),
@@ -632,6 +632,9 @@ impl Service {
                 if let Some(e) = e {
                     self.note_effect(agent, input, &e, true);
                 }
+            }
+            if let Some(cwd) = input["cwd"].as_str() {
+                self.copies.go_on(cwd);
             }
         }
         answer
@@ -2409,7 +2412,51 @@ impl std::io::Read for Until {
     }
 }
 
-/// Counts one connection as done when its thread ends, also when the thread panics.
+/// Threads that answer connections and then wait for the next one. The one that finished last goes first: patterns keep
+/// their search tables per thread, so a new thread for each connection made up to nine copies of them.
+#[derive(Default)]
+struct Workers(Mutex<Vec<std::sync::mpsc::Sender<Job>>>);
+
+type Job = Box<dyn FnOnce() + Send>;
+
+impl Workers {
+    /// How many wait at most; more are only there while they have work.
+    const IDLE: usize = 4;
+
+    fn run(self: &Arc<Self>, job: Job) {
+        let mut job = job;
+        while let Some(w) = self.idle().pop() {
+            match w.send(job) {
+                Ok(()) => return,
+                Err(e) => job = e.0, // that thread ended
+            }
+        }
+        let all = self.clone();
+        std::thread::spawn(move || {
+            let mut job = job;
+            loop {
+                // a check that panics must not take a worker's place in the list with it
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                let (tx, rx) = std::sync::mpsc::channel();
+                {
+                    let mut idle = all.idle();
+                    if idle.len() >= Self::IDLE {
+                        return;
+                    }
+                    idle.push(tx);
+                }
+                let Ok(next) = rx.recv() else { return };
+                job = next;
+            }
+        });
+    }
+
+    fn idle(&self) -> std::sync::MutexGuard<'_, Vec<std::sync::mpsc::Sender<Job>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Counts one connection as done when its work ends, also when it panics.
 struct Done(Arc<AtomicUsize>);
 
 impl Drop for Done {
@@ -2420,7 +2467,15 @@ impl Drop for Done {
 
 pub fn serve(svc: Arc<Service>, listener: TcpListener) {
     let first = svc.clone();
-    std::thread::spawn(move || policy::warm_up(&first.protected));
+    std::thread::spawn(move || {
+        policy::warm_up(&first.protected);
+        // patterns nobody used for some minutes give their memory back
+        loop {
+            std::thread::sleep(Duration::from_secs(180));
+            aineb_core::lazy::forget_unused();
+        }
+    });
+    let workers = Arc::new(Workers::default());
     let active = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(s) = conn else {
@@ -2437,10 +2492,10 @@ pub fn serve(svc: Arc<Service>, listener: TcpListener) {
         }
         active.fetch_add(1, SeqCst);
         let (svc, done) = (svc.clone(), Done(active.clone()));
-        std::thread::spawn(move || {
+        workers.run(Box::new(move || {
             let _done = done;
             svc.handle(s);
-        });
+        }));
     }
 }
 
