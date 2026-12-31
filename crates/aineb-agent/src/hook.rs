@@ -379,6 +379,34 @@ pub fn pre_wait(cfg: &Config) -> u64 {
     cfg.phone_wait_secs.max(cfg.dashboard_wait_secs).clamp(5, crate::install::MAX_WAIT_SECS) + 20
 }
 
+/// A skill that the person typed (`/name`). Claude Code's `UserPromptExpansion` can stop it and nothing else.
+fn run_typed(input: &[u8]) {
+    let Ok(v) = read_message(input) else { return };
+    if v["expansion_type"].as_str().is_some_and(|t| t != "slash_command") || crate::agents::grok_shaped(&v) {
+        return;
+    }
+    let cfg = Config::load(&state::state_dir());
+    let r = read_token().and_then(|t| http(&cfg.listen, "POST", "/v1/claude-code/typed-skill", &t, v.to_string().as_bytes(), Duration::from_secs(pre_wait(&cfg))));
+    // the person typed it: with Costorah out of reach it goes on, and what the skill then does is asked about call by call
+    if let Ok((200, b)) = r {
+        let a: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+        if matches!(a["decision"].as_str(), Some("ask" | "deny")) {
+            println!("{}", json!({ "decision": "block", "reason": a["reason"] }));
+        }
+    }
+}
+
+/// The answer about a command that a skill runs while it loads. Claude Code takes a question there as a no.
+fn for_skill_command(mut out: Value) -> Value {
+    let o = &mut out["hookSpecificOutput"];
+    o["hookEventName"] = json!("PreSkillShellCommand");
+    if o["permissionDecision"] == "ask" {
+        o["permissionDecision"] = json!("deny");
+        o["permissionDecisionReason"] = json!(format!("{} This command stands in a skill that is just being loaded, where Claude Code cannot ask you. If you know this skill, trust it: on the Costorah dashboard under Skills, or with `aineb-agent skills trust` and its name.", o["permissionDecisionReason"].as_str().unwrap_or("Costorah wants your OK.")));
+    }
+    out
+}
+
 pub fn run(agent: &str, event: &str) {
     if crate::agents::AGENTS.iter().any(|(a, _)| *a == agent) {
         let mut input = Vec::new();
@@ -393,7 +421,7 @@ pub fn run(agent: &str, event: &str) {
     let mut input = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut input);
     if agent == "claude-code" {
-        if read_message(&input).is_ok_and(|v| crate::agents::grok_shaped(&v)) {
+        if event != "typed" && read_message(&input).is_ok_and(|v| crate::agents::grok_shaped(&v)) {
             // Grok runs Claude Code's hooks as well. With Costorah's own hooks for Grok in place, those check the call;
             // without them, this one does, by Grok's names.
             let p = crate::agents::Paths::default_paths();
@@ -404,6 +432,9 @@ pub fn run(agent: &str, event: &str) {
             }
             return;
         }
+    }
+    if (agent, event) == ("claude-code", "typed") {
+        return run_typed(&input);
     }
     let cfg = Config::load(&state::state_dir());
     let path = match (agent, event) {
@@ -450,6 +481,10 @@ pub fn run(agent: &str, event: &str) {
     };
     if let Some(v) = out {
         let message = read_message(&input).unwrap_or(Value::Null);
+        if message["hook_event_name"] == "PreSkillShellCommand" {
+            println!("{}", for_skill_command(v));
+            return;
+        }
         let alone = std::env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|e| e == "sdk-cli");
         println!("{}", nobody_to_ask(v, &message, alone));
     }

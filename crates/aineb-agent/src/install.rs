@@ -103,7 +103,7 @@ pub fn hook_line(x: &Value) -> String {
 fn ours(h: &Value) -> bool {
     h.get("hooks").and_then(|v| v.as_array()).map(|a| a.iter().any(|x| {
         let c = hook_line(x);
-        c.ends_with(" hook claude-code pre") || c.ends_with(" hook claude-code post")
+        c.ends_with(" hook claude-code pre") || c.ends_with(" hook claude-code post") || c.ends_with(" hook claude-code typed")
     })).unwrap_or(false)
 }
 
@@ -119,7 +119,7 @@ fn claude_hook(exe: &str, ev: &str, windows: bool) -> Value {
 
 fn strip(settings: &mut Value) {
     if let Some(hooks) = settings.get_mut("hooks").and_then(|v| v.as_object_mut()) {
-        for ev in ["PreToolUse", "PostToolUse", "PostToolUseFailure"] {
+        for ev in ["PreToolUse", "PostToolUse", "PostToolUseFailure", SKILL_EVENTS[0], SKILL_EVENTS[1]] {
             if let Some(arr) = hooks.get_mut(ev).and_then(|v| v.as_array_mut()) {
                 arr.retain(|h| !ours(h));
             }
@@ -133,10 +133,71 @@ fn strip(settings: &mut Value) {
 
 /// Return the settings with our hooks added (pure, for tests).
 pub fn with_hooks(settings: Value, exe: &str) -> Value {
-    with_hooks_for(settings, exe, cfg!(windows))
+    let skills = has_skill_hooks(&settings) || claude_knows_skill_events();
+    with_hooks_for(settings, exe, cfg!(windows), skills)
 }
 
-pub fn with_hooks_for(mut settings: Value, exe: &str, windows: bool) -> Value {
+/// A skill that the person types, and a command that a skill runs while it loads: `PreToolUse` sees neither
+/// (https://code.claude.com/docs/en/hooks). An older Claude Code complains about an event it does not know.
+pub const SKILL_EVENTS: [&str; 2] = ["UserPromptExpansion", "PreSkillShellCommand"];
+const SKILL_EVENTS_SINCE: [u32; 3] = [2, 1, 332];
+
+pub fn has_skill_hooks(settings: &Value) -> bool {
+    SKILL_EVENTS.iter().any(|ev| settings["hooks"][*ev].as_array().is_some_and(|a| a.iter().any(ours)))
+}
+
+/// `2.1.358 (Claude Code)`
+fn version_of(line: &str) -> Option<[u32; 3]> {
+    let mut n = line.split_whitespace().next()?.split(['.', '-']).map(|x| x.parse().ok());
+    Some([n.next()??, n.next()??, n.next()??])
+}
+
+/// Asks the installed Claude Code for its version, now and then: it updates itself.
+fn claude_knows_skill_events() -> bool {
+    static KNOWN: std::sync::Mutex<(u64, bool)> = std::sync::Mutex::new((0, false));
+    if cfg!(test) {
+        return false;
+    }
+    let mut k = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = crate::service::now();
+    if k.0 + if k.1 { 86400 } else { 3600 } > now {
+        return k.1;
+    }
+    *k = (now, claude_program().and_then(|p| said_version(&p)).is_some_and(|v| v >= SKILL_EVENTS_SINCE));
+    k.1
+}
+
+/// The service often has a shorter PATH than the person's terminal, so the usual places are looked at as well.
+fn claude_program() -> Option<PathBuf> {
+    let home = state::home();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    dirs.extend([home.join(".local/bin"), home.join(".claude/local"), home.join(".npm-global/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
+    dirs.extend(std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("npm")));
+    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
+    dirs.iter().filter(|d| d.is_absolute()).flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
+}
+
+fn said_version(p: &Path) -> Option<[u32; 3]> {
+    let mut c = std::process::Command::new(p);
+    c.arg("--version").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // no console window
+    let mut c = c.spawn().ok()?;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while c.try_wait().ok()?.is_none() {
+        if std::time::Instant::now() > end {
+            let _ = c.kill();
+            let _ = c.wait();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let mut t = String::new();
+    std::io::Read::read_to_string(&mut std::io::Read::take(c.stdout.take()?, 500), &mut t).ok()?;
+    version_of(&t)
+}
+
+pub fn with_hooks_for(mut settings: Value, exe: &str, windows: bool, skills: bool) -> Value {
     if !settings.is_object() {
         settings = json!({});
     }
@@ -149,10 +210,17 @@ pub fn with_hooks_for(mut settings: Value, exe: &str, windows: bool) -> Value {
     let obj = settings.as_object_mut().unwrap();
     let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
     // no "matcher": the hook runs for every tool (Bash, PowerShell, MCP tools, ...)
-    hooks.as_object_mut().unwrap().entry("PreToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [pre] }));
+    hooks.as_object_mut().unwrap().entry("PreToolUse").or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [pre.clone()] }));
     // a command that fails has shown its output all the same
     for ev in ["PostToolUse", "PostToolUseFailure"] {
         hooks.as_object_mut().unwrap().entry(ev).or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [post] }));
+    }
+    if skills {
+        let mut typed = claude_hook(exe, "typed", windows);
+        typed["timeout"] = json!(PRE_HOOK_TIMEOUT);
+        for (ev, h) in SKILL_EVENTS.iter().zip([typed, pre]) {
+            hooks.as_object_mut().unwrap().entry(*ev).or_insert_with(|| json!([])).as_array_mut().unwrap().push(json!({ "hooks": [h] }));
+        }
     }
     settings
 }
@@ -378,14 +446,14 @@ mod tests {
     #[test]
     fn windows_hooks_use_exec_form_and_are_found_again() {
         let exe = r"C:\Users\First Last\AppData\Local\Programs\costorah\aineb-agent.exe";
-        let v = with_hooks_for(json!({}), exe, true);
+        let v = with_hooks_for(json!({}), exe, true, true);
         let pre = &v["hooks"]["PreToolUse"][0]["hooks"][0];
         assert_eq!(pre["command"], exe, "no shell, so the space needs no quoting");
         assert_eq!(pre["args"], json!(["hook", "claude-code", "pre"]));
         assert_eq!(pre["onFailure"], "block");
         assert!(crate::guard::has_claude_hooks(&v) && crate::guard::claude_hooks_current(&v));
         // installing again replaces ours instead of adding a second copy; uninstall removes them
-        let twice = with_hooks_for(v.clone(), exe, true);
+        let twice = with_hooks_for(v.clone(), exe, true, true);
         assert_eq!(twice["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
         assert!(without_hooks(twice).get("hooks").is_none());
     }
@@ -415,8 +483,8 @@ mod tests {
             "model": "opus",
             "hooks": { "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-linter" }] }] }
         });
-        let once = with_hooks_for(orig.clone(), "/usr/local/bin/aineb-agent", false);
-        let twice = with_hooks_for(once.clone(), "/usr/local/bin/aineb-agent", false);
+        let once = with_hooks_for(orig.clone(), "/usr/local/bin/aineb-agent", false, true);
+        let twice = with_hooks_for(once.clone(), "/usr/local/bin/aineb-agent", false, true);
         assert_eq!(once, twice);
         assert_eq!(once["model"], "opus");
         let pre = once["hooks"]["PreToolUse"].as_array().unwrap();
@@ -463,7 +531,23 @@ mod tests {
 
     #[test]
     fn quotes_paths_with_spaces() {
-        let v = with_hooks_for(json!({}), "/Users/a b/bin/aineb-agent", false);
+        let v = with_hooks_for(json!({}), "/Users/a b/bin/aineb-agent", false, false);
         assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "'/Users/a b/bin/aineb-agent' hook claude-code pre");
+    }
+
+    #[test]
+    fn skill_events_only_where_claude_code_knows_them() {
+        assert_eq!(version_of("2.1.358 (Claude Code)"), Some([2, 1, 358]));
+        assert_eq!(version_of("2.1.9-beta.1"), Some([2, 1, 9]));
+        assert!(version_of("claude: not found").is_none() && version_of("").is_none() && version_of("2.1").is_none());
+        assert!([2, 1, 331] < SKILL_EVENTS_SINCE && [2, 2, 0] > SKILL_EVENTS_SINCE);
+        let old = with_hooks_for(json!({}), "/x/aineb-agent", false, false);
+        assert!(!has_skill_hooks(&old) && old["hooks"].as_object().unwrap().len() == 3);
+        let theirs = json!({ "hooks": { "UserPromptExpansion": [{ "hooks": [{ "type": "command", "command": "mine" }] }] } });
+        let new = with_hooks_for(theirs.clone(), "/x/aineb-agent", false, true);
+        assert!(has_skill_hooks(&new) && new["hooks"]["UserPromptExpansion"].as_array().unwrap().len() == 2);
+        // kept by the guard, which does not say what is new, and taken out again
+        assert!(has_skill_hooks(&with_hooks(new.clone(), "/x/aineb-agent")));
+        assert_eq!(without_hooks(new), theirs);
     }
 }

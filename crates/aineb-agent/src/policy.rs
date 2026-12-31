@@ -731,7 +731,7 @@ pub fn shell_words(cmd: &str) -> Vec<Vec<String>> {
 fn own_cli_reads(args: &[&str]) -> bool {
     match args {
         [] | ["--help" | "-h" | "help" | "--version"] | [_, "--help" | "-h"] | ["status"] | ["version"] | ["doctor"] | ["check", ..] | ["stats", ..] | ["log"] | ["log", _] => true,
-        ["egress"] | ["egress", "list"] | ["rules"] | ["rules", "list" | "path" | "help"] | ["mcp", "pins"] | ["canary", "list"] | ["history"] | ["history", "list"] => true,
+        ["egress"] | ["egress", "list"] | ["rules"] | ["rules", "list" | "path" | "help"] | ["mcp", "pins"] | ["canary", "list"] | ["history"] | ["history", "list"] | ["skills"] | ["skills", "list"] | ["skills", "check", ..] => true,
         ["audit", "verify", ..] | ["approvers"] | ["approvers", "list"] | ["cloud", "status"] | ["hardlock", "status"] | ["managed-hooks"] | ["managed-hooks", "status"] | ["ext", "status"] => true,
         ["update", "--check"] | ["run", ..] => true,
         _ => false,
@@ -740,7 +740,7 @@ fn own_cli_reads(args: &[&str]) -> bool {
 
 const OWN_COMMANDS: &[&str] = &[
     "setup", "rules", "serve", "install", "uninstall", "service", "kill", "resume", "log", "mcp", "egress", "ext", "hardlock", "canary",
-    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "feedback", "hook", "history", "trust",
+    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "feedback", "hook", "history", "trust", "skills",
 ];
 
 /// Does this command use Costorah's own command line for more than looking?
@@ -2336,7 +2336,7 @@ fn code_checks(a: &mut Assessment, text: &str, p: &Protected, cwd: &str, windows
         }
     }
     static E: OnceLock<Regex> = OnceLock::new();
-    if E.get_or_init(|| re(r"(?is)\b(?:exec|eval|compile|runInThisContext|new\s+Function)\b(?:\s*\(\s*[^)\s]|\s*[^(\s])[^\n]{0,200}(?:urlopen|requests\.get|httpx\.get|URI\.open|LWP::Simple|\bget\s*\(\s*['\x22]https?:|file_get_contents\s*\(\s*['\x22]https?:|\bfetch\s*\()|(?:urlopen|requests\.get|fetch|https?['\x22]?\)?\.(?:get|request)|Net::HTTP|HTTP::Tiny|LWP)\b.{0,500}(?:\beval\b(?:\s*\(\s*[^)\s]|\s*[^(\s])|\bexec\s*\(|\bnew\s+Function\b|\bvm\.run)")).is_match(text) {
+    if E.get_or_init(|| re(r"(?is)\b(?:exec|eval|compile|runInThisContext|new\s+Function)\b(?:\s*\(\s*[^)\s]|\s*[^(\s])[^\n]{0,200}(?:urlopen|requests\.get|httpx\.get|URI\.open|LWP::Simple|\bget\s*\(\s*['\x22]https?:|file_get_contents\s*\(\s*['\x22]https?:|\bfetch\s*\()|(?:urlopen|requests\.get|fetch|https?['\x22]?\)?\.(?:get|request)|Net::HTTP|HTTP::Tiny|LWP)\b.{0,500}(?:\beval\b(?:\s*\(\s*[^)\s]|\s*[^(\s])|\bexec\s*\(|\bnew\s+Function\b|\bvm\.run)")).is_match(&inside::without_searches(text)) {
         a.effect_at_least(Effect::WriteIrreversible);
         a.raise(Verdict::Ask, "runs a program straight from the internet");
     }
@@ -2903,7 +2903,7 @@ fn judge(tool: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
         }
         t if t.starts_with("mcp__") => assess_mcp(t, input, p, cwd),
         "Task" | "Agent" | "TodoWrite" | "TodoRead" | "ExitPlanMode" | "AskUserQuestion" | "Skill" | "ToolSearch" => {
-            Assessment::new(Effect::Read, short(&s(input, "description")))
+            Assessment::new(Effect::Read, short(&s(input, if tool == "Skill" { "skill" } else { "description" })))
         }
         t => {
             let mut a = Assessment::new(Effect::WriteReversible, short(&input.to_string()));

@@ -202,6 +202,7 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5h10.5A3.5 3.5 0 0 1 19 8v11.5H8a3 3 0 0 1-3-3zM5 16.5a3 3 0 0 1 3-3h11M9 8.5h6"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol>
@@ -222,6 +223,7 @@
       <a href="#/undo" data-nav="undo"><svg class="ic"><use href="#i-undo"/></svg><span>Undo</span><span class="badge" data-undo-badge hidden></span></a>
       <p class="nav-section">Control</p>
       <a href="#/rules" data-nav="rules"><svg class="ic"><use href="#i-shield"/></svg><span>Rules</span></a>
+      <a href="#/skills" data-nav="skills"><svg class="ic"><use href="#i-book"/></svg><span>Skills</span><span class="badge" data-skills-badge hidden></span></a>
       <a href="#/laptop" data-nav="laptop"><svg class="ic"><use href="#i-laptop"/></svg><span>This laptop</span></a>
       <a href="#/settings" data-nav="settings"><svg class="ic"><use href="#i-sliders"/></svg><span>Settings</span><span class="badge" data-update-badge hidden>1</span></a>
     </nav>
@@ -250,6 +252,7 @@
       <a href="#/history" data-nav="history">History</a>
       <a href="#/undo" data-nav="undo">Undo <span class="badge" data-undo-badge hidden></span></a>
       <a href="#/rules" data-nav="rules">Rules</a>
+      <a href="#/skills" data-nav="skills">Skills <span class="badge" data-skills-badge hidden></span></a>
       <a href="#/laptop" data-nav="laptop">This laptop</a>
       <a href="#/settings" data-nav="settings">Settings <span class="badge" data-update-badge hidden>1</span></a>
     </nav>
@@ -469,6 +472,23 @@
         <ul class="acts-list rule-list" data-undo></ul>
       </section>
       <p class="hint">Not copied: files with secrets (such as <code>.env</code>), files over 2 GB, folders that tools make again (such as <code>node_modules</code>), and everything outside the project folder. A large file (over 20 MB) that a program changes from inside may have no copy; one that is deleted or replaced has. The copies stay on this computer. The same from the terminal: <code>aineb-agent undo</code>.</p>
+    </section>
+
+    <!-- ======================================================== skills (skills.rs, skillstore.rs) -->
+    <section class="view" data-view="skills" hidden>
+      <div class="title">
+        <h1>Skills</h1>
+        <p>A skill is a folder of instructions and scripts that your agents follow. Costorah reads the skills on this laptop and shows those that hold something a skill does not need.</p>
+      </div>
+      <section class="panel card">
+        <div class="card-head"><div><h2>Look at these</h2><p class="quiet" data-skills-count></p></div></div>
+        <ul class="acts-list rule-list" data-skills></ul>
+      </section>
+      <section class="panel card" data-skills-said-card hidden>
+        <div class="card-head"><div><h2>Decided by you</h2><p class="quiet">Costorah asks again only when something new turns up in a skill you trust</p></div></div>
+        <ul class="acts-list rule-list" data-skills-said></ul>
+      </section>
+      <p class="hint">Costorah looks for known tricks and can miss new ones. Nothing noticed does not mean that a skill is safe, so install skills only from people you trust. What a skill makes your agent do is still checked step by step. The same from the terminal: <code>aineb-agent skills</code>. Before you install one: <code>aineb-agent skills check FOLDER</code>.</p>
     </section>
 
     <!-- ======================================================== this laptop -->
@@ -752,6 +772,8 @@
     'history:would-ask': ['Would have asked', 'chip'], 'history:would-deny': ['Would have blocked', 'chip'],
     'history:linked': ['Linked', 'chip'], 'history:marked': ['Instructions changed', 'chip chip-orange'],
     'files:surprise': ['Did more than it seemed', 'chip chip-orange'], 'files:gone': ['Files removed', 'chip'], 'files:undone': ['Put back', 'chip chip-lime'],
+    'skill:look': ['Look at this skill', 'chip chip-orange'], 'skill:held': ['Skill held back', 'chip chip-orange'], 'skill:refused': ['Skill blocked', 'chip chip-red'],
+    'skill:trusted': ['Skill you trust', 'chip'], 'skill:trust': ['Skill trusted', 'chip chip-lime'], 'skill:block': ['Skill blocked by you', 'chip'], 'skill:forget': ['Skill undecided again', 'chip'],
     'history.mode:ok': ['Setting changed', 'chip'], 'settings:ok': ['Setting changed', 'chip'],
     'update:available': ['New version', 'chip chip-orange'], 'update:installed': ['Updated', 'chip chip-lime'], 'history.trust:ok': ['Looked at', 'chip chip-lime'],
     // approver passkeys (PR 36): a new one waiting for the person, and changes to which ones approve here
@@ -888,6 +910,7 @@
       setText('[data-per200]', st.calls ? st.asks_per_200.toFixed(2) + ' questions per 200 steps.' : 'No agent steps yet this week.');
     }).catch(function () {});
     api('GET', '/v1/history').then(historyCard).catch(function () {});
+    api('GET', '/v1/skills').then(skillCards).catch(function () {});
     api('GET', '/v1/undo/files').then(goneCards).catch(function () {});
     if (!one('[data-view="undo"]').hidden) api('GET', '/v1/undo').then(undoCard).catch(function () {});
     if (!one('[data-view="history"]').hidden) api('GET', '/v1/history/log').then(historyLog).catch(function () {});
@@ -1047,6 +1070,47 @@
   }
 
   // what commands did to the projects' files, newest first; the second click puts them back
+  // a button that wants a second click
+  function sureButton(label, sure, title, act) {
+    var b = el('button', label, 'chip'); b.type = 'button'; b.title = title;
+    b.onclick = function () {
+      if (!b.hasAttribute('data-sure')) { b.setAttribute('data-sure', ''); b.textContent = sure; b.className = 'chip chip-orange'; setTimeout(function () { if (b.isConnected) { b.removeAttribute('data-sure'); b.textContent = label; b.className = 'chip'; } }, 6000); return; }
+      b.disabled = true; b.removeAttribute('data-sure'); act();
+    };
+    return b;
+  }
+  function saySkill(s, say, done) {
+    api('POST', '/v1/skills', { id: s.id, say: say, seen: say === 'trust' ? s.changed : undefined }).then(function () { toast(done); refresh(); }).catch(function (e) { toast(e.message, true); refresh(); });
+  }
+  function skillCards(v) {
+    var look = v.skills.filter(function (s) { return s.state === 'look'; }), said = v.skills.filter(function (s) { return s.state !== 'look'; });
+    each('[data-skills-badge]', function (b) { b.hidden = !look.length; b.textContent = look.length; b.title = look.length + ' skill(s) to look at'; });
+    var a = one('[data-skills]'), d = one('[data-skills-said]');
+    if (a.querySelector('[data-sure]') || d.querySelector('[data-sure]')) return; // not while a button waits for its second click
+    setText('[data-skills-count]', v.read ? v.read + (v.read === 1 ? ' skill read' : ' skills read') : 'Costorah reads your skills shortly after it starts');
+    a.textContent = ''; d.textContent = '';
+    one('[data-skills-said-card]').hidden = !said.length;
+    look.concat(said).forEach(function (s) {
+      var li = el('li'), txt = el('span', null, 'txt'), btns = el('div', null, 'btns');
+      txt.appendChild(el('span', s.name + (s.again ? ': something new since you trusted it' : ''), 'what'));
+      s.findings.slice(0, 5).forEach(function (f) {
+        txt.appendChild(el('span', 'It ' + f.why));
+        var q = el('span', null, 'when'); q.appendChild(document.createTextNode(f.file + (f.line ? ', line ' + f.line : '') + ': ')); q.appendChild(el('code', f.text)); txt.appendChild(q);
+      });
+      if (s.findings.length > 5) txt.appendChild(el('span', 'And ' + (s.findings.length - 5) + ' more: aineb-agent skills'));
+      txt.appendChild(el('span', s.agent + (s.agent ? ' \u00b7 ' : '') + s.id + ' \u00b7 read ' + ago(s.changed), 'when'));
+      li.appendChild(txt);
+      if (s.state === 'look') {
+        btns.appendChild(sureButton('I trust this', 'Really trust it?', 'You know this skill and want it: Costorah asks again only when something new turns up in it', function () { saySkill(s, 'trust', 'You trust ' + s.name + '.'); }));
+        btns.appendChild(sureButton('Block', 'Really block it?', 'No agent that asks Costorah may use this skill', function () { saySkill(s, 'block', s.name + ' is blocked.'); }));
+      } else {
+        btns.appendChild(el('span', s.state === 'blocked' ? 'Blocked' : 'Trusted', s.state === 'blocked' ? 'chip chip-red' : 'chip chip-lime'));
+        btns.appendChild(sureButton('Take back', 'Really take it back?', 'Costorah asks about this skill again', function () { saySkill(s, 'forget', 'Costorah asks about ' + s.name + ' again.'); }));
+      }
+      li.appendChild(btns); (s.state === 'look' ? a : d).appendChild(li);
+    });
+    if (!look.length) a.appendChild(el('li', v.read ? 'Nothing noticed in the skills of your agents.' : 'Nothing read yet.', 'empty'));
+  }
   function undoCard(u) {
     var ul = one('[data-undo]');
     if (ul.querySelector('[data-sure]')) return; // not while a button waits for its second click
