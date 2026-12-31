@@ -6,7 +6,7 @@
 //! not seen here; the hard lock (`aineb-run`) is the control for that.
 
 use crate::policy::{command_parts, shell_words};
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::path::Path;
 use std::sync::OnceLock;
 

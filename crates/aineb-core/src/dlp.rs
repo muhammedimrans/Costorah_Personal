@@ -12,7 +12,7 @@
 //! exfiltration through `?d=<base64>` is the first thing an attacker tries.
 
 use base64::{engine::general_purpose::STANDARD, engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use regex::Regex;
+use crate::lazy::Regex; // PERSONAL: compiled only when needed
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

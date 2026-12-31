@@ -461,7 +461,7 @@ pub fn run(agent: &str, event: &str) {
 /// question is a refusal there, as for Cursor and Codex: the person says yes on the dashboard, on the phone or with a rule.
 /// `alone`: `claude -p`, where no window can ask at all.
 fn nobody_to_ask(mut out: Value, message: &Value, alone: bool) -> Value {
-    static OWN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static OWN: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
     let o = &mut out["hookSpecificOutput"];
     if o["permissionDecision"] != "ask" || message["permission_mode"] != "bypassPermissions" {
         return out;

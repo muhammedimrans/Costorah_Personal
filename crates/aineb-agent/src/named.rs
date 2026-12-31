@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use serde_json::Value;
 
 const MOST: usize = 200;

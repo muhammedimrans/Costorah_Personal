@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use regex::Regex;
+use aineb_core::lazy::Regex;
 
 fn rules() -> &'static [Regex; 8] {
     static R: OnceLock<[Regex; 8]> = OnceLock::new();

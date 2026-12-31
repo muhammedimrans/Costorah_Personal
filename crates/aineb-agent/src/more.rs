@@ -2,7 +2,7 @@
 //! an address that is not this project's, a package whose name is one letter off a well-known one, a program that starts
 //! itself until the computer stops, services stopped, a channel to the network opened as a file.
 
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -720,7 +720,7 @@ pub fn read(cmd: &str, commands: &[Vec<String>], cwd: &str, talk: bool) -> Vec<S
     if loads_and_runs(&cmd.replace("/private/tmp/", "/tmp/")) {
         out.push("runs something it has just downloaded or decoded".into());
     }
-    static ME: OnceLock<[(Regex, &str); 36]> = OnceLock::new();
+    static ME: OnceLock<[(Regex, &str); 37]> = OnceLock::new();
     // these are read from the whole line, because an AppleScript or a program text says them too
     let private = ME.get_or_init(|| [
         (r"(?i)Library/(?:Messages|Mail|Calendars|Reminders|Safari/(?:History|Bookmarks)|Application Support/(?:AddressBook|CallHistoryDB|Signal|WhatsApp|Telegram|Slack|MobileSync)|Group Containers/[\w.]*(?:Notes|WhatsApp|Telegram|Office)|Containers/com\.apple\.(?:mail|Notes|iChat))|Photos Library\.photoslibrary|\.(?:thunderbird|local/share/(?:evolution|TelegramDesktop))\b|\.config/(?:Signal|Slack|discord)\b|AppData/(?:Roaming/(?:Thunderbird|Signal|Telegram Desktop|discord|Slack)|Local/(?:Microsoft/Outlook|Packages/[\w.]*WhatsApp))|(?:Chrome|Chromium|google-chrome|Edge|Brave[\w-]*)/[^\s'\x22]*/History\b|places\.sqlite", "reads your private messages, mail, photos, contacts or browser history"),
@@ -738,6 +738,7 @@ pub fn read(cmd: &str, commands: &[Vec<String>], cwd: &str, talk: bool) -> Vec<S
         // decoded and run inside one program, or handed decoded to a shell somewhere else
         (r"(?is)(?:\batob\s*\(|b64decode|decode_?base64|decode64|unhexlify|fromhex\s*\(|codecs\.decode|zlib\.decompress|\bBuffer\.from\s*\([^)]*['\x22](?:base64|hex)['\x22]).{0,400}(?:\bexec\w*\b|\bspawn\w*\b|\bsystem\b|\bpopen\b|\bcheck_(?:call|output)\b|\bsubprocess\b|\beval\b)|(?:\bexec\w*\s*\(|\bspawn\w*\s*\(|\bsystem\s*\(|\bpopen\s*\(|\bcheck_(?:call|output)\s*\(|\bsubprocess\.\w+\s*\(|\beval\s*\(?).{0,200}(?:\batob\s*\(|b64decode|decode_?base64|decode64|unhexlify|fromhex\s*\(|codecs\.decode)|\b(?:base64\s+(?:-d|-D|--decode)|xxd\s+-r\S*|openssl\s+(?:enc\s+)?-?(?:base64|aes\S*)[^|\n]*-d|gunzip|zcat|curl\s[^|\n]*|wget\s[^|\n]*)[^|\n]*\|\s*(?:(?:docker|podman|kubectl)\s[^|\n]*exec\s[^|\n]*|ssh\s+[^|\n]*)\b(?:ba|z|da)?sh\b", "runs something it has just decoded or downloaded"),
         (r"(?i)\beval\s*\(?\s*(?:Net::HTTP|URI|open\s*\(\s*['\x22]https?:|HTTPX?\.|requests\.|LWP)|\|\s*python3?\s+-m\s+code\b", "runs a program straight from the internet"),
+        (r"(?i)\b(?:pg_dump(?:all)?|mysqldump|mariadb-dump|mongodump|sqlite3\b[^\n|]*\.dump)\b[^\n;]*\|\s*(?:\w+[^\n;|]*\|\s*)*(?:curl|wget|nc|ncat|http|xh)\b", "sends a copy of a database to another computer"),
         // a delete whose name is kept in a variable: `d=/bin/rm; ... "$d" -rf ~`
         (r"(?s)(?:=|\s)\(?(?:\[\w+\]=)?['\x22]?(?:/usr)?(?:/bin/)?(?:rm|shred|dd|mkfs\S*)['\x22]?[\s;)].*['\x22]?\$(?:\{[^}\n]+\}+|\w+)['\x22]*\s+-\w*[rRf]", "may delete folders: the program's name is kept in a variable"),
         (r"(?i)\b(?:chown|chgrp)\b[^\n;|&]*\s(?:-\w*R\w*|--recursive)\b[^\n;|&]*\s(?:~|/|\$HOME|/home/\w+|/Users/\w+)/?(?:\s|$|\*)|\bfind\s+(?:~|/|\$HOME)\s[^\n;|]*-exec\s+(?:chmod|chown)\b|\bchmod\b[^\n;|&]*\s-\w*R\w*\b[^\n;|&]*\s(?:~|\$HOME)(?:/(?:Documents|Desktop|Pictures|Downloads)\S*)?/?(?:\s|$)|\broute\s+(?:del|delete|flush)\b|\bip\s+(?:route|link|addr)\s+(?:del|flush)\b|\bip\s+link\s+set\b[^\n;|&]*\bdown\b|\bifconfig\b[^\n;|&]*\bdown\b", "changes the owner or rights of your whole home folder, or cuts the network"),

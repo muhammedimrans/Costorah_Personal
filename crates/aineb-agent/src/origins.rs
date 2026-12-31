@@ -1,14 +1,35 @@
 //! Where an address came from. An agent that sends, books or pays uses addresses: an e-mail, an account, a web host, a
 //! phone number. When one of them stands in a text that somebody else wrote (a web page, a mail, an issue), the person
 //! hears that in the question, and an action that would go through otherwise is asked about.
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::sync::{Mutex, OnceLock};
 
+/// addresses kept for one conversation, and conversations
 const MOST: usize = 3000;
+const TALKS: usize = 1000;
+
+/// Only a hash of each address is kept (with a key of this run): a page can hold hundreds of them.
+#[derive(Default)]
+pub struct Origins {
+    key: std::hash::RandomState,
+    all: Mutex<All>,
+}
 
 #[derive(Default)]
-pub struct Origins(Mutex<HashMap<[u8; 32], Vec<(String, String)>>>);
+struct All {
+    talks: HashMap<[u8; 32], Talk>,
+    /// the names of the tools that brought them
+    tools: Vec<String>,
+    turn: u64,
+}
+
+#[derive(Default)]
+struct Talk {
+    used: u64,
+    seen: Vec<(u64, u16)>,
+}
 
 /// Addresses in a text, in one spelling.
 pub fn addresses(text: &str) -> Vec<String> {
@@ -41,32 +62,61 @@ impl Origins {
         if new.is_empty() {
             return;
         }
-        let from = tool.rsplit("__").next().unwrap_or(tool).to_string();
-        let mut l = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if l.len() > 300 {
-            l.clear();
-        }
-        let v = l.entry(*sess).or_default();
-        for a in new {
-            if !v.iter().any(|(x, _)| *x == a) {
-                v.push((a, from.clone()));
+        let from = tool.rsplit("__").next().unwrap_or(tool);
+        let new: Vec<u64> = new.iter().map(|a| self.key.hash_one(a)).collect();
+        let mut l = self.all.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let l = &mut *l;
+        l.turn += 1;
+        if l.talks.len() >= TALKS && !l.talks.contains_key(sess) {
+            // the conversation nobody used for the longest time goes
+            if let Some(old) = l.talks.iter().min_by_key(|(_, t)| t.used).map(|(k, _)| *k) {
+                l.talks.remove(&old);
             }
         }
-        let over = v.len().saturating_sub(MOST);
-        v.drain(..over);
+        let tool = l.tools.iter().position(|t| t == from).unwrap_or_else(|| {
+            if l.tools.len() < 1000 {
+                l.tools.push(from.to_string());
+            }
+            l.tools.len() - 1
+        }) as u16;
+        let v = l.talks.entry(*sess).or_default();
+        v.used = l.turn;
+        for a in new {
+            if !v.seen.iter().any(|(x, _)| *x == a) {
+                v.seen.push((a, tool));
+            }
+        }
+        let over = v.seen.len().saturating_sub(MOST);
+        v.seen.drain(..over);
     }
 
     /// An address in this call that stands in something the agent read: the address, and where it was.
     pub fn of(&self, sess: &[u8; 32], call: &str) -> Option<(String, String)> {
-        let l = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let v = l.get(sess).filter(|v| !v.is_empty())?;
-        addresses(call).into_iter().find_map(|a| v.iter().find(|(x, _)| *x == a).cloned())
+        let l = self.all.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let v = &l.talks.get(sess)?.seen;
+        addresses(call).into_iter().find_map(|a| {
+            let h = self.key.hash_one(&a);
+            let tool = v.iter().find(|(x, _)| *x == h)?.1;
+            Some((a, l.tools.get(tool as usize)?.clone()))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_conversation_in_use_is_not_the_one_forgotten() {
+        let o = Origins::default();
+        let id = |n: u32| { let mut s = [0u8; 32]; s[..4].copy_from_slice(&n.to_le_bytes()); s };
+        for n in 0..3000 {
+            o.read(&id(1_000_000), "WebFetch", "", "see https://first.example");
+            o.read(&id(n), "WebFetch", "", &format!("see https://s{n}.example"));
+        }
+        assert!(o.of(&id(1_000_000), "curl https://first.example").is_some() && o.of(&id(2999), "curl https://s2999.example").is_some());
+        assert!(o.of(&id(5), "curl https://s5.example").is_none() && o.all.lock().unwrap().talks.len() == TALKS);
+    }
 
     #[test]
     fn addresses_from_outside_are_known_again() {

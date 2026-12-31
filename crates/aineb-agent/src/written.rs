@@ -1,7 +1,7 @@
 //! What an agent writes into files that act on their own later: a project's build and tool settings run with the next
 //! ordinary command, and the rules files of agents steer every later conversation. A command that would be asked about
 //! today must not slip in through such a file.
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::sync::OnceLock;
 
 /// Files that programs run without being told to: `npm install`, `cargo build`, `pytest`, opening the folder, ...

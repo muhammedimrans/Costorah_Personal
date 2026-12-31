@@ -8,7 +8,7 @@
 
 use aineb_core::dlp;
 use aineb_core::taint::Effect;
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use serde_json::Value;
 use std::sync::OnceLock;
 

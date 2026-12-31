@@ -4,7 +4,7 @@
 //! read like their short forms.
 
 use crate::clear::UNKNOWN;
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::sync::OnceLock;
 
 type Why = Option<&'static str>;

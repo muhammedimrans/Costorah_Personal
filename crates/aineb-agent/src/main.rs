@@ -68,8 +68,8 @@ use std::time::Duration;
 
 /// A compiled pattern that needs little memory. There are hundreds of them, and `\\w` alone is a table of all alphabets:
 /// here every letter outside ASCII counts as part of a word, without the table.
-pub fn pattern(s: &str) -> Result<regex::Regex, regex::Error> {
-    regex::RegexBuilder::new(&small(s)).dfa_size_limit(256 * 1024).build()
+pub fn pattern(s: &str) -> Result<aineb_core::lazy::Regex, regex::Error> {
+    aineb_core::lazy::Regex::with_table_limit(&small(s), Some(256 * 1024))
 }
 
 fn small(s: &str) -> String {

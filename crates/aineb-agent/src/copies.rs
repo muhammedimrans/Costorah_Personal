@@ -29,8 +29,13 @@ const COPIED: u64 = 128 * 1024 * 1024;
 /// When the copies of a project take the space they may take, only files below this size (nearly all
 /// source code) are still copied; the others get a second name, which does not help when a program writes into the file itself.
 const LITTLE: u64 = 256 * 1024;
-/// How long one look may hold up a tool call. What is not copied by then is copied at the next one.
+/// How long one look may hold up a tool call. What is not copied by then is copied in the background, see `go_on`.
 const BUDGET: Duration = Duration::from_millis(2500);
+/// So long small files are really copied; the rest gets second names in the time that is left, which is much quicker, and is copied
+/// in the background.
+const COPYING: Duration = Duration::from_millis(1200);
+/// How long the background may work at one go.
+const BEHIND: Duration = Duration::from_secs(300);
 const KEEP: Duration = Duration::from_secs(7 * 86400);
 const MOST_PROJECTS: usize = 6;
 const MOST_RECORDS: usize = 1000;
@@ -121,6 +126,8 @@ struct Project {
     used: u64,
     /// when the last look ended and how long it took
     looked: Option<(Instant, Duration)>,
+    /// files are waiting for their copy, because the last look ran out of time
+    behind: bool,
     /// the last record of this project
     record: u64,
     /// the last command that was let through, for a change noticed only later
@@ -161,6 +168,33 @@ pub struct Copies {
     /// how many records were written, and the list of deleted files made from them
     wrote: std::sync::atomic::AtomicU64,
     gone: Mutex<Option<(Seen, Vec<Gone>)>>,
+    /// the background is copying
+    busy: std::sync::atomic::AtomicBool,
+}
+
+/// A small file that has only a second name so far.
+fn waits(c: &Copy) -> bool {
+    c.large.is_some() && c.len <= LITTLE
+}
+
+/// Does something with many files at the same time. None: there was no time left for this one.
+fn many<T: Sync, R: Send>(list: &[T], until: Instant, work: impl Fn(&T) -> R + Sync) -> Vec<Option<R>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let mut done = vec![];
+        while Instant::now() < until {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(x) = list.get(i) else { break };
+            done.push((i, work(x)));
+        }
+        done
+    };
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).clamp(4, 8).min(list.len() / 4);
+    let all: Vec<_> = if threads < 2 { some() } else { std::thread::scope(|s| (0..threads).map(|_| s.spawn(&some)).collect::<Vec<_>>().into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()) };
+    let mut out: Vec<Option<R>> = list.iter().map(|_| None).collect();
+    all.into_iter().for_each(|(i, r)| out[i] = Some(r));
+    out
 }
 
 /// Tells whether the records changed since they were read.
@@ -223,7 +257,7 @@ pub fn root_of(cwd: &str) -> Option<PathBuf> {
 impl Copies {
     pub fn open(state_dir: &Path, most_mb: u64) -> Copies {
         let dir = state_dir.join("copies");
-        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()), held: std::sync::atomic::AtomicU64::new(0), links: Mutex::new(HashSet::new()), wrote: Default::default(), gone: Mutex::new(None) };
+        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()), held: std::sync::atomic::AtomicU64::new(0), links: Mutex::new(HashSet::new()), wrote: Default::default(), gone: Mutex::new(None), busy: Default::default() };
         if c.on() {
             c.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next = c.records().iter().map(|r| r.id + 1).max().unwrap_or(1).max(1);
             c.tidy(&HashSet::new());
@@ -245,7 +279,9 @@ impl Copies {
     fn keep(&self, from: &Path, never_changes: bool) -> std::io::Result<String> {
         let mut h = Sha256::new();
         let mut f = fs::File::open(from)?;
-        let tmp = self.dir.join(format!("new-{}", std::process::id()));
+        // (several files are copied at the same time)
+        static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let tmp = self.dir.join(format!("new-{}-{}", std::process::id(), NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let mut data = Vec::new();
         Read::by_ref(&mut f).take(LARGEST + 1).read_to_end(&mut data)?;
         if data.len() as u64 > LARGEST {
@@ -266,10 +302,102 @@ impl Copies {
         o.write(true).create(true).truncate(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        o.open(&tmp)?.write_all(&data)?;
-        fs::rename(&tmp, &to)?;
+        if let Err(e) = o.open(&tmp).and_then(|mut f| f.write_all(&data)).and_then(|()| fs::rename(&tmp, &to)) {
+            let _ = fs::remove_file(&tmp);
+            // (another thread was quicker with the same content)
+            return if to.exists() { Ok(sha) } else { Err(e) };
+        }
         self.held.fetch_add(data.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(sha)
+    }
+
+    /// Copies many files at once: a virus scanner looks at each new file, and most of the time is spent waiting for it. None: there
+    /// was no time for this one.
+    fn keep_many(&self, list: &[PathBuf], until: Instant) -> Vec<Option<String>> {
+        many(list, until, |f| self.keep(f, false).unwrap_or_default())
+    }
+
+    /// Second names for many small files. They hold on to what is deleted, not to what a program writes into the file itself.
+    fn name_many(&self, root: &Path, list: &[String], files: &mut HashMap<String, Copy>, until: Instant) {
+        let one = |k: &String| {
+            let f = root.join(k);
+            let m = fs::symlink_metadata(&f).ok()?;
+            let mut c = Copy { stamp: stamp(&m).0, ..Copy::default() };
+            self.large(&f, &m, &mut c, Instant::now());
+            (!c.sha.is_empty()).then_some(c)
+        };
+        // (on another disk there are no second names)
+        let Some((first, rest)) = list.split_first() else { return };
+        let Some(c) = one(first) else { return };
+        let mut set = |k: &String, n: Copy| {
+            if let Some(c) = files.get_mut(k) {
+                (c.sha, c.large, c.stamp) = (n.sha, n.large, n.stamp);
+            }
+        };
+        set(first, c);
+        for (k, c) in rest.iter().zip(many(rest, until, one)) {
+            if let Some(Some(c)) = c {
+                set(k, c);
+            }
+        }
+    }
+
+    /// The rest of a look that ran out of time, and the first look at a project that an agent only reads in, without holding up
+    /// anybody.
+    pub fn go_on(self: &Arc<Self>, cwd: &str) {
+        use std::sync::atomic::Ordering;
+        if !self.on() {
+            return;
+        }
+        let Some(root) = self.was(cwd).or_else(|| root_of(cwd)).filter(|r| !bare(r)) else { return };
+        if self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).projects.get(&root).is_some_and(|p| p.seen && !p.behind) || self.busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let c = self.clone();
+        std::thread::spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.copy_rest(&root, Instant::now() + BEHIND)));
+            c.busy.store(false, Ordering::SeqCst);
+        });
+    }
+
+    fn copy_rest(&self, root: &Path, until: Instant) {
+        let lock = || self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !lock().projects.get(root).is_some_and(|p| p.seen) {
+            self.compare(root, None, 0, vec![], &HashSet::new());
+        }
+        let mut tried: HashSet<String> = HashSet::new();
+        while Instant::now() < until {
+            // (a few at a time: what a command deletes meanwhile is then lost for these only)
+            let todo: Vec<(String, (i128, i128, u64))> = {
+                let mut st = lock();
+                let Some(p) = st.projects.get_mut(root) else { return };
+                let l: Vec<_> = p.files.iter().filter(|(k, c)| (c.sha.is_empty() || waits(c)) && c.link.is_none() && c.len <= LARGEST && self.room(c.len) && !tried.contains(*k) && !crate::policy::is_secret_path(&format!("/{k}"))).take(64).map(|(k, c)| (k.clone(), c.stamp)).collect();
+                p.behind = !l.is_empty();
+                l
+            };
+            if todo.is_empty() {
+                break;
+            }
+            let files: Vec<PathBuf> = todo.iter().map(|(k, _)| root.join(k)).collect();
+            let shas = self.keep_many(&files, until);
+            let same: Vec<bool> = files.iter().zip(&todo).map(|(f, t)| fs::symlink_metadata(f).is_ok_and(|m| stamp(&m).0 == t.1)).collect();
+            let mut st = lock();
+            let Some(p) = st.projects.get_mut(root) else { return };
+            for (((k, stamp), sha), same) in todo.into_iter().zip(shas).zip(same) {
+                if let (Some(c), Some(sha), true) = (p.files.get_mut(&k), sha, same) {
+                    if (c.sha.is_empty() || waits(c)) && c.stamp == stamp && !sha.is_empty() && self.object(&sha).exists() {
+                        (c.sha, c.large) = (sha, None);
+                    }
+                }
+                tried.insert(k);
+            }
+        }
+        // git's store, for the case that the whole `.git` goes
+        let old = lock().projects.get(root).map(|p| p.objects.clone()).unwrap_or_default();
+        let now = self.git_objects(root, &old, until);
+        if let Some(p) = lock().projects.get_mut(root).filter(|p| p.objects.len() < now.len()) {
+            p.objects = now;
+        }
     }
 
     /// Is there still space for a real copy? The limit in the settings also holds for the copies of files that nobody touched.
@@ -282,7 +410,11 @@ impl Copies {
         let ((changed, second, number), _) = stamp(m);
         let at = u64::try_from(changed).ok()?;
         // (the second time is when the file was made on Windows, and changes with every new name elsewhere)
-        let key = format!("large {number} {at} {} {}", m.len(), if cfg!(unix) { 0 } else { second });
+        let mut key = format!("large {number} {at} {} {}", m.len(), if cfg!(unix) { 0 } else { second });
+        // (Windows gives no number here, and small files made in the same moment may have the same times and size)
+        if !cfg!(unix) && m.len() <= LITTLE {
+            key += &format!(" {}", from.display());
+        }
         let sha = aineb_core::canary::hex(&Sha256::digest(key.as_bytes()));
         let to = self.object(&sha);
         if intact(&to, m.len(), at) {
@@ -342,11 +474,13 @@ impl Copies {
     }
 
     /// All files of the project as they are now. The content of new and changed ones is copied while there is time.
-    fn look(&self, root: &Path, old: &Project, until: Instant) -> (HashMap<String, Copy>, Objects, bool) {
+    fn look(&self, root: &Path, old: &Project, until: Instant) -> (HashMap<String, Copy>, Objects, bool, bool) {
         let mut files = HashMap::with_capacity(old.files.len());
         let mut todo = vec![(root.to_path_buf(), String::new())];
         let mut whole = true;
         let state = self.dir.parent().unwrap_or(&self.dir);
+        let mut little = vec![];
+        let mut behind = false;
         // a file that was only moved, when there is no space to copy it again under its content: known by its number and time
         let mut known: Option<HashMap<(i128, u64, u64), &Copy>> = None;
         let mark = |c: &Copy| (c.stamp.0, if cfg!(unix) { c.stamp.2 } else { c.stamp.1 as u64 }, c.len);
@@ -382,19 +516,21 @@ impl Copies {
                 let (stamp, mode) = stamp(&m);
                 let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, large: None, born: 0, stamp, made: false, by: None };
                 match old.files.get(&path) {
-                    Some(o) if o.len == c.len && o.stamp == c.stamp && !o.sha.is_empty() => {
+                    Some(o) if o.len == c.len && o.stamp == c.stamp && !o.sha.is_empty() && !waits(o) => {
                         c.sha.clone_from(&o.sha);
                         c.large = o.large;
                     }
-                    None if !self.room(c.len) && known.get_or_insert_with(|| old.files.values().filter(|o| !o.sha.is_empty() && o.len > LITTLE).map(|o| (mark(o), o)).collect()).contains_key(&mark(&c)) => {
+                    None if (!self.room(c.len) || cfg!(unix) && old.behind) && known.get_or_insert_with(|| old.files.values().filter(|o| !o.sha.is_empty() && (o.len > LITTLE || cfg!(unix) && o.large.is_some())).map(|o| (mark(o), o)).collect()).contains_key(&mark(&c)) => {
                         let o = known.as_ref().unwrap()[&mark(&c)];
                         (c.sha, c.large) = (o.sha.clone(), o.large);
                     }
                     _ if c.len <= LARGEST && self.room(c.len) && !crate::policy::is_secret_path(&format!("/{path}")) => {
-                        if Instant::now() < until {
+                        if c.len <= LITTLE {
+                            little.push(path.clone());
+                        } else if Instant::now() < until {
                             c.sha = self.keep(&e.path(), false).unwrap_or_default();
                         } else {
-                            whole = false;
+                            behind = true;
                         }
                     }
                     _ if !path.starts_with(".git/") && !crate::policy::is_secret_path(&format!("/{path}")) => self.large(&e.path(), &m, &mut c, until),
@@ -403,7 +539,19 @@ impl Copies {
                 files.insert(path, c);
             }
         }
-        (files, self.git_objects(root, &old.objects, until), whole)
+        let paths: Vec<PathBuf> = little.iter().map(|p| root.join(p)).collect();
+        let mut rest = vec![];
+        for (path, sha) in little.into_iter().zip(self.keep_many(&paths, until.checked_sub(BUDGET - COPYING).unwrap_or(until))) {
+            match (files.get_mut(&path), sha) {
+                (Some(c), Some(sha)) => c.sha = sha,
+                _ => rest.push(path),
+            }
+        }
+        self.name_many(root, &rest, &mut files, until);
+        behind |= !rest.is_empty() || files.values().any(waits);
+        let objects = self.git_objects(root, &old.objects, until);
+        behind |= Instant::now() >= until;
+        (files, objects, whole, behind)
     }
 
     /// The same for git's store. A folder is taken in whole, or not at all when there is no time left.
@@ -460,8 +608,9 @@ impl Copies {
             return None;
         }
         // a home folder is no project: there only the files that a call names are copied
-        let (files, objects, whole) = if bare(root) { (HashMap::new(), Objects::new(), true) } else { self.look(root, p, start + BUDGET) };
+        let (files, objects, whole, behind) = if bare(root) { (HashMap::new(), Objects::new(), true, false) } else { self.look(root, p, start + BUDGET) };
         p.looked = Some((Instant::now(), start.elapsed()));
+        p.behind = behind;
         let mut old = std::mem::replace(&mut p.files, files);
         let store = std::mem::replace(&mut p.objects, objects);
         // git tidies its store itself; only when the repository is gone does its store count as lost
@@ -562,7 +711,8 @@ impl Copies {
         let e = Effect { id, changed: changed.len(), lost: really, no_copy, ruined, away };
         let r = Record { id, ts: crate::service::now(), root: root.to_string_lossy().into_owned(), agent, call, lost, changed, undone: false, before: std::mem::replace(&mut p.record, id), heavy, gone: e.lost.iter().filter(|k| !k.starts_with(".git/")).cloned().collect(), back: Default::default() };
         let _ = self.write(&r);
-        if id % 20 == 0 {
+        // (not while the background makes copies that no list names yet)
+        if id % 20 == 0 && !self.busy.load(std::sync::atomic::Ordering::SeqCst) {
             let used = st.projects.values().flat_map(|p| p.files.values().chain(p.objects.values().flat_map(|o| o.1.iter().map(|x| &x.1)))).map(|c| c.sha.clone()).collect();
             self.tidy(&used);
         }
@@ -1096,8 +1246,73 @@ mod tests {
         let c = Copies::open(&t.path().join("state"), 100);
         (t, p, c)
     }
+    fn cwd_of(p: &Path) -> String {
+        p.to_string_lossy().into_owned()
+    }
     fn text(p: &Path) -> String {
         fs::read_to_string(p).unwrap_or_else(|e| e.to_string())
+    }
+
+    /// On Windows a virus scanner looks at every new file. What did not fit into one look must not wait for the next command.
+    #[test]
+    fn what_was_not_copied_in_time_is_copied_in_the_background() {
+        let (_t, p, c) = project();
+        let c = Arc::new(c);
+        for i in 0..300 {
+            fs::write(p.join(format!("src/f{i}.txt")), format!("text {i}")).unwrap();
+        }
+        let cwd = p.to_string_lossy().into_owned();
+        // a look without any time
+        let (files, _, _, behind) = c.look(&p, &Project::default(), Instant::now());
+        assert!(behind && files.values().filter(|f| f.sha.is_empty()).count() > 290);
+        c.state.lock().unwrap().projects.insert(p.clone(), Project { files, seen: true, behind: true, ..Project::default() });
+        c.go_on(&cwd);
+        for _ in 0..200 {
+            if !c.busy.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        c.before(&cwd, "a", "node tidy.js", 1, |_, _| vec![]);
+        fs::remove_dir_all(p.join("src")).unwrap();
+        let e = c.after(&cwd, "a", "node tidy.js", 1, |_, _| vec![]).unwrap();
+        assert!(e.no_copy.is_empty(), "{:?}", e.no_copy);
+        c.undo(e.id).unwrap();
+        assert!((0..300).all(|i| text(&p.join(format!("src/f{i}.txt"))) == format!("text {i}")));
+        // second names: files of one size, changed in the same moment, keep their own content, also when they are moved
+        let (_t, p, c) = project();
+        let when = SystemTime::now() - Duration::from_secs(500);
+        for i in 100..400 {
+            let f = p.join(format!("src/f{i}.txt"));
+            fs::write(&f, format!("text {i}")).unwrap();
+            fs::File::options().write(true).open(&f).unwrap().set_modified(when).unwrap();
+        }
+        let (mut files, _, _, _) = c.look(&p, &Project::default(), Instant::now());
+        let names: Vec<String> = files.iter().filter(|(k, f)| k.starts_with("src/f") && f.sha.is_empty()).map(|(k, _)| k.clone()).collect();
+        c.name_many(&p, &names, &mut files, Instant::now() + Duration::from_secs(60));
+        assert!(names.iter().all(|k| waits(&files[k])), "second names work here");
+        c.state.lock().unwrap().projects.insert(p.clone(), Project { files, seen: true, behind: true, ..Project::default() });
+        c.before(&cwd_of(&p), "a", "node move.js", 1, |_, _| vec![]);
+        fs::rename(p.join("src/f150.txt"), p.join("moved.txt")).unwrap();
+        fs::write(p.join("src/f151.txt"), "TEXT 151").unwrap();
+        (200..400).for_each(|i| fs::remove_file(p.join(format!("src/f{i}.txt"))).unwrap());
+        let e = c.after(&cwd_of(&p), "a", "node move.js", 1, |_, _| vec![]).unwrap();
+        c.undo(e.id).unwrap();
+        assert!((200..400).all(|i| text(&p.join(format!("src/f{i}.txt"))) == format!("text {i}")));
+        assert_eq!((text(&p.join("src/f151.txt")), text(&p.join("src/f150.txt"))), ("text 151".into(), "text 150".into()));
+        // the first look at a project where an agent only reads
+        let (_t, p, c) = project();
+        let c = Arc::new(c);
+        c.go_on(&p.to_string_lossy());
+        for _ in 0..200 {
+            if !c.busy.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let st = c.state.lock().unwrap();
+        let f = &st.projects.values().next().unwrap().files;
+        assert!(!f["README.md"].sha.is_empty() && f[".env"].sha.is_empty(), "a secret gets no copy here either");
     }
 
     #[test]

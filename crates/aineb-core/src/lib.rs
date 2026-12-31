@@ -14,6 +14,7 @@ pub mod sealed;
 pub mod dlp;
 pub mod engine;
 pub mod httpx;
+pub mod lazy;
 pub mod mcp;
 pub mod strictjson;
 pub mod taint;

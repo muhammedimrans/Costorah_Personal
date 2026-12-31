@@ -12,7 +12,7 @@
 
 use crate::egress::{self, EgressFile};
 use crate::{inside, policy};
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::sync::OnceLock;
 
 /// Programs that only start another one.

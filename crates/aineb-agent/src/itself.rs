@@ -1,7 +1,7 @@
 //! Costorah and the agents' settings it is registered in, reached around the usual spelling: `rm "$(which aineb-agent)"`,
 //! `tar -C ~/.local/bin`, `mv -t /tmp ~/.claude`, a program that puts the path together, `brew uninstall costorah`.
 use crate::policy::resolve;
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 

@@ -432,7 +432,7 @@ pub fn parse_rule(args: &[&str]) -> Result<Value, String> {
     }
     let mut r = json!({ "tool": tool, "action": action });
     if let Some(p) = pattern {
-        crate::pattern(&p).map_err(|e| format!("bad pattern: {e}"))?;
+        crate::pattern(&p).and_then(|r| r.compiled()).map_err(|e| format!("bad pattern: {e}"))?;
         r["match"] = json!(p);
     }
     if let Some(why) = reason {

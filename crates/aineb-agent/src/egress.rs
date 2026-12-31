@@ -27,7 +27,7 @@
 //! `aineb-run` lock on Linux and the macOS network filter enforce the same list on the process itself.
 
 use crate::policy::Verdict;
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -344,9 +344,9 @@ pub const AFTER_OUTSIDE: &str = "which is not on your allowed hosts, after this 
 pub fn only_fetches(cmd: &str, windows: bool) -> Option<Vec<String>> {
     const LOOK: &[&str] = &["get-content", "gc", "cat", "echo", "write-host", "write-output", "out-host", "test-path", "grep", "egrep", "head", "tail", "select-string", "sls", "select-object", "select", "out-string", "sort", "uniq", "wc", "tr", "cut", "jq", "measure-object"];
     const PLAIN: &[&str] = &["--silent", "--show-error", "--location", "--fail", "--compressed", "--head", "--include", "-usebasicparsing", "--no-verbose", "--quiet", "-uri", "-q", "-nv"];
-    static PICK: std::sync::OnceLock<[regex::Regex; 3]> = std::sync::OnceLock::new();
+    static PICK: std::sync::OnceLock<[aineb_core::lazy::Regex; 3]> = std::sync::OnceLock::new();
     let [pick, into, line] = PICK.get_or_init(|| {
-        let re = |s| regex::Regex::new(s).expect("pattern");
+        let re = |s| aineb_core::lazy::Regex::new(s).expect("pattern");
         // one part of what was found; a page's answer is looked at, nothing is handed to the program that fetches
         // (and PowerShell's line end in a text: "`n--- title ---")
         [re(r"(?i)\|\s*(?:foreach-object|%)\s*\{\s*\$_(?:\.\w+|\[\d+\])*\s*\}"), re(r"(?i)\|\s*(?:\S*/)?(?:curl|wget|iwr|irm|invoke-\w+)\b"), re(r"`[nrt]([^\w`])")]

@@ -5,7 +5,7 @@
 
 use aineb_core::dlp;
 use base64::Engine as _;
-use regex::Regex;
+use aineb_core::lazy::Regex;
 use serde_json::Value;
 use std::path::Path;
 use std::sync::OnceLock;

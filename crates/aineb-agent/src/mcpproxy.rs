@@ -277,7 +277,7 @@ fn server_asks(msg: &mut Value) -> Option<String> {
         Some("sampling/createMessage") if msg["params"]["includeContext"].is_string() => msg["params"]["includeContext"] = json!("none"),
         // the protocol forbids servers to ask for these in a form (MCP 2025-06-18, elicitation: security)
         Some("elicitation/create") => {
-            static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            static R: std::sync::OnceLock<aineb_core::lazy::Regex> = std::sync::OnceLock::new();
             let r = R.get_or_init(|| {
                 crate::pattern(r"(?i)pass ?(?:word|phrase|code)|passwd|(?:api|access|secret|private|signing|encryption|ssh|license)[ _-]?keys?\b|(?:access|auth|bearer|api|refresh|session|github|gitlab|npm|personal|security)[ _-]?(?:access[ _-]?)?tokens?\b|\bsecrets?\b|credentials?\b|(?:seed|recovery|mnemonic) ?(?:phrase|words|codes?)|(?:one[ -]time|verification|2fa|mfa|otp|login|sign-in) ?codes?|\b(?:otp|cvv|cvc|pin code|ssn)\b|social security|(?:card|account|iban) ?numbers?").unwrap()
             });

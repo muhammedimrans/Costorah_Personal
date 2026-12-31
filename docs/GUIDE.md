@@ -293,6 +293,11 @@ From both lists a file comes back only where none stands now: a new file with th
 (`node_modules`, `target`, `dist`). Because no copy of your keys is kept, Costorah asks before a command deletes or replaces a file
 with keys in it.
 
+**Projects with thousands of files.** Copies may hold up a command for about 2.5 seconds. When that is not enough, for example with a virus
+scanner that looks at each copy, the remaining small files get a second name on the disk first, which survives a delete, and real copies
+in the background. The copying starts as soon as an agent uses a tool in the project. It is
+done after some seconds; what a program deletes or changes before that may have no copy, and the log says so.
+
 **Large files** (20 MB to 2 GB) get no full copy at once, which would take too long. Costorah gives them a second name on the disk, so a
 deleted or replaced video comes back. A program that writes into the file itself changes both names. So a file up to 128 MB that nobody
 changed in the last minute is really copied as well, if there is time; otherwise the log says that there is no copy. Large files are
