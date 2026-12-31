@@ -174,8 +174,8 @@ impl Finder<'_> {
     fn folder(&mut self, p: PathBuf) {
         let home = crate::state::home();
         let home = home.canonicalize().map(crate::state::plain_path).unwrap_or(home);
-        let Ok(rest) = p.strip_prefix(&home) else { return };
-        if rest.components().next().is_none_or(|c| c.as_os_str().to_string_lossy().starts_with('.')) || !self.worth(&p) || !self.seen.insert(p.to_string_lossy().into_owned()) {
+        let own = p.strip_prefix(&home).map_or_else(|_| crate::papers::elsewhere(&format!("{}/x", p.to_string_lossy().trim_end_matches(['/', '\\'])), true), |r| r.components().next().is_some_and(|c| !c.as_os_str().to_string_lossy().starts_with('.')));
+        if !own || !self.worth(&p) || !self.seen.insert(slashes(&p.to_string_lossy())) {
             return;
         }
         let (mut todo, mut n) = (vec![p], 0);
@@ -201,14 +201,14 @@ impl Finder<'_> {
         const NOT: &[&str] = &["/dev/", "/proc/", "/sys/", "/run/", "/usr/", "/bin/", "/sbin/", "/lib", "/boot/", "/snap/", "/System/", "/nix/"];
         let t = p.to_string_lossy().replace('\\', "/");
         let l = t.to_ascii_lowercase();
-        !(self.root.is_some_and(|r| p.starts_with(r)) || p.starts_with(self.state) || crate::policy::is_secret_path(&t) || crate::policy::temporary(&t) || NOT.iter().any(|n| t.starts_with(n)))
+        !(self.root.is_some_and(|r| p.starts_with(r)) || p.starts_with(self.state) || crate::policy::is_secret_path(&t) || crate::policy::temporary(&t) || NOT.iter().any(|n| t.starts_with(n)) && !t.starts_with("/run/media/"))
             && !["/appdata/local/", "/library/caches/", "/.cache/", "/.npm/", "/.cargo/", "/.rustup/"].iter().any(|n| l.contains(n))
             && !(cfg!(windows) && (l.get(1..11) == Some(":/windows/") || l.get(1..16) == Some(":/program files")))
             && !p.components().any(|c| crate::policy::made_by_tools(&c.as_os_str().to_string_lossy()))
     }
 
     fn take(&mut self, p: PathBuf) {
-        if self.out.len() < MOST && self.worth(&p) && self.seen.insert(format!("f\0{}", p.display())) && std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
+        if self.out.len() < MOST && self.worth(&p) && self.seen.insert(format!("f\0{}", slashes(&p.to_string_lossy()))) && std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_file()) {
             self.out.push(p);
         }
     }

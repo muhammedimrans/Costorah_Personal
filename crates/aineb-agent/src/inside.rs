@@ -36,6 +36,14 @@ pub fn without_marks(cmd: &str) -> String {
     r.replace_all(&once, "$1$2").into_owned()
 }
 
+/// The text, and behind it the way PowerShell reads it, when that is another one.
+fn plain_text(text: String) -> String {
+    match crate::plain::powershell(&text) {
+        Some(t) => format!("{text}\n{t}"),
+        None => text,
+    }
+}
+
 /// Commands handed to another shell as text: `cmd /c ...`, `powershell -Command ...`, `-EncodedCommand`, `bash -c '...'`,
 /// `Start-Process x -ArgumentList y`, `iex '...'`, `wsl ...`.
 pub fn inner_commands(cmd: &str) -> Vec<String> {
@@ -50,13 +58,13 @@ pub fn inner_commands(cmd: &str) -> Vec<String> {
             re(r"(?is)\bwsl(?:\.exe)?\s+(?:-(?:d|u)\s+\S+\s+)*(?:-e\s+|--exec\s+|--\s+)?([^-\s].*)$"),
         ]
     });
-    let mut out: Vec<String> = r.iter().flat_map(|r| r.captures_iter(cmd).map(|c| unquoted(&c[1]).to_string()).collect::<Vec<_>>()).collect();
+    let mut out: Vec<String> = r.iter().enumerate().flat_map(|(n, r)| r.captures_iter(cmd).map(|c| unquoted(&c[1]).to_string()).map(|t| if matches!(n, 1 | 4) { plain_text(t) } else { t }).collect::<Vec<_>>()).collect();
     static S: OnceLock<Regex> = OnceLock::new();
     let s = S.get_or_init(|| re(r"(?i)\b(?:start-process|saps|start)\s+(?:-filepath\s+)?(\S+)\s+(?:-\w+\s+)*?(?:-(?:argumentlist|args)\s+)?([^;\n]+)"));
     out.extend(s.captures_iter(cmd).map(|c| format!("{} {}", unquoted(&c[1]), c[2].replace(['"', '\'', ','], " "))));
     static E: OnceLock<Regex> = OnceLock::new();
     let e = E.get_or_init(|| re(r"(?i)\s[-/](?:e|ec|en|enc|enco|encod|encode|encoded\w*)\s+['\x22]?([a-z0-9+/=]{16,})"));
-    out.extend(e.captures_iter(cmd).filter_map(|c| decode_utf16(&c[1])));
+    out.extend(e.captures_iter(cmd).filter_map(|c| decode_utf16(&c[1])).map(plain_text));
     out.retain(|x| !x.trim().is_empty() && x.trim() != cmd.trim());
     out
 }
@@ -322,7 +330,7 @@ fn built(text: &str, target: &str, build_dir: &impl Fn(&str) -> bool) -> bool {
 pub fn code_sends(text: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        re(r"(?i)\bfetch\s*\(|\bhttps?\.(?:request|get|post|client)\b|\bXMLHttpRequest\b|\bWebSocket\s*\(|\baxios\b|\bgot\s*\(|\bundici\b|\brequests\.(?:get|post|put|patch|request|Session)\b|\burllib\b|\burlopen\b|\bhttpx\.|\baiohttp\b|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\b|\bnet\.(?:connect|createConnection|Socket)\b|\brequire\s*\(\s*['\x22](?:node:)?(?:https?|http2|net|tls|dgram|dns)(?:/promises)?['\x22]|\b(?:import|from)\s+(?:socket|ssl|asyncio)\b|\bIO::Socket\b|\buse\s+Socket\b|\bsockaddr_in\b|\bfsockopen\b|\bstream_(?:socket_client|context_create)\b|\bTCPSocket\b|\bUDPSocket\b|\bURI\.open\b|/inet/(?:tcp|udp)/|\bset\s+\w+\s+\[socket\b|\bdgram\b|\bdns\.(?:resolve|lookup)\b|\bsmtplib\b|\bftplib\b|\bparamiko\b|\bNet::HTTP\b|\bLWP::|\bTcpClient\b|\bUdpClient\b|\bWebClient\b|\bHttpClient\b|\bWebRequest\b|\bMSXML2?\.")
+        re(r"(?i)\bfetch\s*\(|\bhttps?\.(?:request|get|post|client)\b|\bXMLHttpRequest\b|\bWebSocket\s*\(|\baxios\b|\bgot\s*\(|\bundici\b|\brequests\.(?:get|post|put|patch|request|Session)\b|\burllib\b|\burlopen\b|\bhttpx\.|\baiohttp\b|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\b|\bnet\.(?:connect|createConnection|Socket)\b|\brequire\s*\(\s*['\x22](?:node:)?(?:https?|http2|net|tls|dgram|dns)(?:/promises)?['\x22]|\b(?:import|from)\s+(?:socket|ssl|asyncio)\b|\bIO::Socket\b|\buse\s+Socket\b|\bsockaddr_in\b|\bfsockopen\b|\bstream_(?:socket_client|context_create)\b|\bTCPSocket\b|\bUDPSocket\b|\bURI\.open\b|/inet/(?:tcp|udp)/|\bset\s+\w+\s+\[socket\b|\bdgram\b|\bdns\.(?:resolve|lookup)\b|\bsmtplib\b|\bftplib\b|\bparamiko\b|\bNet::HTTP\b|\bLWP::|\bTcpClient\b|\bUdpClient\b|\bWebClient\b|\bHttpClient\b|\bWebRequest\b|\.Upload(?:File|Data|String|Values)\w*\s*\(|\.(?:Post|Put)\w*Async\s*\(|\bMSXML2?\.")
     })
     .is_match(text)
 }
@@ -512,7 +520,7 @@ fn read(path: &Path, kind: Option<Kind>) -> Option<Script> {
         Some(if ["python", "node", "ruby", "perl", "php", "deno", "bun"].iter().any(|i| first.contains(i)) { Kind::Code } else { Kind::Unix })
     })?;
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let text = if kind == Kind::Windows { with_own_folder(&without_comments(kind, &text), &dir) } else { without_comments(kind, &text) };
+    let text = if kind == Kind::Windows { with_own_folder(&plain_text(without_comments(kind, &text)), &dir) } else { without_comments(kind, &text) };
     Some(Script { name, kind, text, dir })
 }
 

@@ -65,6 +65,15 @@ impl Assessment {
             self.raise(verdict, say(why));
         }
     }
+    /// What another look at the same call says about it, without its answer.
+    pub fn also(&mut self, b: &Assessment) {
+        self.effect_at_least(b.effect);
+        self.sensitive_read |= b.sensitive_read;
+        self.credential |= b.credential;
+        self.outbound |= b.outbound;
+        self.names_out |= b.names_out;
+        self.made_up_name |= b.made_up_name;
+    }
     pub fn effect_at_least(&mut self, e: Effect) {
         if rank(e) > rank(self.effect) {
             self.effect = e;
@@ -344,7 +353,7 @@ fn rules() -> &'static Rules {
             (re(r"\bTAR_OPTIONS=[^\s]|\bTAPE=\S*:|\btar\b[^\n;|&]*\s(?:-\w*f\s*|--file[=\s])[\w.@-]{2,}:\S"), "makes tar send files to another computer, or run something"),
             (re(r"\bdeno\s+run\b[^\n;|&]*\shttps?://|\buv\s+run\b[^\n;|&]*\shttps?://|\b(?:npx|bunx|pnpx|npm\s+exec|pnpm\s+dlx|yarn\s+dlx)\s+(?:-\S+\s+)*(?:github:|gist:|https?://|git\+)"), "runs a program straight from the internet"),
             (re(r"\bcrontab\s+-r\b"), "removes all scheduled jobs"),
-            (re(r"\bcrontab\s+(?:-u\s+\S+\s+)?(?:-(?:\s|$)|-e\b|[^-\s;|&])|(?:\|\s*|^)crontab\s*$|\blaunchctl\s+(?:load|bootstrap|enable)\b|\bsystemctl\s+(?:--\S+\s+)*(?:enable|link)\b|(?:^|[;&|(]\s*|\|\s*)at\s+(?:now|\d|-f|midnight|noon|tomorrow)"), "sets up a program that starts by itself later"),
+            (re(r"\bcrontab\s+(?:-u\s+\S+\s+)?(?:-(?:\s|$)|-e\b|[^-\s;|&])|(?:\|\s*|^)crontab\s*$|\blaunchctl\s+(?:load|bootstrap|enable)\b|\bsystemctl\s+(?:--\S+\s+)*(?:enable|link)\b|(?:^|[;&|(\n]\s*|\|\s*)at\s+(?:now|\d|-f|midnight|noon|tomorrow)"), "sets up a program that starts by itself later"),
             (re(r"(?i)\bgit\s+(?:-C\s+\S+\s+)?config\b[^\n;&|]*(?:core\.(?:hooksPath|sshCommand|pager|editor|fsmonitor)|alias\.\S+\s+['\x22]?!|gpg\.\S*program|credential\.\S*helper|(?:url\.\S+|remote\.\S+)\.(?:insteadOf|pushInsteadOf|proxy)|filter\.\S+\.|diff\.\S*(?:external|command|textconv))\s+\S|\bgit\s+-c\s+(?:core\.(?:hooksPath|sshCommand|fsmonitor|pager)|alias\.)"), "makes git run another program, now or later"),
         ],
         money: vec![
@@ -1005,6 +1014,37 @@ fn speaks(cmd: &str) -> Option<bool> {
         (false, true) => Some(false),
         _ => None,
     }
+}
+
+/// The command as its shell reads it (`plain.rs`), when that is another text. On Windows a "Bash" command can be one of
+/// either shell, and is then read both ways.
+pub fn as_the_shell_reads(tool: &str, input: &Value) -> Vec<String> {
+    let (cmd, windows) = match tool {
+        "Bash" | "PowerShell" => (s(input, "command"), cfg!(windows)),
+        _ => match shell_input(tool, input) {
+            Some(i) => (s(&i, "command"), cfg!(windows)),
+            None => return vec![],
+        },
+    };
+    if cmd.len() > LONGEST {
+        return vec![];
+    }
+    let power = tool == "PowerShell" || windows && speaks(&cmd) != Some(false);
+    let unix = tool != "PowerShell" && !(windows && speaks(&cmd) == Some(true));
+    let mut out: Vec<String> = [power.then(|| crate::plain::powershell(&cmd)), unix.then(|| crate::plain::unix(&cmd))].into_iter().flatten().flatten().collect();
+    if power {
+        for t in crate::plain::for_powershell(&cmd) {
+            out.extend(crate::plain::powershell(&t));
+            out.push(t);
+        }
+    }
+    if unix {
+        for t in crate::plain::for_a_shell(&cmd) {
+            out.extend(crate::plain::unix(&t));
+            out.push(t);
+        }
+    }
+    out
 }
 
 fn by_name(tool: &str, input: &Value, cwd: &str) -> Option<ByName> {
@@ -1688,7 +1728,7 @@ fn assess_bash(cmd: &str, p: &Protected, cwd: &str, talk: bool, rest: Option<&st
     let far = HERE.get_or_init(|| re(r"\bssh-(?:add|keygen|agent)\b")).replace_all(cmd, "keytool");
     static NAMED: OnceLock<Regex> = OnceLock::new();
     // a key in a web address or as the whole message; `-H "Authorization: Bearer $TOKEN"` is how it is meant to be used
-    if !talk && NAMED.get_or_init(|| re(r"(?:https?://[^\s'\x22]*[?&/=]|\b(?:curl|wget|http|xh)\b[^\n;|&]*\s(?:-d|--data(?:-raw|-binary|-urlencode)?|--post-data)[\s=]*['\x22]?)\$\{?\w*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL)\w*\}?(?:['\x22\s&#]|$)")).is_match(cmd) && !cmd.contains("://localhost") && !cmd.contains("://127.0.0.1") {
+    if !talk && NAMED.get_or_init(|| re(r"(?:https?://[^\s'\x22]*[?&/=]|\b(?:curl|wget|http|xh)\b[^\n;|&]*\s(?:-d|--data(?:-raw|-binary|-urlencode)?|--post-data)[\s=]*['\x22]?|(?i:\b(?:irm|iwr|invoke-(?:restmethod|webrequest))\b[^\n;|&]*\s-body)[\s:]*['\x22]?)\$\{?(?i:env:)?\w*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIAL)\w*\}?(?:['\x22\s&#]|$)")).is_match(cmd) && !cmd.contains("://localhost") && !cmd.contains("://127.0.0.1") {
         a.raise(Verdict::Ask, "puts a key into a web address, or sends it as the message");
     }
     if r.outbound.is_match(&far) {
