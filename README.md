@@ -166,8 +166,9 @@ The [guide](docs/GUIDE.md) explains every command and option.
 ## Update
 
 > [!IMPORTANT]
-> **The current version is v0.1.7, a security update.** Please update from any older version. It reads commands over several lines as the
-> shell does, and protects private files on every drive. Everything is in the [release notes](docs/releases/v0.1.7.md).
+> **The current version is v0.1.8, a security update.** Please update from any older version. It asks before an agent runs a script that
+> collects keys or your files and sends them away, and undo brings back big projects. Everything is in the
+> [release notes](docs/releases/v0.1.8.md).
 
 ```sh
 aineb-agent update                 # with Homebrew: brew upgrade costorah
@@ -196,13 +197,13 @@ an account and without the internet.
 ## Security and limits
 
 **Costorah lowers the risk. It does not remove it.** Commit your work often, keep a backup, leave your agent's own permission questions on,
-and keep production keys away from agents. What v0.1.7 does not do:
+and keep production keys away from agents. What v0.1.8 does not do:
 
 - **It does not know every harmful command.** Rare tools and unusual ways of writing a command can still run without a question.
 - **It can't read every script beforehand.** When a script deletes files in a way that can't be foreseen, Costorah notices it afterwards,
   tells the agent and can bring the files back. One or two single files may be deleted without a question.
-- **Undo has limits.** It does not copy `.env` files, keys and files over 2 GB. Outside your project, it covers only files that a command or
-  its script names.
+- **Undo has limits.** It does not copy `.env` files, keys and files over 2 GB. When a program deletes thousands of files within the first
+  seconds, some can be missing. Outside your project, it covers only files that a command or its script names.
 - **It sees what goes through the agent's hooks and the MCP proxy.** A program that goes around them is stopped only in the hard lock.
 - **It does not look inside HTTPS traffic**, and it can't check compiled programs.
 - **Nobody outside the project has reviewed it yet.** We audited it ourselves in December 2026.

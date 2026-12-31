@@ -108,7 +108,7 @@ your AI uses safe?" on Home were tried with v0.1.4: a skill's script that sends 
 that runs a program from the internet needs an OK. Its two outside facts link to their sources. When a feature, a message or a test count
 changes, update the pages in the same pull request.
 
-With every new version, search `site/` and the README for the old version number (now `0.1.7`).
+With every new version, search `site/` and the README for the old version number (now `0.1.8`).
 
 With every release, or when an audit finding is fixed, also check: the version on Home, Install, Docs and Security; the numbers
 and lists on Security, Home and Docs (the detailed reports are kept outside this repository); and the README's Security and Update
