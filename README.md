@@ -24,11 +24,10 @@ that is harmless. One wrong step can delete your work, leak a key, or follow ins
 **Costorah Personal checks every step before it runs.** Harmless steps go through, risky ones wait for your OK, and dangerous ones are
 blocked. The decision is made on your own laptop.
 
+https://github.com/user-attachments/assets/1543de7f-cb48-4fa9-9e7b-327dec190151
+
 <p align="center">
-  <a href="https://personal.costorah.com/#video"><img src="docs/readme/demo.gif" alt="A film of Costorah in about one minute: a step is allowed, asked about or blocked; an alert appears, the question is answered on the dashboard and another one on the phone; a deleted file is put back; all agents are stopped with one click." width="100%"></a>
-  <br>
-  <b><a href="https://personal.costorah.com/#video">Watch the film with sound</a></b> (one minute)<br>
-  <sub>The real app, with a made-up project.</sub>
+  <sub><b>With sound:</b> press the speaker button, GitHub starts films muted. The real app, with a made-up project. The film is also <a href="https://personal.costorah.com/#video">on the website</a>, with captions.</sub>
 </p>
 
 > [!TIP]

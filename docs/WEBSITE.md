@@ -21,7 +21,7 @@ account server (`app.costorah.com`, which runs `costorah-cloud` on a VM; see [de
 | `site/_redirects` | Short install addresses: `/install.sh` and `/install.ps1` redirect (302) to the latest GitHub release's installers |
 | `site/logo.svg` | Logo and favicon |
 | `site/img/` | Screenshots of the real dashboard (Undo, Activity) and the phone page, and the still of the film |
-| `site/video/` | The film on Home (`/#video`): one minute, with a computer-made voice (Kokoro-82M, voice `af_heart`, Apache 2.0) and music made for it, and captions in `costorah.vtt`. The real v0.1.7 dashboard and phone page with the made-up user "sam". `docs/readme/demo.gif` is the same film for the README, without sound. When the dashboard, the prices or the free month change, make both again |
+| `site/video/` | The film on Home (`/#video`): one minute, with a computer-made voice (Kokoro-82M, voice `af_heart`, Apache 2.0) and music made for it, and captions in `costorah.vtt`. The real v0.1.7 dashboard and phone page with the made-up user "sam". The README plays a copy that was uploaded on GitHub (`user-attachments/...`), because GitHub plays no other videos. When the dashboard, the prices or the free month change, make it again and upload it there again |
 | `site/fonts/` | Instrument Sans and Geist Mono, self-hosted (SIL Open Font License, `OFL.txt`) |
 
 The pages, their order in the header and the footer follow costorah.com (Home, How it works, Technology, Follow a
