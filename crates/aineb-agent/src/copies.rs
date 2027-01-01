@@ -1347,15 +1347,26 @@ mod tests {
         let names: Vec<String> = files.iter().filter(|(k, f)| k.starts_with("src/f") && f.sha.is_empty()).map(|(k, _)| k.clone()).collect();
         c.name_many(&p, &names, &mut files, Instant::now() + Duration::from_secs(60));
         assert!(names.iter().all(|k| waits(&files[k])), "second names work here");
+        // one real copy; how many more there will be before the command depends on the machine
+        let real = files.get_mut("src/f151.txt").unwrap();
+        (real.sha, real.large) = (c.keep(&p.join("src/f151.txt"), false).unwrap(), None);
         c.state.lock().unwrap().projects.insert(p.clone(), Project { files, seen: true, behind: true, ..Project::default() });
         c.before(&cwd_of(&p), "a", "node move.js", 1, |_, _| vec![]);
         fs::rename(p.join("src/f150.txt"), p.join("moved.txt")).unwrap();
-        fs::write(p.join("src/f151.txt"), "TEXT 151").unwrap();
+        for i in 151..160 {
+            fs::write(p.join(format!("src/f{i}.txt")), format!("TEXT {i}")).unwrap();
+        }
         (200..400).for_each(|i| fs::remove_file(p.join(format!("src/f{i}.txt"))).unwrap());
         let e = c.after(&cwd_of(&p), "a", "node move.js", 1, |_, _| vec![]).unwrap();
-        c.undo(e.id).unwrap();
+        let (back, not) = c.undo(e.id).unwrap();
         assert!((200..400).all(|i| text(&p.join(format!("src/f{i}.txt"))) == format!("text {i}")));
         assert_eq!((text(&p.join("src/f151.txt")), text(&p.join("src/f150.txt"))), ("text 151".into(), "text 150".into()));
+        // written into while it had only a second name: then it does not come back, and that is said
+        for i in 152..160 {
+            let k = format!("src/f{i}.txt");
+            let (ok, no) = (back.contains(&k), not.iter().any(|n| n.0 == k));
+            assert_eq!((ok, no, text(&p.join(&k))), (ok, !ok, format!("{} {i}", if ok { "text" } else { "TEXT" })));
+        }
         // the first look at a project where an agent only reads
         let (_t, p, c) = project();
         let c = Arc::new(c);
