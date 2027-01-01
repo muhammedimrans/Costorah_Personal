@@ -58,7 +58,7 @@ version = "0.1.10"
 dependencies = [
  "aineb-core",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "costorah-cloud",
  "ed25519-dalek",
  "landlock",
@@ -83,7 +83,7 @@ name = "aineb-core"
 version = "0.1.10"
 dependencies = [
  "aes-gcm",
- "base64 0.22.1",
+ "base64 0.23.1",
  "ed25519-dalek",
  "hmac",
  "hpke",
@@ -416,7 +416,7 @@ version = "0.1.10"
 dependencies = [
  "aineb-core",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "costorah-cloud",
  "ed25519-dalek",
  "hmac",
