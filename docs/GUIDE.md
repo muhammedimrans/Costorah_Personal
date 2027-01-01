@@ -293,10 +293,10 @@ From both lists a file comes back only where none stands now: a new file with th
 (`node_modules`, `target`, `dist`). Because no copy of your keys is kept, Costorah asks before a command deletes or replaces a file
 with keys in it.
 
-**Projects with thousands of files.** Copies may hold up a command for about 2.5 seconds. When that is not enough, for example with a virus
-scanner that looks at each copy, the remaining small files get a second name on the disk first, which survives a delete, and real copies
-in the background. The copying starts as soon as an agent uses a tool in the project. It is
-done after some seconds; what a program deletes or changes before that may have no copy, and the log says so.
+**Projects with thousands of files.** Copies may hold up a command for about 2.5 seconds. When that is not enough, small files get a second name
+on the disk, which survives a delete, and real copies in the background. On Windows, where the virus scanner looks into every file that is read,
+all small files get the second name first. The copying starts as soon as an agent uses a tool in the project and is done after some seconds, in a
+large project on Windows after a minute. What a program writes into a file itself before that may have no copy, and the log says so.
 
 **Large files** (20 MB to 2 GB) get no full copy at once, which would take too long. Costorah gives them a second name on the disk, so a
 deleted or replaced video comes back. A program that writes into the file itself changes both names. So a file up to 128 MB that nobody
@@ -376,6 +376,55 @@ Where Claude Code can't ask (a typed skill, a command that runs while the skill 
 
 **This finds known tricks, not every bad skill.** In our tests with bad skills it had never seen, it noticed about half. Nothing noticed is no proof that
 a skill is safe, so install skills only from people you trust. What a skill makes the agent do is still checked step by step.
+
+## Mods in Claude Code
+
+A mod is a small program that runs inside Claude Code itself. What a mod starts or writes does not go through the hooks, so Costorah cannot
+check it. Claude Code can also write mods for itself, and loads those without asking when it runs in auto mode. So:
+
+- Costorah asks you before an agent writes a mod or installs something that brings one.
+- The page **Skills** on the dashboard lists the mods that are there and what their code can do: start programs, write files, use the network. Press
+  **I know this** for the ones you want. You are told when a new one turns up.
+
+```bash
+aineb-agent mods                # the mods on this laptop, and what each can do
+aineb-agent mods know NAME      # you know it (and `forget` takes that back)
+aineb-agent managed-hooks enable --no-mods   # Claude Code loads no mods at all, except those an administrator set (asks for your password)
+```
+
+The last one is the strongest protection: if you use no mods, switch them off. It applies to everyone who uses this computer. Windows: run it in a
+PowerShell opened with "Run as administrator". `--mods` allows them again. `aineb-agent setup` offers this together with the hooks that no
+project can switch off.
+
+## New packages
+
+Agents install packages on their own. Harmful versions of known packages are often found and taken down within days, so it helps not to be among the
+first to install them. npm (11.10 or later), pnpm (10.16), Yarn (4.10) and Bun (1.3) can leave out versions that are too new. Costorah
+switches that on for you:
+
+```bash
+aineb-agent packages            # what each of them does now
+aineb-agent packages wait       # leave out versions younger than 3 days
+aineb-agent packages wait 7     # or another number of days
+aineb-agent packages wait off   # back to their own defaults (asks you to type a number)
+```
+
+The same is on the dashboard, page **This laptop**, and `aineb-agent setup` offers it. It is their own setting for your account, so it also counts when you
+install something yourself. For an urgent fix that is newer: `npm install NAME --min-release-age=0`. An agent that wants to do that, or to
+shorten the time, needs your OK.
+
+**pip and uv** can wait too: `aineb-agent packages wait --python` (pip 26.1, uv 0.9.17 or later). That is not done by itself, because it can get in your
+way: a virtual environment that holds pip 26.0 then refuses to install, and so does a company's own package index that does not tell when a file was
+uploaded. Costorah leaves it off when it sees one of these in your settings. For uv it counts for `uv pip install`, not for `uv add`, `uv tool` and
+`uvx`: there the time would be written into the lock file of every project.
+
+## Times without protection
+
+When Costorah's service does not run, the hooks still ask you or refuse, but your rules and the record are missing. Costorah notes such times and shows
+them on the page **This laptop**, in `aineb-agent stats` and in the signed record: from when to when, and how many steps of which agent
+were answered without the service. Times when the computer was off and short restarts are left out.
+
+Not seen: steps of an agent that has no hooks, and a service that was stopped just before the computer was shut down.
 
 ## Programs that wait for commands
 

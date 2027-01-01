@@ -513,6 +513,9 @@ pub fn config_write_verdict(path: &str) -> Option<(Verdict, &'static str)> {
     if r.own_program.is_match(path) || is_own_program(path) {
         return Some((Verdict::Deny, "replaces or removes Costorah's own program"));
     }
+    if let Some(why) = crate::mods::written(path) {
+        return Some((Verdict::Ask, why));
+    }
     if stands_before_another(path) {
         return Some((Verdict::Ask, "puts another program in the place of one you use (your shell finds this one first)"));
     }
@@ -731,7 +734,7 @@ pub fn shell_words(cmd: &str) -> Vec<Vec<String>> {
 fn own_cli_reads(args: &[&str]) -> bool {
     match args {
         [] | ["--help" | "-h" | "help" | "--version"] | [_, "--help" | "-h"] | ["status"] | ["version"] | ["doctor"] | ["check", ..] | ["stats", ..] | ["log"] | ["log", _] => true,
-        ["egress"] | ["egress", "list"] | ["rules"] | ["rules", "list" | "path" | "help"] | ["mcp", "pins"] | ["canary", "list"] | ["history"] | ["history", "list"] | ["skills"] | ["skills", "list"] | ["skills", "check", ..] => true,
+        ["egress"] | ["egress", "list"] | ["rules"] | ["rules", "list" | "path" | "help"] | ["mcp", "pins"] | ["canary", "list"] | ["history"] | ["history", "list"] | ["mods"] | ["packages"] | ["skills"] | ["skills", "list"] | ["skills", "check", ..] => true,
         ["audit", "verify", ..] | ["approvers"] | ["approvers", "list"] | ["cloud", "status"] | ["hardlock", "status"] | ["managed-hooks"] | ["managed-hooks", "status"] | ["ext", "status"] => true,
         ["update", "--check"] | ["run", ..] => true,
         _ => false,
@@ -740,7 +743,7 @@ fn own_cli_reads(args: &[&str]) -> bool {
 
 const OWN_COMMANDS: &[&str] = &[
     "setup", "rules", "serve", "install", "uninstall", "service", "kill", "resume", "log", "mcp", "egress", "ext", "hardlock", "canary",
-    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "feedback", "hook", "history", "trust", "skills",
+    "managed-hooks", "dashboard", "login", "logout", "cloud", "approvers", "update", "false-alarm", "feedback", "hook", "history", "trust", "skills", "mods", "packages",
 ];
 
 /// Does this command use Costorah's own command line for more than looking?
@@ -1044,6 +1047,9 @@ pub fn as_the_shell_reads(tool: &str, input: &Value) -> Vec<String> {
             out.push(t);
         }
     }
+    // `autossh`, `plink`: SSH under another name
+    let more: Vec<String> = std::iter::once(&cmd).chain(&out).filter_map(|t| crate::likessh::as_ssh(t)).collect();
+    out.extend(more);
     out
 }
 
@@ -2541,6 +2547,12 @@ pub(crate) fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, d
     if start_file(&clear.commands) || into() {
         a.raise(Verdict::Ask, "may change a file that runs by itself later (shell start-up, autostart), or an agent's settings");
     }
+    if let Some(why) = crate::packages::shortened(cmd, None).filter(|_| !talk).or_else(|| crate::packages::taken_out(cmd, cwd)) {
+        a.raise(Verdict::Ask, why);
+    }
+    if let Some(why) = crate::mods::by_command(cmd).filter(|_| !talk) {
+        a.raise(Verdict::Ask, why);
+    }
     if clear.hidden {
         a.effect_at_least(Effect::WriteIrreversible);
         a.raise(Verdict::Ask, "hands a shell text that is put together while it runs, so nobody can see beforehand what it does");
@@ -2847,9 +2859,16 @@ fn judge(tool: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
         return assess_shell(&s(&sh, "command"), p, cwd, cfg!(windows), 0);
     }
     match tool {
-        "PowerShell" => assess_shell(&s(input, "command"), p, cwd, true, 0),
+        "PowerShell" | "Bash" | "BashOutput" => {
+            let cmd = s(input, "command");
+            let mut a = assess_shell(&cmd, p, cwd, tool == "PowerShell" || cfg!(windows), 0);
+            if let Some(why) = crate::mods::brought(&cmd, cwd) {
+                a.raise(Verdict::Ask, why);
+            }
+            a
+        }
         // on Windows, Codex, Cursor, Gemini CLI and OpenCode run "Bash" commands with PowerShell or cmd.exe
-        "Bash" | "BashOutput" => assess_shell(&s(input, "command"), p, cwd, cfg!(windows), 0),
+
         "Read" | "NotebookRead" => {
             let path = file_path(input, "file_path");
             let mut a = Assessment::new(Effect::Read, path.clone());
@@ -2869,7 +2888,15 @@ fn judge(tool: &str, input: &Value, p: &Protected, cwd: &str) -> Assessment {
             let path = if input.get("notebook_path").is_some() { file_path(input, "notebook_path") } else { file_path(input, "file_path") };
             let mut a = Assessment::new(Effect::WriteReversible, path.clone());
             path_checks(&mut a, &path, true, p, cwd);
-            if let Some(why) = crate::written::read(&path, &crate::written::text_of(input)) {
+            let text = crate::written::text_of(input);
+            let old = s(input, "old_string");
+            if let Some(why) = if tool == "Write" { crate::packages::replaced(&std::path::Path::new(cwd).join(s(input, "file_path")), &text) } else { crate::packages::edited(&path, &old, &text) } {
+                a.raise(Verdict::Ask, why);
+            }
+            if let Some(why) = crate::mods::declared(&path, &text) {
+                a.raise(Verdict::Ask, why);
+            }
+            if let Some(why) = crate::written::read(&path, &text) {
                 a.raise(Verdict::Ask, why);
             }
             // a notebook cell with `!command` lines, or a shell cell

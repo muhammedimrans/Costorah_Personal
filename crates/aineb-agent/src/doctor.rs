@@ -59,6 +59,8 @@ pub struct Ctx {
     pub hard_lock: Result<String, String>,
     /// Costorah's hooks in Claude Code's managed settings, which a project cannot switch off
     pub managed_hooks: crate::managed::State,
+    /// Claude Code's mods that the person does not know yet
+    pub mods: Vec<String>,
 }
 
 /// Undo `shell_quote` from install.rs: a bare path, or one in single quotes with '\'' for a quote.
@@ -336,6 +338,13 @@ pub fn checks(c: &Ctx) -> Vec<Check> {
     if crate::guard::has_claude_hooks(&settings) && !crate::install::has_skill_hooks(&settings) {
         out.push(warn("Claude Code: skills that you type yourself (/name) are not checked, only those the agent picks", "update Claude Code to 2.1.332 or later, then: aineb-agent install claude-code"));
     }
+    if !c.mods.is_empty() {
+        let n: Vec<&str> = c.mods.iter().take(3).map(String::as_str).collect();
+        out.push(warn(
+            format!("Claude Code: {} mod(s) you have not looked at ({}{}). A mod runs inside Claude Code, where Costorah cannot check it", c.mods.len(), n.join(", "), if c.mods.len() > 3 { ", ..." } else { "" }),
+            "aineb-agent mods (what they can do); to have Claude Code refuse mods: aineb-agent managed-hooks enable --no-mods",
+        ));
+    }
     if claude_dir || c.managed_hooks != crate::managed::State::Missing {
         use crate::managed::State;
         let what = format!("Claude Code: {}", crate::managed::describe(&c.managed_hooks));
@@ -425,6 +434,7 @@ pub(crate) mod tests {
             managed_by: None,
             hard_lock: Ok("test".into()),
             managed_hooks: crate::managed::State::Good,
+            mods: vec![],
         }
     }
     pub(crate) fn ctx_with(home: &Path, status: Result<Value, String>) -> Ctx {

@@ -348,6 +348,7 @@ fn run_cursor(event: &str, input: &[u8]) {
         Ok((c, _)) => Err(format!("HTTP {c}")),
         Err(e) => Err(e),
     };
+    let served = answer.is_ok();
     let (d, r) = match answer {
         Ok(x) => (x["decision"].as_str().unwrap_or("ask").to_string(), x["reason"].as_str().unwrap_or("").to_string()),
         Err(e) => match (refused_anyway(&norm), cfg.fail_mode) {
@@ -356,6 +357,10 @@ fn run_cursor(event: &str, input: &[u8]) {
             (None, FailMode::Ask) => ("ask".into(), format!("Costorah is not running ({e}), so this needs your OK")),
         },
     };
+    if !served {
+        // Cursor gets a refusal for a question too
+        crate::gaps::alone(&state::state_dir(), "cursor", true);
+    }
     println!("{}", cursor_output(&d, &r));
     // Cursor hands over what the file says before the agent reads it, and nothing afterwards: planted instructions and
     // keys in it count from here on
@@ -471,6 +476,7 @@ pub fn run(agent: &str, event: &str) {
         }
         return;
     }
+    let served = matches!(&result, Ok((200, b)) if serde_json::from_slice::<Value>(b).is_ok());
     let out = match result {
         Ok((200, body)) => match serde_json::from_slice::<Value>(&body) {
             Ok(v) => claude_output(v["decision"].as_str().unwrap_or("ask"), v["reason"].as_str().unwrap_or("")),
@@ -479,6 +485,9 @@ pub fn run(agent: &str, event: &str) {
         Ok((code, _)) => unreachable_answer(&cfg, &input, &format!("HTTP {code}")),
         Err(e) => unreachable_answer(&cfg, &input, &e),
     };
+    if !served {
+        crate::gaps::alone(&state::state_dir(), agent, out.as_ref().is_some_and(|v| v["hookSpecificOutput"]["permissionDecision"] == "deny"));
+    }
     if let Some(v) = out {
         let message = read_message(&input).unwrap_or(Value::Null);
         if message["hook_event_name"] == "PreSkillShellCommand" {

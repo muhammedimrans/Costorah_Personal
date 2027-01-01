@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "aineb-agent managed-hooks            print Costorah's hooks for Claude Code's managed settings
 aineb-agent managed-hooks enable     save them there: no project can switch them off (asks for administrator rights)
+aineb-agent managed-hooks enable --no-mods   the same, and Claude Code loads no mods but an administrator's (`--mods` allows them again)
 aineb-agent managed-hooks disable    remove them again (do this before you delete Costorah)
 aineb-agent managed-hooks status     are they in place?";
 
@@ -33,7 +34,22 @@ pub fn path() -> PathBuf {
 
 /// What the file holds for this copy of Costorah.
 pub fn text(exe: &str) -> String {
-    serde_json::to_string_pretty(&crate::install::with_hooks_for(serde_json::json!({}), exe, cfg!(windows), false)).unwrap() + "\n"
+    text_with(exe, false)
+}
+
+/// `no_mods`: Claude Code's own guard then refuses every mod that no administrator installed.
+/// https://code.claude.com/docs/en/plugins/mods/admin#stop-user-installed-mods-from-loading
+pub fn text_with(exe: &str, no_mods: bool) -> String {
+    let mut v = crate::install::with_hooks_for(serde_json::json!({}), exe, cfg!(windows), false);
+    if no_mods {
+        v["pluginConfigs"] = serde_json::json!({ "cc-plugin-sec-default@builtin": { "options": { "allowManagedModsOnly": true } } });
+    }
+    serde_json::to_string_pretty(&v).unwrap() + "\n"
+}
+
+/// Does our file tell Claude Code to refuse mods?
+pub fn no_mods() -> bool {
+    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_some_and(|v| v["pluginConfigs"]["cc-plugin-sec-default@builtin"]["options"]["allowManagedModsOnly"] == true)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +68,7 @@ pub fn state_at(p: &Path, exe: &str) -> State {
     match std::fs::read_to_string(p) {
         Err(_) if !p.exists() => State::Missing,
         Err(_) => State::Different,
-        Ok(t) if t != text(exe) => State::Different,
+        Ok(t) if t != text(exe) && t != text_with(exe, true) => State::Different,
         #[cfg(unix)]
         Ok(_) if !crate::apparmor::root_only(p) => State::Writable,
         Ok(_) => State::Good,
@@ -72,6 +88,11 @@ pub fn enable_commands(from: &Path, to: &Path, macos: bool, sudo: bool) -> Vec<V
         vec![vec!["install", "-d", "-m", "0755", "-o", "root", "-g", group, &dir], vec!["install", "-m", "0644", "-o", "root", "-g", group, &from, &to]],
         sudo,
     )
+}
+
+#[cfg(unix)]
+fn folder_of(p: &Path) -> &Path {
+    p.parent().unwrap_or(Path::new("/"))
 }
 
 /// What saving the hooks takes from the person at this terminal.
@@ -97,25 +118,38 @@ pub const TAKES: &str = if cfg!(windows) { "in a terminal opened with \"Run as a
 
 const NEEDS_ADMIN: &str = "this needs an administrator: open a terminal with \"Run as administrator\" and run `aineb-agent managed-hooks";
 
-pub fn enable(exe: &str, out: &mut dyn Write) -> Result<(), String> {
+/// `mods`: refuse them (`Some(false)`), allow them (`Some(true)`), or leave that as it is.
+pub fn enable(exe: &str, mods: Option<bool>, out: &mut dyn Write) -> Result<(), String> {
     let p = path();
-    if state(exe) == State::Good {
+    let refuse = mods.map_or_else(no_mods, |m| !m);
+    if state(exe) == State::Good && refuse == no_mods() {
         let _ = writeln!(out, "Already in place: {}.", p.display());
         return Ok(());
     }
-    let want = text(exe);
+    let want = text_with(exe, refuse);
     if cfg!(windows) {
         let dir = folder();
         std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&p, &want)).map_err(|e| format!("{}: {e}; {NEEDS_ADMIN} enable`", p.display()))?;
+    } else if crate::apparmor::is_root() {
+        // (with `sudo`, the state folder may be one that is not there, or the person's own, where root must leave nothing)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            let say = |e: std::io::Error| format!("{}: {e}", p.display());
+            std::fs::DirBuilder::new().recursive(true).mode(0o755).create(folder_of(&p)).map_err(say)?;
+            let tmp = p.with_extension("new");
+            crate::state::write_private(&tmp, want.as_bytes()).and_then(|()| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))).and_then(|()| std::fs::rename(&tmp, &p)).map_err(say)?;
+            let _ = writeln!(out, "Saved: {}", p.display());
+        }
     } else {
-        let root = crate::apparmor::is_root();
-        if !root && !crate::setup::on_path("sudo") {
+        if !crate::setup::on_path("sudo") {
             return Err(format!("this needs root once, and sudo is not installed: run it as root: {exe} managed-hooks enable"));
         }
         // in the state folder, which is private: nobody else can put another file there first
-        let tmp = crate::state::state_dir().join(format!("managed-hooks-{}.json", std::process::id()));
-        crate::state::write_private(&tmp, want.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        let r = crate::apparmor::run_all(&enable_commands(&tmp, &p, cfg!(target_os = "macos"), !root), out, false);
+        let dir = crate::state::state_dir();
+        let tmp = dir.join(format!("managed-hooks-{}.json", std::process::id()));
+        crate::state::ensure_dir(&dir).and_then(|()| crate::state::write_private(&tmp, want.as_bytes())).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let r = crate::apparmor::run_all(&enable_commands(&tmp, &p, cfg!(target_os = "macos"), true), out, false);
         let _ = std::fs::remove_file(&tmp);
         r?;
     }
@@ -128,11 +162,13 @@ pub fn enable(exe: &str, out: &mut dyn Write) -> Result<(), String> {
 
 /// Windows, from a terminal without administrator rights: Windows shows its own question and, after a yes there, this
 /// program saves the hooks as administrator.
-pub fn enable_elevated(exe: &str) -> Result<(), String> {
-    let script = format!("$p = Start-Process -FilePath '{}' -ArgumentList 'managed-hooks','enable' -Verb RunAs -Wait -PassThru; exit $p.ExitCode", exe.replace('\'', "''"));
+pub fn enable_elevated(exe: &str, mods: Option<bool>) -> Result<(), String> {
+    let more = mods.map_or("", |m| if m { ",'--mods'" } else { ",'--no-mods'" });
+    let script = format!("$p = Start-Process -FilePath '{}' -ArgumentList 'managed-hooks','enable'{more} -Verb RunAs -Wait -PassThru; exit $p.ExitCode", exe.replace('\'', "''"));
     let done = std::process::Command::new("powershell.exe").args(["-NoLogo", "-NoProfile", "-Command", &script]).stderr(std::process::Stdio::null()).status().map_err(|e| e.to_string())?;
     match state(exe) {
-        State::Good => Ok(()),
+        State::Good if mods.is_none_or(|m| m != no_mods()) => Ok(()),
+        State::Good => Err("the hooks are in place, but Claude Code still loads mods".into()),
         _ if !done.success() => Err("Windows' question was answered with no, or it could not be shown".into()),
         s => Err(format!("{} is not as it should be ({s:?})", path().display())),
     }
@@ -171,11 +207,14 @@ pub fn main(args: &[&str], exe: &str) -> i32 {
             print!("{}", text(exe));
             0
         }
-        ["enable"] => done(enable(exe, &mut out).map(|()| "Done. No project can switch Costorah's hooks off in Claude Code now, for anyone who uses this computer.\nBefore you delete Costorah, run `aineb-agent managed-hooks disable`: without the program, Claude Code refuses every tool call.".into())),
+        ["enable"] | ["enable", "--no-mods" | "--mods"] => done(enable(exe, args.get(1).map(|a| *a == "--mods"), &mut out).map(|()| format!("Done. No project can switch Costorah's hooks off in Claude Code now, for anyone who uses this computer.\n{}Before you delete Costorah, run `aineb-agent managed-hooks disable`: without the program, Claude Code refuses every tool call.", if no_mods() { "Claude Code also refuses every mod that you or an agent add, from its next start on. To allow them: aineb-agent managed-hooks enable --mods\n" } else { "" }))),
         ["disable"] => done(disable(&mut out).map(|was| if was { "Removed.".into() } else { "Nothing to remove: they are not installed here.".into() })),
         ["status"] => {
             let s = state(exe);
             println!("{}", describe(&s));
+            if s != State::Missing {
+                println!("{}", if no_mods() { "Claude Code refuses mods that you or an agent add." } else { "Claude Code loads mods (`aineb-agent managed-hooks enable --no-mods` refuses them)." });
+            }
             i32::from(s != State::Good)
         }
         _ => {

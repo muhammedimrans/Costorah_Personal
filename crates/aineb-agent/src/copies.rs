@@ -170,6 +170,10 @@ pub struct Copies {
     gone: Mutex<Option<(Seen, Vec<Gone>)>>,
     /// the background is copying
     busy: std::sync::atomic::AtomicBool,
+    /// Windows: its virus scanner looks into each file that is read for the first time, which allows about 500 files a second. A
+    /// second name needs no reading (7000 and more a second, measured on Windows 11). So every small file gets one first, and
+    /// then real copies for the time that is left and in the background.
+    names_first: bool,
 }
 
 /// A small file that has only a second name so far.
@@ -257,7 +261,7 @@ pub fn root_of(cwd: &str) -> Option<PathBuf> {
 impl Copies {
     pub fn open(state_dir: &Path, most_mb: u64) -> Copies {
         let dir = state_dir.join("copies");
-        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()), held: std::sync::atomic::AtomicU64::new(0), links: Mutex::new(HashSet::new()), wrote: Default::default(), gone: Mutex::new(None), busy: Default::default() };
+        let c = Copies { dir, most: most_mb.saturating_mul(1024 * 1024), state: Mutex::new(State::default()), held: std::sync::atomic::AtomicU64::new(0), links: Mutex::new(HashSet::new()), wrote: Default::default(), gone: Mutex::new(None), busy: Default::default(), names_first: cfg!(windows) };
         if c.on() {
             c.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next = c.records().iter().map(|r| r.id + 1).max().unwrap_or(1).max(1);
             c.tidy(&HashSet::new());
@@ -417,6 +421,11 @@ impl Copies {
         }
         let sha = aineb_core::canary::hex(&Sha256::digest(key.as_bytes()));
         let to = self.object(&sha);
+        // (thousands of small files: as few questions to the disk as possible)
+        if m.len() <= LITTLE && Instant::now() >= until && (fs::hard_link(from, &to).is_ok() || !to.parent()?.is_dir() && crate::state::ensure_dir(to.parent()?).and_then(|()| fs::hard_link(from, &to)).is_ok()) {
+            self.links.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(sha.clone());
+            return Some((sha, at));
+        }
         if intact(&to, m.len(), at) {
             return Some((sha, at));
         }
@@ -466,8 +475,8 @@ impl Copies {
     fn large(&self, f: &Path, m: &fs::Metadata, c: &mut Copy, until: Instant) {
         if let Some((sha, at)) = self.keep_large(f, m, until) {
             (c.sha, c.large) = (sha, Some(at));
-            // (a new name changes one of the times)
-            if let Ok(m) = fs::symlink_metadata(f) {
+            // (a new name changes one of the times, but not on Windows)
+            if let Some(m) = cfg!(unix).then(|| fs::symlink_metadata(f).ok()).flatten() {
                 c.stamp = stamp(&m).0;
             }
         }
@@ -539,11 +548,16 @@ impl Copies {
                 files.insert(path, c);
             }
         }
+        if self.names_first {
+            self.name_many(root, &little, &mut files, until);
+        }
         let paths: Vec<PathBuf> = little.iter().map(|p| root.join(p)).collect();
+        let copying = if self.names_first { until } else { until.checked_sub(BUDGET - COPYING).unwrap_or(until) };
         let mut rest = vec![];
-        for (path, sha) in little.into_iter().zip(self.keep_many(&paths, until.checked_sub(BUDGET - COPYING).unwrap_or(until))) {
-            match (files.get_mut(&path), sha) {
-                (Some(c), Some(sha)) => c.sha = sha,
+        for (path, sha) in little.into_iter().zip(self.keep_many(&paths, copying)) {
+            match (files.get_mut(&path), sha.filter(|s| !s.is_empty())) {
+                (Some(c), Some(sha)) => (c.sha, c.large) = (sha, None),
+                (Some(c), None) if c.large.is_some() => {}
                 _ => rest.push(path),
             }
         }
@@ -1251,6 +1265,48 @@ mod tests {
     }
     fn text(p: &Path) -> String {
         fs::read_to_string(p).unwrap_or_else(|e| e.to_string())
+    }
+
+    /// As on Windows: a second name for every small file, before any is read.
+    #[test]
+    fn second_names_first_then_real_copies() {
+        let (_t, p, mut c) = project();
+        c.names_first = true;
+        let c = Arc::new(c);
+        for i in 0..700 {
+            fs::write(p.join(format!("src/f{i}.txt")), format!("text {i}")).unwrap();
+        }
+        let cwd = cwd_of(&p);
+        // no time for any real copy
+        let files = || c.state.lock().unwrap().projects.values().next().unwrap().files.values().map(|f| (f.sha.is_empty(), f.large.is_some())).collect::<Vec<_>>();
+        let names = {
+            let mut all = HashMap::from_iter((0..700).map(|i| (format!("src/f{i}.txt"), Copy::default())));
+            let list: Vec<String> = all.keys().cloned().collect();
+            crate::state::ensure_dir(&c.dir).unwrap();
+            c.name_many(&p, &list, &mut all, Instant::now() + BUDGET);
+            all.values().filter(|c| c.large.is_some()).count()
+        };
+        assert_eq!(names, 700);
+        c.before(&cwd, "codex", "x", 0, |_, _| vec![]);
+        assert!(files().iter().filter(|f| !f.0).count() >= 702);
+        fs::remove_dir_all(p.join("src")).unwrap();
+        let e = c.after(&cwd, "codex", "x", 7, |_, _| vec![]).unwrap();
+        assert_eq!((e.lost.len(), e.no_copy.len()), (702, 0));
+        assert_eq!(c.undo(e.id).unwrap().0.len(), 702);
+        assert_eq!(text(&p.join("src/f699.txt")), "text 699");
+        // real copies come in the background: then a write into the file itself can be undone as well
+        for i in 0..700 {
+            fs::write(p.join(format!("src/f{i}.txt")), format!("new {i}")).unwrap();
+        }
+        c.before(&cwd, "codex", "x", 0, |_, _| vec![]);
+        c.copy_rest(&root_of(&cwd).unwrap(), Instant::now() + BEHIND);
+        assert!(files().iter().all(|f| !f.1), "only second names left");
+        for i in 0..700 {
+            fs::write(p.join(format!("src/f{i}.txt")), "").unwrap();
+        }
+        let e = c.after(&cwd, "codex", "x", 7, |_, _| vec![]).unwrap();
+        c.undo(e.id).unwrap();
+        assert_eq!(text(&p.join("src/f5.txt")), "new 5");
     }
 
     /// On Windows a virus scanner looks at every new file. What did not fit into one look must not wait for the next command.

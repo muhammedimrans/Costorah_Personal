@@ -152,6 +152,17 @@
   .rule-list > li { align-items: center; }
   .gone-list .btns { flex-basis: auto; }
   .gone-list .txt > span:nth-child(2) { font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .gone-card { gap: 0.4rem; }
+  .gone-short > li { flex-wrap: nowrap; align-items: center; padding: 0.45rem 0; }
+  .gone-short .txt { flex-direction: row; align-items: baseline; gap: 0.9rem; }
+  .gone-short .txt > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gone-short .what { flex: 0 1 auto; max-width: 45%; } .gone-short .txt > span:nth-child(2) { flex: 0 1 auto; min-width: 0; } .gone-short .when { flex: none; margin-left: auto; }
+  .gone-short .btn { padding: 0.35rem 0.85rem; font-size: 13px; }
+  @media (max-width: 639px) { .gone-short .txt { flex-direction: column; gap: 0; } .gone-short .what, .gone-short .txt > span { max-width: 100%; } .gone-short .when { margin-left: 0; } .gone-card .card-head { flex-wrap: wrap; } }
+  .record { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 2rem; padding: 1.1rem 1.5rem; font-size: 14px; color: rgb(250 252 252 / 0.65); }
+  .record h2 { font-size: 1.25rem; font-weight: 500; letter-spacing: -0.01em; color: var(--snow); }
+  .record-n b { margin-right: 0.15rem; font-size: 1.75rem; line-height: 1.1; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--snow); }
+  .record-check code { color: var(--snow); white-space: nowrap; }
   .gone-find { display: flex; flex-direction: column; gap: 0.25rem; max-width: 24rem; font-size: 13px; }
   .rule-list .rule-tool { font-weight: 500; }
   .set { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.7rem 0; }
@@ -177,7 +188,6 @@
   }
   @media (min-width: 900px) {
     .grid-top { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); }
-    .grid-bottom { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
   }
   @media (min-width: 1100px) {
     .shell { display: flex; align-items: flex-start; }
@@ -279,15 +289,6 @@
         <div class="wait-btns"><button type="button" class="btn btn-go" data-update-install>Update now</button><a class="btn btn-plain" data-update-notes target="_blank" rel="noopener noreferrer" href="#">What is new</a><button type="button" class="btn btn-plain" data-update-later>Later</button></div>
       </section>
 
-      <section id="gone" class="panel card" hidden>
-        <div class="card-head">
-          <div><h2>Deleted files</h2><p class="quiet" data-gone-ask>Do you want them back?</p></div>
-          <a class="btn btn-plain" href="#/undo">See all</a>
-        </div>
-        <ul class="acts-list rule-list gone-list" data-gone-short></ul>
-        <div class="wait-btns"><button type="button" class="btn btn-go" data-gone-yes></button><button type="button" class="btn btn-plain" data-gone-hide></button></div>
-      </section>
-
       <section id="intro" class="panel card" hidden>
         <div class="card-head">
           <div><h2>Get started</h2><p class="quiet">Protection is already on. Three things to know.</p></div>
@@ -338,22 +339,27 @@
         </section>
       </div>
 
-      <div class="grid grid-bottom">
-        <section class="panel card">
-          <div class="card-head">
-            <div><h2>Recent activity</h2><p class="quiet">The newest steps first</p></div>
-            <a class="btn btn-plain" href="#/activity">See all</a>
-          </div>
-          <ul class="acts-list" data-recent></ul>
-        </section>
-        <section class="panel-dark card">
-          <div class="card-head">
-            <div><h2>Signed record</h2><p class="on-dark">Every decision, chained and signed on this laptop</p></div>
-          </div>
-          <div class="big-row"><span class="big" data-audit>0</span><span class="on-dark">records</span></div>
-          <div class="push-down"><p class="on-dark">Check that nothing was changed with <code>aineb-agent audit verify</code>.</p><p class="on-dark">Spent by agents today: <span data-spend>0.00</span> USD.</p></div>
-        </section>
-      </div>
+      <section class="panel-dark record">
+        <div><h2>Signed record</h2><p>Every decision, signed on this laptop</p></div>
+        <p class="record-n"><b data-audit>0</b> records</p>
+        <p class="record-check">Check that nothing was changed: <br><code>aineb-agent audit verify</code></p>
+      </section>
+
+      <section id="gone" class="panel card gone-card" hidden>
+        <div class="card-head">
+          <div><h2 data-gone-title>Deleted files</h2><p class="quiet">You can put them back</p></div>
+          <div class="wait-btns"><a class="btn btn-plain" href="#/undo" data-gone-see>See all</a><button type="button" class="btn btn-plain" data-gone-hide title="Only from this page. They stay under Undo, and newly deleted files show up here again.">Hide</button></div>
+        </div>
+        <ul class="acts-list gone-list gone-short" data-gone-short></ul>
+      </section>
+
+      <section class="panel card">
+        <div class="card-head">
+          <div><h2>Recent activity</h2><p class="quiet">The newest steps first</p></div>
+          <a class="btn btn-plain" href="#/activity">See all</a>
+        </div>
+        <ul class="acts-list" data-recent></ul>
+      </section>
     </section>
 
     <!-- ======================================================== activity -->
@@ -478,7 +484,7 @@
     <section class="view" data-view="skills" hidden>
       <div class="title">
         <h1>Skills</h1>
-        <p>A skill is a folder of instructions and scripts that your agents follow. Costorah reads the skills on this laptop and shows those that hold something a skill does not need.</p>
+        <p data-skills-intro>A skill is a folder of instructions and scripts that your agents follow. Costorah reads the skills on this laptop and shows those that hold something a skill does not need.</p>
       </div>
       <section class="panel card">
         <div class="card-head"><div><h2>Look at these</h2><p class="quiet" data-skills-count></p></div></div>
@@ -487,6 +493,11 @@
       <section class="panel card" data-skills-said-card hidden>
         <div class="card-head"><div><h2>Decided by you</h2><p class="quiet">Costorah asks again only when something new turns up in a skill you trust</p></div></div>
         <ul class="acts-list rule-list" data-skills-said></ul>
+      </section>
+      <section class="panel card" data-mods-card hidden>
+        <div class="card-head"><div><h2>Mods in Claude Code</h2><p class="quiet">A mod is code that runs inside Claude Code without a sandbox, where Costorah cannot check it</p></div></div>
+        <ul class="acts-list rule-list" data-mods></ul>
+        <p class="hint" data-mods-lock></p>
       </section>
       <p class="hint">Costorah looks for known tricks and can miss new ones. Nothing noticed does not mean that a skill is safe, so install skills only from people you trust. What a skill makes your agent do is still checked step by step. The same from the terminal: <code>aineb-agent skills</code>. Before you install one: <code>aineb-agent skills check FOLDER</code>.</p>
     </section>
@@ -501,6 +512,7 @@
         <section class="panel card">
           <div class="card-head"><div><h2>Set up here</h2></div></div>
           <dl class="facts" data-facts></dl>
+          <p class="hint">Spent by agents today: <span data-spend>0.00</span> USD.</p>
         </section>
         <section class="panel card">
           <div class="card-head"><div><h2>Passkeys that approve here</h2><p class="quiet">A passkey added on the web counts on this laptop only after you confirm it here</p></div></div>
@@ -514,6 +526,18 @@
           <p class="callout" data-recovery-alert hidden></p>
           <div class="dl-row"><a class="btn btn-go" data-recovery-link href="#" target="_blank" rel="noopener noreferrer" hidden><span>Manage recovery codes</span></a></div>
           <p class="hint">Codes are made only on the web, after you sign in with your passkey. This laptop never sees them; it only shows how many are left.</p>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>New packages</h2><p class="quiet">Harmful versions are often taken down within days</p></div></div>
+          <p>npm, pnpm, Yarn and Bun can leave out versions that were published only days ago. You are asked when an agent wants to shorten this.</p>
+          <dl class="facts" data-packages></dl>
+          <div class="dl-row"><button class="btn btn-go" type="button" data-packages-wait hidden><span>Wait 3 days</span></button><button class="btn btn-plain" type="button" data-packages-off hidden><span>Back to their own defaults</span></button></div>
+          <p class="hint" data-packages-said>Another number: <code>aineb-agent packages wait 7</code>. With pip and uv, which can get in your way: <code>aineb-agent packages wait --python</code>.</p>
+        </section>
+        <section class="panel card">
+          <div class="card-head"><div><h2>Times without protection</h2><p class="quiet">When Costorah's service did not answer</p></div></div>
+          <ul class="acts-list rule-list" data-gaps></ul>
+          <p class="hint">The hooks still asked you or refused in these times, but your rules and the record were missing. A time when this computer was off is not shown.</p>
         </section>
         <section class="panel card">
           <div class="card-head"><div><h2>From the terminal</h2><p class="quiet">Handy over SSH</p></div></div>
@@ -628,7 +652,8 @@
     each('[data-view]', function (s) { s.hidden = s.getAttribute('data-view') !== v; });
     each('[data-nav]', function (a) { if (a.getAttribute('data-nav') === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   }
-  window.addEventListener('hashchange', function () { show(); refresh(); });
+  var packagesAsked = false;
+  window.addEventListener('hashchange', function () { packagesAsked = false; show(); refresh(); });
   show();
 
   // ---- settings, and the notice of a new version
@@ -774,6 +799,8 @@
     'files:surprise': ['Did more than it seemed', 'chip chip-orange'], 'files:gone': ['Files removed', 'chip'], 'files:undone': ['Put back', 'chip chip-lime'],
     'skill:look': ['Look at this skill', 'chip chip-orange'], 'skill:held': ['Skill held back', 'chip chip-orange'], 'skill:refused': ['Skill blocked', 'chip chip-red'],
     'skill:trusted': ['Skill you trust', 'chip'], 'skill:trust': ['Skill trusted', 'chip chip-lime'], 'skill:block': ['Skill blocked by you', 'chip'], 'skill:forget': ['Skill undecided again', 'chip'],
+    'service:absent': ['Service did not answer', 'chip chip-orange'], 'packages:wait': ['Waiting time for packages', 'chip'],
+    'mod:look': ['Look at this mod', 'chip chip-orange'], 'mod:know': ['Mod you know', 'chip chip-lime'], 'mod:forget': ['Mod undecided again', 'chip'],
     'history.mode:ok': ['Setting changed', 'chip'], 'settings:ok': ['Setting changed', 'chip'],
     'update:available': ['New version', 'chip chip-orange'], 'update:installed': ['Updated', 'chip chip-lime'], 'history.trust:ok': ['Looked at', 'chip chip-lime'],
     // approver passkeys (PR 36): a new one waiting for the person, and changes to which ones approve here
@@ -873,7 +900,7 @@
       setText('[data-prot-word]', killed ? 'Stopped' : 'On');
       setText('[data-prot-big]', killed ? 'All agents stopped' : on.length ? 'Guarding ' + on.length + (on.length === 1 ? ' thing' : ' things') : 'Nothing connected');
       setText('[data-prot-sub]', on.join(' · ') || 'run aineb-agent setup');
-      setText('[data-audit]', s.audit_records);
+      setText('[data-audit]', s.audit_records.toLocaleString('en-US'));
       setText('[data-version]', 'aineb-agent ' + s.version);
       setText('[data-rules-path]', 'Saved in ' + (s.state_dir || '').replace(/\/+$/, '') + '/rules.json, which agents cannot change.');
       var web = s.cloud ? s.cloud.web_rules || 0 : 0;
@@ -895,6 +922,7 @@
       approverList(s.cloud ? s.cloud.approvers : null);
       recoveryCard(s.cloud);
       settingsPage(s);
+      gapList(s.gaps || []);
       var dl = one('[data-facts]'); dl.textContent = '';
       facts.forEach(function (f) { dl.appendChild(el('dt', f[0])); dl.appendChild(el('dd', String(f[1]))); });
     }).catch(function (e) { $('err').hidden = false; $('err').textContent = 'Costorah is not reachable: ' + e.message + '. Is the service running? Try aineb-agent doctor.'; });
@@ -913,6 +941,7 @@
     api('GET', '/v1/skills').then(skillCards).catch(function () {});
     api('GET', '/v1/undo/files').then(goneCards).catch(function () {});
     if (!one('[data-view="undo"]').hidden) api('GET', '/v1/undo').then(undoCard).catch(function () {});
+    if (!one('[data-view="laptop"]').hidden && !packagesAsked) { packagesAsked = true; api('GET', '/v1/packages').then(packageCard).catch(function () {}); }
     if (!one('[data-view="history"]').hidden) api('GET', '/v1/history/log').then(historyLog).catch(function () {});
     api('GET', '/v1/audit?n=100').then(function (rows) {
       rows.reverse();
@@ -1017,12 +1046,10 @@
     each('[data-undo-badge]', function (b) { b.hidden = !fresh; b.textContent = fresh; b.title = fresh + ' deleted file(s) you can put back'; });
     var recent = can.filter(function (f) { return f.ts > day && f.ts > goneMark('costorah-undo-hidden'); });
     $('gone').hidden = !recent.length;
-    goneList(one('[data-gone-short]'), recent.slice(0, 5), '');
-    var many = recent.length !== 1;
-    setText('[data-gone-ask]', 'Agents deleted ' + (many ? 'these' : 'this') + ' in the last day' + (recent.length > 5 ? ' (the newest 5 of ' + recent.length + ')' : '') + '. Do you want ' + (many ? 'them' : 'it') + ' back?');
-    setText('[data-gone-yes]', many ? 'Put all ' + recent.length + ' back' : 'Put it back');
-    setText('[data-gone-hide]', many ? 'Keep them deleted' : 'Keep it deleted');
-    one('[data-gone-yes]').onclick = function () { putBack(recent); };
+    // three at most, so that the overview stays an overview; all of them are under Undo
+    goneList(one('[data-gone-short]'), recent.slice(0, 3), '');
+    setText('[data-gone-title]', recent.length + ' deleted file' + (recent.length === 1 ? '' : 's') + ' in the last day');
+    setText('[data-gone-see]', recent.length > 3 ? 'See all ' + recent.length : 'See all');
     setText('[data-gone-count]', !u.on ? 'Undo is off (undo_mb is 0 in config.json)' : !missing.length ? 'No file is missing' : can.length + ' can be put back' + (missing.length > can.length ? ', ' + (missing.length - can.length) + ' cannot (no copy)' : ''));
     one('[data-gone-find]').hidden = goneAll.length < 8;
     var word = one('[data-gone-find] input').value.trim().toLowerCase();
@@ -1082,9 +1109,31 @@
   function saySkill(s, say, done) {
     api('POST', '/v1/skills', { id: s.id, say: say, seen: say === 'trust' ? s.changed : undefined }).then(function () { toast(done); refresh(); }).catch(function (e) { toast(e.message, true); refresh(); });
   }
+  function modCards(v) {
+    var l = v.mods || [], ul = one('[data-mods]');
+    one('[data-mods-card]').hidden = !l.length;
+    if (ul.querySelector('[data-sure]')) return;
+    ul.textContent = '';
+    l.slice().sort(function (a, b) { return (a.state === 'known') - (b.state === 'known'); }).forEach(function (m) {
+      var li = el('li'), txt = el('span', null, 'txt'), btns = el('div', null, 'btns');
+      txt.appendChild(el('span', m.name + (m.again ? ': changed since you looked at it' : ''), 'what'));
+      txt.appendChild(el('span', m.can.length ? 'Its code ' + m.can.join(', ') : 'Nothing special in its code'));
+      txt.appendChild(el('span', m.from + ' \u00b7 ' + m.id, 'when'));
+      li.appendChild(txt);
+      var say = function (what, done) { api('POST', '/v1/mods', { id: m.id, say: what, seen: what === 'know' ? m.hash : undefined }).then(function () { toast(done); refresh(); }).catch(function (e) { toast(e.message, true); refresh(); }); };
+      if (m.state === 'known') { btns.appendChild(el('span', 'You know it', 'chip chip-lime')); btns.appendChild(sureButton('Take back', 'Really take it back?', 'List it as one to look at again', function () { say('forget', m.name + ' is listed again.'); })); }
+      else btns.appendChild(sureButton('I know this', 'Really know it?', 'Costorah tells you when it changes', function () { say('know', 'Costorah tells you when ' + m.name + ' changes.'); }));
+      li.appendChild(btns); ul.appendChild(li);
+    });
+    var p = one('[data-mods-lock]'); p.textContent = '';
+    if (v.no_mods) p.textContent = 'Claude Code is told to refuse mods that no administrator installed.';
+    else { p.appendChild(document.createTextNode('You do not know one? Turn it off in Claude Code with /plugin and delete its folder. To have Claude Code refuse all mods you or an agent add: ')); p.appendChild(el('code', 'aineb-agent managed-hooks enable --no-mods')); }
+  }
   function skillCards(v) {
+    modCards(v);
+    var newMods = (v.mods || []).filter(function (m) { return m.state !== 'known'; }).length;
     var look = v.skills.filter(function (s) { return s.state === 'look'; }), said = v.skills.filter(function (s) { return s.state !== 'look'; });
-    each('[data-skills-badge]', function (b) { b.hidden = !look.length; b.textContent = look.length; b.title = look.length + ' skill(s) to look at'; });
+    each('[data-skills-badge]', function (b) { b.hidden = !(look.length + newMods); b.textContent = look.length + newMods; b.title = look.length + ' skill(s) and ' + newMods + ' mod(s) to look at'; });
     var a = one('[data-skills]'), d = one('[data-skills-said]');
     if (a.querySelector('[data-sure]') || d.querySelector('[data-sure]')) return; // not while a button waits for its second click
     setText('[data-skills-count]', v.read ? v.read + (v.read === 1 ? ' skill read' : ' skills read') : 'Costorah reads your skills shortly after it starts');
@@ -1149,6 +1198,41 @@
     if (!list.length) ul.appendChild(el('li', u.on ? 'No command deleted or changed files this week.' : 'Undo is off (undo_mb is 0 in config.json).', 'empty'));
     if (list.length > 30) ul.appendChild(el('li', 'And ' + (list.length - 30) + ' more: aineb-agent undo', 'empty'));
   }
+
+  function gapList(gaps) {
+    var list = one('[data-gaps]'); list.textContent = '';
+    if (!gaps.length) { list.appendChild(el('li', 'None noted so far.', 'empty')); return; }
+    gaps.slice(0, 5).forEach(function (g) {
+      var a = new Date(g.from * 1000), b = new Date(g.to * 1000), n = g.asked + g.refused, hm = { hour: '2-digit', minute: '2-digit' };
+      var day = a.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+      var end = a.toDateString() === b.toDateString() ? '' : b.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) + ' ';
+      var li = el('li'), pc = el('span', null, 'pillcell'), txt = el('span', null, 'txt');
+      pc.appendChild(el('span', n ? n + (n === 1 ? ' step' : ' steps') : 'No steps', n ? 'chip chip-orange' : 'chip')); li.appendChild(pc);
+      var from = a.toLocaleTimeString([], hm), to = b.toLocaleTimeString([], hm);
+      txt.appendChild(el('span', day + ', ' + from + (end || from !== to ? ' to ' + end + to : '')));
+      txt.appendChild(el('span', n ? g.agents.join(', ') + ': asked ' + g.asked + ', refused ' + g.refused + ' without the service' : 'No agent step reached the hooks', 'when'));
+      li.appendChild(txt); list.appendChild(li);
+    });
+  }
+  // asks npm, pnpm, Yarn and Bun themselves, so only when this page is opened
+  function packageCard(v) {
+    var dl = one('[data-packages]'); dl.textContent = '';
+    if (!v.tools.length) { dl.appendChild(el('dt', 'None of them was found here')); dl.appendChild(el('dd', '')); }
+    v.tools.forEach(function (t) {
+      dl.appendChild(el('dt', t.name));
+      dl.appendChild(el('dd', t.too_old ? 'too old to have this setting' : t.days ? 'waits ' + Math.round(t.days * 10) / 10 + (t.days === 1 ? ' day' : ' days') : 'installs new versions at once'));
+    });
+    var can = v.tools.filter(function (t) { return !t.too_old && !t.python; });
+    one('[data-packages-wait]').hidden = !can.some(function (t) { return t.days < v.offer; });
+    one('[data-packages-off]').hidden = !can.some(function (t) { return t.days >= v.offer; });
+  }
+  function packagesSay(days) {
+    var b = [one('[data-packages-wait]'), one('[data-packages-off]')];
+    b.forEach(function (x) { x.disabled = true; });
+    api('POST', '/v1/packages', { days: days }).then(function (r) { packageCard(r.now); toast(r.said.join('; ')); }).catch(function (e) { toast(e.message, true); }).then(function () { b.forEach(function (x) { x.disabled = false; }); });
+  }
+  one('[data-packages-wait]').onclick = function () { packagesSay(3); };
+  one('[data-packages-off]').onclick = function () { if (confirm('Let npm, pnpm, Yarn and Bun install versions that were published only just now?')) packagesSay(0); };
 
   function approverList(a) {
     var list = one('[data-approvers]'); list.textContent = '';

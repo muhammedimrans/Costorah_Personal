@@ -165,6 +165,15 @@ pub fn ensure_dir(d: &Path) -> std::io::Result<()> {
     set_mode(d, 0o700)
 }
 
+/// A private file that may be lost: written each minute, so without waiting for the disk.
+pub fn write_quick(p: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(p)?.write_all(data)
+}
+
 /// Write a private file atomically (temp file + rename), mode 0600 from the start (Windows: the folder's
 /// owner-only access list).
 pub fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -179,12 +188,32 @@ pub fn write_private(p: &Path, data: &[u8]) -> std::io::Result<()> {
     fs::rename(&tmp, p)
 }
 
-/// Give memory that a large read needed back to the system; glibc keeps it otherwise.
+/// Give memory that is free again back to the system; each system's memory manager keeps a good part of it otherwise.
 pub fn give_back_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: malloc_trim only releases free memory and may be called at any time
     unsafe {
         libc::malloc_trim(0);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: a null zone means all zones, a goal of 0 as much as possible; only free memory is released
+        unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
+        // HEAP_OPTIMIZE_RESOURCES_INFORMATION: version 1, no flags
+        let how = [1u32, 0];
+        // SAFETY: a null heap means all heaps; `how` lives through the call, and only free memory is released
+        unsafe {
+            HeapSetInformation(std::ptr::null_mut(), HeapOptimizeResources, how.as_ptr().cast(), size_of_val(&how));
+        }
     }
 }
 

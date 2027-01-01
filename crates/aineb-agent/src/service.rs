@@ -155,6 +155,8 @@ pub struct Service {
     pages: Mutex<std::collections::HashMap<[u8; 32], std::collections::HashSet<String>>>,
     /// the skills on this laptop, what is in them and what the person said about them
     pub skills: crate::skillstore::Skills,
+    /// Claude Code's mods, and which ones the person knows
+    pub mods: crate::mods::Mods,
     /// files each conversation removed one by one without a question: since when, how many
     bit_by_bit: Mutex<HashMap<[u8; 32], (u64, usize)>>,
     /// files each conversation emptied with its edit tool, in the last minutes
@@ -358,6 +360,7 @@ impl Service {
             fetched: Mutex::new(vec![]),
             pages: Mutex::new(Default::default()),
             // (a test does not read the skills of whoever runs it)
+            mods: crate::mods::Mods::open(&dir, &if cfg!(test) { dir.join("home") } else { crate::state::home() }),
             skills: crate::skillstore::Skills::open(&dir, &if cfg!(test) { dir.join("home") } else { crate::state::home() }),
             asked: Mutex::new(Default::default()),
             own: Mutex::default(),
@@ -1364,6 +1367,27 @@ impl Service {
         }
     }
 
+    /// The person knows a mod, or takes that back.
+    pub fn say_mod(&self, v: &Value) -> Result<Value, String> {
+        let (id, say) = (v["id"].as_str().ok_or("id is required")?, v["say"].as_str().ok_or("say is required: know or forget")?);
+        let name = self.mods.say(id, say, v["seen"].as_str())?;
+        self.audit_plain("person", "mod", if say == "know" { "know" } else { "forget" }, &format!("the mod {name} ({id})"));
+        Ok(json!({ "mod": name, "say": say }))
+    }
+
+    /// One look at Claude Code's mods, like `skills_round`.
+    fn mods_round(&self, quiet: bool) {
+        let news = self.mods.round(&self.skills.projects());
+        for m in &news {
+            self.audit_plain("mods", "mod", "look", &format!("{} ({}): {}", m.name, m.from, if m.can.is_empty() { "nothing special in its code".into() } else { m.can.join(", ") }));
+        }
+        if let (Some(m), false) = (news.first(), quiet) {
+            if self.live().desktop_alerts {
+                crate::alert::notify("A new mod in Claude Code".into(), format!("The mod {} runs inside Claude Code, where Costorah cannot check it. If you did not add it, see the Costorah dashboard, under Skills.", m.name));
+            }
+        }
+    }
+
     /// PostToolUse: the call ran. Record what came back: untrusted text with planted instructions taints the
     /// session; secrets in the output mark it as having seen sensitive data.
     pub fn post_tool_use(&self, agent: &str, input: &Value) -> Value {
@@ -1375,7 +1399,7 @@ impl Service {
         if let Some(c) = tool_input["command"].as_str() {
             self.pinned.ran(c, input["cwd"].as_str().unwrap_or(""));
         }
-        if let Some(c) = tool_input["command"].as_str() {
+        if let Some(c) = tool_input["command"].as_str().or_else(|| tool_input["file_path"].as_str()) {
             self.skills.ran(c);
         }
         let text = judge::response_text(input);
@@ -1596,6 +1620,7 @@ impl Service {
             "cloud": self.cloud_status(),
             "settings": self.live().to_json(),
             "update": self.update_json(),
+            "gaps": crate::gaps::read(&self.dir).into_iter().rev().take(20).collect::<Vec<_>>(),
             "guard": crate::guard::load(&self.dir).map(|e| serde_json::to_value(crate::guard::describe(&e)).unwrap_or(Value::Null)),
         })
     }
@@ -2195,7 +2220,32 @@ impl Service {
                 Err(e) => e,
             },
             ("GET", "/v1/status") => (200, self.status()),
-            ("GET", "/v1/skills") => (200, self.skills.list()),
+            ("GET", "/v1/skills") => {
+                let mut v = self.skills.list();
+                v["mods"] = self.mods.list();
+                v["no_mods"] = json!(crate::managed::no_mods());
+                (200, v)
+            }
+            ("GET", "/v1/packages") => (200, crate::packages::list()),
+            ("POST", "/v1/packages") => match body() {
+                Ok(v) => match v["days"].as_u64().filter(|d| *d <= 365) {
+                    Some(d) => {
+                        let mut said = vec![];
+                        crate::packages::wait((d > 0).then_some(d as u32), true, v["python"] == true, &mut |l| said.push(l.trim().to_string()));
+                        self.audit_plain("person", "packages", "wait", &format!("waiting time for new packages: {d} day(s)"));
+                        (200, json!({ "said": said, "now": crate::packages::list() }))
+                    }
+                    None => (400, json!({ "error": "days is required: 0 to 365" })),
+                },
+                Err(e) => e,
+            },
+            ("POST", "/v1/mods") => match body() {
+                Ok(v) => match self.say_mod(&v) {
+                    Ok(r) => (200, r),
+                    Err(e) => (400, json!({ "error": e })),
+                },
+                Err(e) => e,
+            },
             ("POST", "/v1/skills") => match body() {
                 Ok(v) => match self.say_skill(&v) {
                     Ok(r) => (200, r),
@@ -2468,6 +2518,7 @@ pub fn spawn_skills(svc: Arc<Service>) {
             if n % 60 == 0 || svc.skills.hurry() {
                 let quiet = svc.skills.first();
                 // a fault in here must not end the looks
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| svc.mods_round(quiet)));
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| svc.skills_round(quiet)));
             }
             std::thread::sleep(Duration::from_secs(10));
@@ -2579,6 +2630,16 @@ impl Drop for Done {
 }
 
 pub fn serve(svc: Arc<Service>, listener: TcpListener) {
+    let life = svc.clone();
+    std::thread::spawn(move || {
+        for n in 0u64.. {
+            let t = now();
+            if let Some(g) = crate::gaps::round(&life.dir, n == 0, t, crate::gaps::since(t)) {
+                life.audit_plain("service", "service", "absent", &format!("Costorah did not answer for {} minute(s), until {}: {}", (g.to - g.from).div_ceil(60), crate::export::iso_utc(g.to), g.words()));
+            }
+            std::thread::sleep(Duration::from_secs(crate::gaps::BEAT));
+        }
+    });
     let first = svc.clone();
     std::thread::spawn(move || {
         policy::warm_up(&first.protected);
@@ -2586,6 +2647,7 @@ pub fn serve(svc: Arc<Service>, listener: TcpListener) {
         loop {
             std::thread::sleep(Duration::from_secs(180));
             aineb_core::lazy::forget_unused();
+            crate::state::give_back_memory();
         }
     });
     let workers = Arc::new(Workers::default());

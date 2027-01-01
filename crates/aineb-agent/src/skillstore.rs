@@ -222,6 +222,12 @@ pub fn places(home: &Path, projects: &[String]) -> Vec<Place> {
         below(&home.join(d), "", agent, &mut out);
     }
     plugins(home, &mut out);
+    // plugins synced from claude.ai: synced/ACCOUNT/PLUGIN
+    let inside = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).take(500).collect::<Vec<_>>();
+    for p in inside(&home.join(".claude/plugins/synced")).iter().flat_map(|d| inside(d)) {
+        let name = std::fs::read(p.join(".claude-plugin/plugin.json")).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v["name"].as_str().map(String::from));
+        below(&p.join("skills"), &name.map(|n| format!("{n}:")).unwrap_or_default(), "Claude Code", &mut out);
+    }
     for p in projects {
         // the folder the agent works in, and those above it up to the project's own
         let root = crate::copies::root_of(p);
@@ -298,6 +304,10 @@ impl Skills {
         if let Ok(b) = serde_json::to_vec_pretty(all) {
             let _ = crate::state::write_private(&self.file, &b);
         }
+    }
+
+    pub fn projects(&self) -> Vec<String> {
+        lock(&self.projects).clone()
     }
 
     /// An agent works in this folder.
@@ -463,7 +473,7 @@ impl Skills {
     /// A command may have brought or changed skills.
     pub fn ran(&self, command: &str) {
         let c = command.to_ascii_lowercase();
-        if c.contains("skill") || c.contains("plugin") || c.contains("command") {
+        if c.contains("skill") || c.contains("plugin") || c.contains("command") || c.contains("dev-mods") || c.contains("hooks") {
             self.soon.store(true, SeqCst);
         }
     }
