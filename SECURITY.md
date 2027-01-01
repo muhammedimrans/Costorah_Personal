@@ -15,13 +15,13 @@ you like.
 ## What we fix
 
 The newest release gets security fixes. The dashboard tells you when one is out, and `aineb-agent update` installs it after checking its
-signature. (From v0.1.4 or older, [install once more](https://personal.costorah.com/install).)
+signature. (From v0.1.4 or older, [install once more](https://costorah.com/install).)
 
 ## Good to know
 
-- Please test only on your own computer and your own account, never against app.costorah.com, personal.costorah.com or
+- Please test only on your own computer and your own account, never against app.costorah.com, costorah.com or
   other people's accounts.
 - [What Costorah protects against, and what it does not](docs/THREAT_MODEL.md) lists the known limits. A way around a
   rule that is not listed there is welcome as a report.
-- The [security page](https://personal.costorah.com/security) has a summary of our own tests and the
-  [known issues](https://personal.costorah.com/security#known) in the current version.
+- The [security page](https://costorah.com/security) has a summary of our own tests and the
+  [known issues](https://costorah.com/security#known) in the current version.

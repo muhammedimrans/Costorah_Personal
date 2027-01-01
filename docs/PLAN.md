@@ -40,4 +40,4 @@ Windows, Linux or macOS.
 - Running your own account server. The app needs none, and we don't support it
 - Looking inside HTTPS traffic
 - Rating skills or tools as "safe"
-- Rules for a whole company. That is [Costorah for companies](https://costorah.com/)
+- Rules for a whole company. That is Costorah for companies, a separate product

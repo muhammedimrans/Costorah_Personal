@@ -19,7 +19,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlparse
 
 SITE = pathlib.Path(__file__).resolve().parent.parent / "site"
-ALLOWED_HOSTS = {"app.costorah.com", "costorah.com", "github.com", "x.com",
+ALLOWED_HOSTS = {"app.costorah.com", "github.com", "x.com",
                  "www.usenix.org", "arstechnica.com"}  # the sources of two facts on Home
 # pages every visitor should be able to reach from the header
 NAV_PAGES = ["/how-it-works", "/technology", "/follow-a-session", "/security", "/install", "/plans", "/docs"]

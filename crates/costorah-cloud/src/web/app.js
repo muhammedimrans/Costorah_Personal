@@ -378,7 +378,7 @@ function renderSetup() {
 // ---------- plan ----------
 
 const PLAN_NAMES = { free: "Free", pro: "Pro", power: "Power", unlimited: "Unlimited" };
-const PLANS_PAGE = "https://personal.costorah.com/plans";
+const PLANS_PAGE = "https://costorah.com/plans";
 
 async function loadBilling() {
   let b;

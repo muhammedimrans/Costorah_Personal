@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://personal.costorah.com"><img src="docs/readme/banner.svg" alt="Costorah Personal: a local guard for the AI agents on your laptop. Let your AI agents work. Keep your laptop safe." width="100%"></a>
+  <a href="https://costorah.com"><img src="docs/readme/banner.svg" alt="Costorah Personal: a local guard for the AI agents on your laptop. Let your AI agents work. Keep your laptop safe." width="100%"></a>
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <a href="#plans"><b>Plans</b></a> &nbsp;|&nbsp;
   <a href="#security-and-limits"><b>Security and limits</b></a> &nbsp;|&nbsp;
   <a href="docs/GUIDE.md"><b>Guide</b></a> &nbsp;|&nbsp;
-  <a href="https://personal.costorah.com"><b>Website</b></a>
+  <a href="https://costorah.com"><b>Website</b></a>
 </p>
 
 AI coding agents such as Claude Code, Cursor and Codex run commands, change files and open web pages on your computer. Nearly all of
@@ -27,7 +27,7 @@ blocked. The decision is made on your own laptop.
 https://github.com/user-attachments/assets/1543de7f-cb48-4fa9-9e7b-327dec190151
 
 <p align="center">
-  <sub><b>With sound:</b> press the speaker button, GitHub starts films muted. The real app, with a made-up project. The film is also <a href="https://personal.costorah.com/#video">on the website</a>, with captions.</sub>
+  <sub><b>With sound:</b> press the speaker button, GitHub starts films muted. The real app, with a made-up project. The film is also <a href="https://costorah.com/#video">on the website</a>, with captions.</sub>
 </p>
 
 > [!TIP]
@@ -41,13 +41,13 @@ One command. Nothing to compile, no administrator rights. The installer checks t
 **Linux or macOS**
 
 ```sh
-curl -fsSL https://personal.costorah.com/install.sh | sh
+curl -fsSL https://costorah.com/install.sh | sh
 ```
 
 **Windows 10 or 11, in PowerShell**
 
 ```powershell
-irm https://personal.costorah.com/install.ps1 | iex
+irm https://costorah.com/install.ps1 | iex
 ```
 
 **Homebrew**
@@ -147,7 +147,7 @@ itself.
 - **Without an account**, all protection on your laptop is free, with no end date.
 
 We take no payment yet and have no wallet address. If someone asks you to send coins for Costorah, it isn't us. More on the
-[plans page](https://personal.costorah.com/plans).
+[plans page](https://costorah.com/plans).
 
 ## Everyday commands
 
@@ -208,7 +208,7 @@ and keep production keys away from agents. What v0.1.8 does not do:
 - **It does not look inside HTTPS traffic**, and it can't check compiled programs.
 - **Nobody outside the project has reviewed it yet.** We audited it ourselves in December 2026.
 
-What we tested, what we fixed and every known issue are on the [security page](https://personal.costorah.com/security). To report a problem,
+What we tested, what we fixed and every known issue are on the [security page](https://costorah.com/security). To report a problem,
 see [SECURITY.md](SECURITY.md).
 
 ### Platforms
@@ -228,7 +228,7 @@ This is an early release. Not tested yet: OpenCode's desktop app, and Gemini CLI
 | [**Guide**](docs/GUIDE.md) | Every command, option and limit, for each agent and system |
 | [**Architecture**](docs/ARCHITECTURE.md) | How the parts fit together |
 | [**Threat model**](docs/THREAT_MODEL.md) | What Costorah defends against, and what it does not |
-| [**Follow a session**](https://personal.costorah.com/follow-a-session) | A made-up session, step by step |
+| [**Follow a session**](https://costorah.com/follow-a-session) | A made-up session, step by step |
 | [**Privacy**](docs/legal/PRIVACY.md) and [**terms**](docs/legal/TERMS.md) | Drafts for the optional account, not final yet |
 
 Costorah Personal is written in Rust. The laptop program is in [`crates/aineb-agent`](crates/aineb-agent), the decision engine in
@@ -253,5 +253,5 @@ the app for personal, non-commercial purposes. You may not copy, change or redis
   <br>
   <img src="site/logo.svg" alt="Costorah logo" width="44"><br>
   <b>Let your AI agents work. Keep your laptop safe.</b><br>
-  <sub><a href="https://personal.costorah.com">personal.costorah.com</a> &nbsp;|&nbsp; <a href="https://x.com/costorah">@costorah on X</a></sub>
+  <sub><a href="https://costorah.com">costorah.com</a> &nbsp;|&nbsp; <a href="https://x.com/costorah">@costorah on X</a></sub>
 </p>

@@ -1,7 +1,7 @@
 # Costorah Personal: the public website
 
 The website lives in [`site/`](../site): ten plain HTML pages and one stylesheet, no JavaScript, no build step, no analytics. It is
-served by Cloudflare Pages at `personal.costorah.com`; every change to `main` goes online by itself. It is separate from the
+served by Cloudflare Pages at `costorah.com`; every change to `main` goes online by itself. It is separate from the
 account server (`app.costorah.com`, which runs `costorah-cloud` on a VM; see [deploy/gcp](../deploy/gcp/README.md)).
 
 | File | What |
@@ -24,13 +24,13 @@ account server (`app.costorah.com`, which runs `costorah-cloud` on a VM; see [de
 | `site/video/` | The film on Home (`/#video`): one minute, with a computer-made voice (Kokoro-82M, voice `af_heart`, Apache 2.0) and music made for it, and captions in `costorah.vtt`. The real v0.1.7 dashboard and phone page with the made-up user "sam". The README plays a copy that was uploaded on GitHub (`user-attachments/...`), because GitHub plays no other videos. When the dashboard, the prices or the free month change, make it again and upload it there again |
 | `site/fonts/` | Instrument Sans and Geist Mono, self-hosted (SIL Open Font License, `OFL.txt`) |
 
-The pages, their order in the header and the footer follow costorah.com (Home, How it works, Technology, Follow a
+The pages, their order in the header and the footer follow the company site (Home, How it works, Technology, Follow a
 request, Deploy, Docs, Log in), with Personal's own content: "Follow a request" became "Follow a session" and "Deploy"
 became "Install". Links between pages use clean URLs (`/how-it-works`), which Pages serves from `how-it-works.html`;
 assets use paths from the site root (`/logo.svg`), so the 404 page works at any depth.
 
 The look is a plain product site: a neutral dark ground so the pictures of the real product are the brightest thing on
-the page. Only the logo and lime come from costorah.com. Keep to these:
+the page. Only the logo and lime come from the company site. Keep to these:
 
 - Ground `#121315`, panels one step lighter, thin lines between parts instead of separate floating cards.
 - Lime `#CFF26A` is for the logo, small marks and the closing band on Home. Main buttons are white.
@@ -83,18 +83,26 @@ change in a real browser.
 
 ## Custom domain and DNS
 
-1. In the Pages project: **Custom domains → Set up a custom domain →** `personal.costorah.com`.
+1. In the Pages project: **Custom domains → Set up a custom domain →** `costorah.com`.
 2. Because costorah.com's DNS is on Cloudflare, Pages adds the record itself:
-   `CNAME  personal  →  <project>.pages.dev`, proxied (orange cloud). Add the domain through Pages first; a CNAME made
+   `CNAME  costorah.com  →  <project>.pages.dev`, proxied (orange cloud). Add the domain through Pages first; a CNAME made
    by hand alone gives a 522 error until the domain is added in Pages.
 3. Wait for the domain's status to read **Active** (usually a few minutes; the certificate is issued automatically).
+
+**Keep the old address, `personal.costorah.com`, for good.** Install commands people copied, old release notes and older
+versions of the app still name it. Leave its DNS record (proxied) and its custom domain in place, and send it on with a
+Redirect Rule in Cloudflare: hostname equals `personal.costorah.com`, type Dynamic, expression
+`concat("https://costorah.com", http.request.uri.path)`, status 301, **Preserve query string** on. Leave the MX and TXT
+records of `costorah.com` alone: they are for support@costorah.com.
 
 **Keep `app.costorah.com` off this Pages project.** It must point at the account server's VM (an `A` record, see the
 deployment guide). If `app.costorah.com` was added to the Pages project's custom domains, remove it there.
 
 ## Changing names later
 
-- **The site's own hostname** is not written anywhere in `site/`, so another subdomain needs only steps 1–3 above.
+- **The site's own hostname** (`costorah.com`) is in the install commands on `site/install.html`, and in the README, the docs,
+  the install scripts, the npm package, the release workflow and the plans link of the web app. Find them with
+  `git grep -n 'costorah\.com/'`, then do steps 1–3 above and redirect the old name.
 - **The sign-up and sign-in address** (`https://app.costorah.com`) appears on every page. To change it:
   `sed -i 's#https://app.costorah.com#https://NEW-HOST#g' site/*.html`, and update `ALLOWED_HOSTS` in
   `scripts/check-site.py`.

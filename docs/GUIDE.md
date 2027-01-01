@@ -15,7 +15,7 @@ One command (nothing to compile, no administrator rights):
 
 ```sh
 # macOS or Linux
-curl -fsSL https://personal.costorah.com/install.sh | sh
+curl -fsSL https://costorah.com/install.sh | sh
 # macOS with Homebrew (then run `aineb-agent setup`)
 brew install muhammedimrans/costorah/costorah
 # anywhere with Node.js 18+
@@ -24,12 +24,12 @@ npx costorah
 
 ```powershell
 # Windows 10 or 11, in PowerShell
-irm https://personal.costorah.com/install.ps1 | iex
+irm https://costorah.com/install.ps1 | iex
 ```
 
 Each downloads the prebuilt `aineb-agent` for your computer, checks the release signature and the SHA-256, puts it in
 `~/.local/bin` (`%LOCALAPPDATA%\Programs\Costorah` on Windows), adds that folder to your PATH and starts
-`aineb-agent setup` (Homebrew puts it on the PATH itself and leaves setup to you). The personal.costorah.com addresses
+`aineb-agent setup` (Homebrew puts it on the PATH itself and leaves setup to you). The costorah.com addresses
 redirect to the latest release's `install.sh` and `install.ps1` (`site/_redirects`). To build it yourself instead, use
 Rust and run the same setup:
 
@@ -550,8 +550,8 @@ Costorah runs on Windows 10 and 11 (64-bit; Windows on ARM runs the x64 build th
 Install it in PowerShell with one command, no administrator rights needed:
 
 ```powershell
-irm https://personal.costorah.com/install.ps1 | iex
-$env:COSTORAH_SETUP_ARGS = '--yes'; irm https://personal.costorah.com/install.ps1 | iex   # take every default
+irm https://costorah.com/install.ps1 | iex
+$env:COSTORAH_SETUP_ARGS = '--yes'; irm https://costorah.com/install.ps1 | iex   # take every default
 ```
 
 `install.ps1` checks the release signature (Windows has no built-in Ed25519, so the script carries its own check,
@@ -596,14 +596,14 @@ end-to-end tests run only on Linux and macOS.
 ## Install a release
 
 ```sh
-curl -fsSL https://personal.costorah.com/install.sh | sh
-curl -fsSL https://personal.costorah.com/install.sh | sh -s -- --yes   # take every setup default without asking
+curl -fsSL https://costorah.com/install.sh | sh
+curl -fsSL https://costorah.com/install.sh | sh -s -- --yes   # take every setup default without asking
 brew install muhammedimrans/costorah/costorah                           # macOS (and Linux) with Homebrew
 npx costorah                                                            # the same through npm (Node.js 18+)
 ```
 
 ```powershell
-irm https://personal.costorah.com/install.ps1 | iex                     # Windows
+irm https://costorah.com/install.ps1 | iex                     # Windows
 ```
 
 The short addresses redirect to `https://github.com/muhammedimrans/Costorah_Personal/releases/latest/download/install.sh`

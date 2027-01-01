@@ -111,7 +111,7 @@ curl -fsSL --proto '=https' --tlsv1.2 "$REPO_URL/manifest.json" -o "$tmp/manifes
 
 case "$RELEASE_PUBKEY" in
   "")
-    [ "${COSTORAH_ALLOW_UNSIGNED:-}" = 1 ] || die "this copy of install.sh has no release key, so it cannot check the download. Use the one from https://personal.costorah.com/install.sh (for a test of your own, COSTORAH_ALLOW_UNSIGNED=1 installs without the check)"
+    [ "${COSTORAH_ALLOW_UNSIGNED:-}" = 1 ] || die "this copy of install.sh has no release key, so it cannot check the download. Use the one from https://costorah.com/install.sh (for a test of your own, COSTORAH_ALLOW_UNSIGNED=1 installs without the check)"
     say "No release key in this script; skipping the signature check because COSTORAH_ALLOW_UNSIGNED=1 (the SHA-256 is still checked)." ;;
   *)
     curl -fsSL --proto '=https' --tlsv1.2 "$REPO_URL/manifest.json.sig" -o "$tmp/manifest.json.sig" || die "could not download the manifest signature"

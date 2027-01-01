@@ -21,7 +21,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 - [x] Approve, refuse and put a file back on a real phone
 - [x] Sign-up with a code by e-mail, passkey now or later, new code, 24 hours of safety when a passkey is added or removed
 - [x] What agents want and names of deleted files are encrypted on the laptop, unreadable on the server (from v0.1.6 on)
-- [x] Prices on the [plans page](https://personal.costorah.com/plans)
+- [x] Prices on the [plans page](https://costorah.com/plans)
 - [x] Website, documents and this list say the same
 
 ## Before the beta starts
@@ -38,7 +38,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 
 ## What to send each tester
 
-1. The install command for their system from [personal.costorah.com/install](https://personal.costorah.com/install). Setup does the rest.
+1. The install command for their system from [costorah.com/install](https://costorah.com/install). Setup does the rest.
 2. Their invite link, if they want their phone: `https://app.costorah.com/?invite=CST-XXXX-XXXX-XXXX`.
 3. How to tell us: `aineb-agent false-alarm last` when a question was not needed, `aineb-agent feedback` when something is wrong.
    Issues on GitHub are public.

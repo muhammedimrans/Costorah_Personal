@@ -1,6 +1,6 @@
 # Install Costorah's agent (aineb-agent.exe) on Windows from the latest release, then start its guided setup.
 #
-#   irm https://personal.costorah.com/install.ps1 | iex
+#   irm https://costorah.com/install.ps1 | iex
 #
 # The same as install.sh on macOS and Linux: downloads the signed release manifest, checks its Ed25519 signature
 # (refusing a bad one), checks that it has not expired, downloads the prebuilt aineb-agent.exe (nothing is compiled),
@@ -133,7 +133,7 @@ function Install-Costorah {
         } elseif ($env:COSTORAH_ALLOW_UNSIGNED -eq '1') {
             Write-Host 'No release key in this script; skipping the signature check because COSTORAH_ALLOW_UNSIGNED=1 (the SHA-256 is still checked).'
         } else {
-            throw 'this copy of install.ps1 has no release key, so it cannot check the download. Use the one from https://personal.costorah.com/install.ps1 (for a test of your own, COSTORAH_ALLOW_UNSIGNED=1 installs without the check)'
+            throw 'this copy of install.ps1 has no release key, so it cannot check the download. Use the one from https://costorah.com/install.ps1 (for a test of your own, COSTORAH_ALLOW_UNSIGNED=1 installs without the check)'
         }
 
         try { $m = [Text.Encoding]::UTF8.GetString($manifest) | ConvertFrom-Json } catch { throw 'the release manifest is not valid JSON; not installing' }

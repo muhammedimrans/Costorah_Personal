@@ -9,7 +9,7 @@ to the person's phone for approval, a kill switch stops everything, and a signed
 - **Promise:** your agents can act on their own, spending money included, without wiping your files, leaking your
   keys, or being hijacked by a web page. It lowers the risk; it does not remove it.
 - **Local-first:** prompts, files, tool output and the full log never leave the laptop.
-- **Plans:** the protection is free. Paid plans will add the phone and more laptops ([plans](https://personal.costorah.com/plans)).
+- **Plans:** the protection is free. Paid plans will add the phone and more laptops ([plans](https://costorah.com/plans)).
 
 ## Overview
 
