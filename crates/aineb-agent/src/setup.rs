@@ -33,12 +33,16 @@ pub struct Opts {
     pub hardlock: Option<bool>,
     /// save the hooks in Claude Code's managed settings (needs administrator rights)
     pub managed_hooks: Option<bool>,
+    /// with the hooks above: Claude Code loads no mods
+    pub no_mods: Option<bool>,
+    /// npm, pnpm, Yarn and Bun leave out versions published only days ago
+    pub packages: Option<bool>,
     pub server: Option<String>,
 }
 
 pub const SETUP_USAGE: &str = "aineb-agent setup [--yes] [--claude-code|--no-claude-code] [--cursor|--no-cursor] [--codex|--no-codex]
                   [--gemini|--no-gemini] [--opencode|--no-opencode] [--grok|--no-grok] [--mcp|--no-mcp] [--service|--no-service] [--linger|--no-linger] [--login|--no-login] [--hardlock|--no-hardlock]
-                  [--managed-hooks|--no-managed-hooks] [--server URL]
+                  [--managed-hooks|--no-managed-hooks] [--no-mods|--mods] [--packages|--no-packages] [--server URL]
   Guided setup: connects your agents, starts the background service, optionally connects your account,
   explains what Costorah protects and where your rules live, then runs `aineb-agent doctor`.
   --yes takes every default without asking. Without a terminal it does the same.
@@ -46,7 +50,11 @@ pub const SETUP_USAGE: &str = "aineb-agent setup [--yes] [--claude-code|--no-cla
   terminal, setup skips it unless you pass --hardlock.
   --managed-hooks saves Costorah's Claude Code hooks where no project can switch them off, for everyone who uses this
   computer. It asks for your password too (Windows: run setup as administrator), so without a terminal setup skips it
-  unless you pass it.";
+  unless you pass it.
+  --no-mods, together with the managed hooks, has Claude Code load no mods (small programs inside Claude Code that Costorah
+  cannot check).
+  --packages has npm, pnpm, Yarn and Bun leave out versions published only days ago. It changes their own settings, so
+  without a terminal setup skips it unless you pass it.";
 
 pub fn parse(args: &[&str]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -78,6 +86,10 @@ pub fn parse(args: &[&str]) -> Result<Opts, String> {
             "--no-hardlock" => o.hardlock = Some(false),
             "--managed-hooks" => o.managed_hooks = Some(true),
             "--no-managed-hooks" => o.managed_hooks = Some(false),
+            "--no-mods" => o.no_mods = Some(true),
+            "--mods" => o.no_mods = Some(false),
+            "--packages" => o.packages = Some(true),
+            "--no-packages" => o.packages = Some(false),
             "--server" => {
                 let s = it.next().ok_or("--server needs an address, such as https://app.costorah.com")?;
                 o.server = Some(s.to_string());
@@ -579,9 +591,13 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
     }
 
     if connected.contains(&"Claude Code") {
-        managed_step(o, ask, crate::managed::state(&crate::exe()), crate::managed::admin());
+        let have = crate::mods::all(&state::home(), &[]).len();
+        managed_step(o, ask, crate::managed::state(&crate::exe()), crate::managed::admin(), have);
     }
     hardlock_step(o, ask, crate::apparmor::need());
+    if o.packages != Some(false) && crate::packages::open() {
+        packages_step(o, ask, &mut |say| crate::packages::wait(Some(crate::packages::DAYS), false, false, say));
+    }
 
     // 4. account
     ask.say("");
@@ -654,7 +670,7 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
 
 /// Offer to save Costorah's hooks in Claude Code's managed settings, which no project can switch off. It needs
 /// administrator rights, so without a terminal it is skipped unless --managed-hooks asked for it.
-pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: crate::managed::State, admin: crate::managed::Admin) {
+pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: crate::managed::State, admin: crate::managed::Admin, have: usize) {
     use crate::managed::Admin;
     if state == crate::managed::State::Good {
         return;
@@ -688,8 +704,18 @@ pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: 
         ask.say("  Skipped. `aineb-agent managed-hooks enable` does it later.");
         return;
     }
+    ask.say("  Mods are small programs that run inside Claude Code. Costorah cannot check what they do, and an agent can write one.");
+    ask.say(&match have {
+        0 => "  You have none now. Without mods there is one way less around Costorah.".to_string(),
+        n => format!("  You have {n} now; they would stop working (`aineb-agent mods` lists them)."),
+    });
+    // without a terminal only when a flag says so: it changes what Claude Code can do
+    let mods = match (ask.interactive, o.no_mods) {
+        (false, None) => None,
+        (_, flag) => Some(!ask.yes_no("  Have Claude Code load no mods?", have == 0, flag)),
+    };
     let _ = ask.out.flush();
-    let done = if admin == Admin::OtherTerminal { crate::managed::enable_elevated(&crate::exe()) } else { crate::managed::enable(&crate::exe(), &mut ask.out) };
+    let done = if admin == Admin::OtherTerminal { crate::managed::enable_elevated(&crate::exe(), mods) } else { crate::managed::enable(&crate::exe(), mods, &mut ask.out) };
     match done {
         Ok(()) => {
             ask.say("  Done. Before you delete Costorah, run `aineb-agent managed-hooks disable`: without the program, Claude Code");
@@ -700,6 +726,27 @@ pub fn managed_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, state: 
             ask.say("  Your normal hooks still work. Try again later with `aineb-agent managed-hooks enable`.");
         }
     }
+}
+
+/// Offer the waiting time for new package versions. It is a setting of the person's own tools, so it is never switched
+/// on without an answer.
+pub fn packages_step<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, wait: &mut dyn FnMut(&mut dyn FnMut(String))) {
+    let question = format!("  Leave out versions younger than {} days?", crate::packages::DAYS);
+    ask.say("");
+    ask.say("Also on this computer: a waiting time for new packages");
+    ask.say("  Agents install packages on their own. Harmful versions are often taken down within days, so npm, pnpm, Yarn and");
+    ask.say("  Bun can leave out what was published only just now. It is their own setting, for your account; you can still");
+    ask.say("  install an urgent fix by hand.");
+    if !ask.interactive && o.packages.is_none() {
+        ask.say(&format!("{question} no (there is no terminal here)"));
+        ask.say("  `aineb-agent packages wait` does it later.");
+        return;
+    }
+    if !ask.yes_no(&question, true, o.packages) {
+        ask.say("  Skipped. `aineb-agent packages wait` does it later.");
+        return;
+    }
+    wait(&mut |l| ask.say(&l));
 }
 
 /// Ubuntu 23.10+ only (`need` is Nothing elsewhere): offer the hard lock's AppArmor profile. It needs sudo, so without
@@ -776,13 +823,31 @@ mod tests {
     }
 
     #[test]
+    fn the_waiting_time_is_never_set_without_an_answer() {
+        let step = |interactive, input: &str, args: &[&str]| {
+            let (mut out, mut set) = (Vec::new(), 0);
+            packages_step(&parse(args).unwrap(), &mut Ask { interactive, input: std::io::Cursor::new(input.to_string()), out: &mut out }, &mut |say| {
+                set += 1;
+                say("npm: waits".into());
+            });
+            (set, String::from_utf8(out).unwrap())
+        };
+        assert_eq!(step(false, "", &[]).0, 0);
+        assert_eq!(step(false, "", &["--yes"]).0, 0);
+        assert_eq!(step(false, "", &["--packages"]).0, 1);
+        assert_eq!(step(true, "n\n", &[]).0, 0);
+        let (n, t) = step(true, "\n", &[]);
+        assert!(n == 1 && t.contains("npm: waits"), "{t}");
+    }
+
+    #[test]
     fn managed_hooks_are_offered_but_never_taken_without_a_terminal() {
         use crate::managed::State;
         assert_eq!(parse(&["--managed-hooks"]).unwrap().managed_hooks, Some(true));
         use crate::managed::Admin;
         let step = |interactive, input: &str, s, admin| {
             let mut out = Vec::new();
-            managed_step(&Opts::default(), &mut Ask { interactive, input: std::io::Cursor::new(input.to_string()), out: &mut out }, s, admin);
+            managed_step(&Opts::default(), &mut Ask { interactive, input: std::io::Cursor::new(input.to_string()), out: &mut out }, s, admin, 0);
             String::from_utf8(out).unwrap()
         };
         assert_eq!(step(true, "", State::Good, Admin::Password), "");
@@ -800,7 +865,7 @@ mod tests {
         use crate::managed::{Admin, State};
         let step = |interactive, input: &'static str| {
             let mut out = Vec::new();
-            managed_step(&Opts::default(), &mut Ask { interactive, input: std::io::Cursor::new(input), out: &mut out }, State::Missing, Admin::OtherTerminal);
+            managed_step(&Opts::default(), &mut Ask { interactive, input: std::io::Cursor::new(input), out: &mut out }, State::Missing, Admin::OtherTerminal, 0);
             String::from_utf8(out).unwrap()
         };
         let t = step(false, "");

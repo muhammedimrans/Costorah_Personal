@@ -147,7 +147,7 @@ pub fn has_skill_hooks(settings: &Value) -> bool {
 }
 
 /// `2.1.358 (Claude Code)`
-fn version_of(line: &str) -> Option<[u32; 3]> {
+pub fn version_of(line: &str) -> Option<[u32; 3]> {
     let mut n = line.split_whitespace().next()?.split(['.', '-']).map(|x| x.parse().ok());
     Some([n.next()??, n.next()??, n.next()??])
 }
@@ -167,13 +167,18 @@ fn claude_knows_skill_events() -> bool {
     k.1
 }
 
-/// The service often has a shorter PATH than the person's terminal, so the usual places are looked at as well.
 fn claude_program() -> Option<PathBuf> {
+    program("claude")
+}
+
+/// The service often has a shorter PATH than the person's terminal, so the usual places are looked at as well.
+pub fn program(name: &str) -> Option<PathBuf> {
     let home = state::home();
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    dirs.extend([home.join(".local/bin"), home.join(".claude/local"), home.join(".npm-global/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
+    dirs.extend([home.join(".local/bin"), home.join(".claude/local"), home.join(".npm-global/bin"), home.join(".bun/bin"), home.join(".local/share/pnpm"), home.join("Library/pnpm"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
     dirs.extend(std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("npm")));
-    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
+    dirs.extend(std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join("pnpm")));
+    let names: Vec<String> = if cfg!(windows) { vec![format!("{name}.exe"), format!("{name}.cmd")] } else { vec![name.into()] };
     dirs.iter().filter(|d| d.is_absolute()).flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 

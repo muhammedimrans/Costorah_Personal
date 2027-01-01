@@ -12,7 +12,8 @@ use regex::{Captures, Error, Match, Replacer};
 use regex_syntax::hir::{Hir, HirKind};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::thread::ThreadId;
 
 /// One of these has to be in the text (small letters; ASCII letters count in both cases).
 #[derive(Debug, Clone, PartialEq)]
@@ -27,8 +28,16 @@ struct Inner {
     limit: Option<usize>,
     /// each of them has to be met
     needs: Box<[Need]>,
-    re: RwLock<Option<Arc<regex::Regex>>>,
+    re: Mutex<Option<Ready>>,
     used: AtomicU32,
+}
+
+/// A compiled pattern with the search tables of one thread. The library would keep tables for each thread that ever used
+/// the pattern, and with a few agents at work those were more than half of the service's memory. So another thread gets a
+/// copy with new tables, which takes the place of this one (the compiled pattern itself is shared, not copied).
+struct Ready {
+    thread: ThreadId,
+    re: Arc<regex::Regex>,
 }
 
 /// Works like `regex::Regex` for the calls Costorah uses.
@@ -54,7 +63,7 @@ impl Regex {
     /// `limit`: the most memory for the search tables of one use.
     pub fn with_table_limit(s: &str, limit: Option<usize>) -> Result<Self, Error> {
         let hir = regex_syntax::parse(s).map_err(|e| Error::Syntax(e.to_string()))?;
-        let r = Regex(Arc::new(Inner { src: s.into(), limit, needs: needs(&hir).into(), re: RwLock::new(None), used: AtomicU32::new(0) }));
+        let r = Regex(Arc::new(Inner { src: s.into(), limit, needs: needs(&hir).into(), re: Mutex::new(None), used: AtomicU32::new(0) }));
         // a very long one, made from a command, may be too big to compile: say so now, not at the first use
         if s.len() > 2000 {
             r.compiled()?;
@@ -71,25 +80,30 @@ impl Regex {
         self.build().map(drop)
     }
 
+    fn slot(&self) -> MutexGuard<'_, Option<Ready>> {
+        self.0.re.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn build(&self) -> Result<Arc<regex::Regex>, Error> {
         let i = &*self.0;
         let now = ROUND.load(Relaxed);
         if i.used.load(Relaxed) != now {
             i.used.store(now, Relaxed);
         }
-        if let Some(r) = i.re.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            return Ok(r.clone());
-        }
-        let mut slot = i.re.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(r) = slot.as_ref() {
-            return Ok(r.clone());
+        let me = std::thread::current().id();
+        let mut slot = self.slot();
+        if let Some(r) = slot.as_mut() {
+            if r.thread != me {
+                *r = Ready { thread: me, re: Arc::new((*r.re).clone()) };
+            }
+            return Ok(r.re.clone());
         }
         let mut b = regex::RegexBuilder::new(&i.src);
         if let Some(l) = i.limit {
             b.dfa_size_limit(l);
         }
         let r = Arc::new(b.build()?);
-        *slot = Some(r.clone());
+        *slot = Some(Ready { thread: me, re: r.clone() });
         drop(slot);
         let mut all = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
         if all.len() > 2000 {
@@ -99,8 +113,8 @@ impl Regex {
         Ok(r)
     }
 
-    /// The pattern to run on `t`. The library keeps the search tables of each thread that used a pattern; those of a long
-    /// text are large, so it gets a copy with tables of its own, freed with it (the compiled pattern is shared).
+    /// The pattern to run on `t`. The search tables of a long text are large, so it gets a copy with tables of its own,
+    /// freed with it (the compiled pattern is shared).
     fn real(&self, t: &str) -> Arc<regex::Regex> {
         let r = self.build().expect("a pattern that was parsed compiles");
         if t.len() > LONG { Arc::new((*r).clone()) } else { r }
@@ -113,7 +127,7 @@ impl Regex {
             return true;
         }
         // in a long text the compiled pattern is as fast as this look
-        if t.len() > 8192 && i.re.read().unwrap_or_else(|e| e.into_inner()).is_some() {
+        if t.len() > 8192 && self.slot().is_some() {
             return true;
         }
         let b = t.as_bytes();
@@ -174,7 +188,7 @@ pub fn forget_unused() -> usize {
         if now.wrapping_sub(i.used.load(Relaxed)) < 2 {
             return true;
         }
-        *i.re.write().unwrap_or_else(|e| e.into_inner()) = None;
+        *i.re.lock().unwrap_or_else(|e| e.into_inner()) = None;
         false
     });
     all.shrink_to_fit();
@@ -348,17 +362,38 @@ mod tests {
         assert!(skipped > 20_000, "{skipped}");
     }
 
+    /// Eight threads take turns and overlap: every answer is right, and one set of search tables stays.
+    #[test]
+    fn threads_share_one_set_of_tables() {
+        let r = Regex::new(r"(?i)\bship\s+(\d{2,4})\b").unwrap();
+        std::thread::scope(|s| {
+            for n in 10..18 {
+                let r = &r;
+                s.spawn(move || {
+                    for k in 0..400 {
+                        let t = format!("please SHIP {n}{k} now");
+                        assert_eq!(r.captures(&t).map(|c| c[1].to_string()), (k < 100).then(|| format!("{n}{k}")));
+                    }
+                });
+            }
+        });
+        let kept = Arc::downgrade(&r.slot().as_ref().unwrap().re);
+        assert!(r.is_match("ship 22"));
+        assert_eq!(r.slot().as_ref().unwrap().thread, std::thread::current().id());
+        assert!(kept.upgrade().is_none(), "the tables of the other thread are freed");
+    }
+
     #[test]
     fn what_is_not_used_is_freed_and_comes_back() {
         let r = Regex::new("only-this-one").unwrap();
         assert!(!r.is_match("a text without it"));
-        assert!(cfg!(debug_assertions) || r.0.re.read().unwrap().is_none(), "not compiled for that");
+        assert!(cfg!(debug_assertions) || r.slot().is_none(), "not compiled for that");
         assert!(r.is_match("ONLY only-this-one"));
-        assert!(r.0.re.read().unwrap().is_some());
+        assert!(r.slot().is_some());
         for _ in 0..4 {
             forget_unused();
         }
-        assert!(r.0.re.read().unwrap().is_none());
+        assert!(r.slot().is_none());
         assert!(r.is_match("only-this-one"));
     }
 }

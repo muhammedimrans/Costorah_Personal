@@ -218,8 +218,9 @@ fn find_with(text: &str, wanted: impl Fn(&str, &str) -> bool) -> Vec<Key> {
         [
             re(r#"(?m)^[ \t]*(?:\d+[\t→:|][ \t]*)?(?:[-+][ \t]*)?(?:export[ \t]+|set[ \t]+|\$env:)?["']?([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*(?:"((?:[^"\\\n]|\\.)*)"|'([^'\n]*)'|([^\s#"',][^\n]*))"#),
             re(r#"\b[a-zA-Z][\w+.-]*://([^\s:/@"']*):([^\s/@"']+)@([^\s/?#"':]+)"#),
-            // `{"token":"..."}` in one line, also inside another JSON text
-            re(r#"[{,]\s*\\?"([A-Za-z_][\w.-]*)\\?"\s*:\s*\\?"([^"\\\n]{4,4000})\\?""#),
+            // `{"token":"..."}` in one line, also inside another JSON text (the longest length is checked below: as part of
+            // the pattern it took 25 MB)
+            re(r#"[{,]\s*\\?"([A-Za-z_][\w.-]*)\\?"\s*:\s*\\?"([^"\\\n]{4,})\\?""#),
         ]
     });
     let mut out: Vec<Key> = vec![];
@@ -239,7 +240,7 @@ fn find_with(text: &str, wanted: impl Fn(&str, &str) -> bool) -> Vec<Key> {
             add(&c[1], v, None);
         }
     }
-    for c in json.captures_iter(text).filter(|c| wanted(&c[1], &c[2])) {
+    for c in json.captures_iter(text).filter(|c| c[2].chars().count() <= 4000 && wanted(&c[1], &c[2])) {
         add(&c[1], &c[2], None);
     }
     // `cat key.txt`: the whole answer is one word that only a machine makes up

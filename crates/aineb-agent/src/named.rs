@@ -85,8 +85,9 @@ pub fn outside(tool: &str, input: &Value, cwd: &str, root: Option<&Path>, state:
     let user = crate::state::home().to_string_lossy().into_owned();
     // a program between double quotes, as PowerShell passes it on: `python -c "... 'Documents' ..."`
     static OUTER: OnceLock<Regex> = OnceLock::new();
-    let outer = OUTER.get_or_init(|| crate::pattern(r#""([^"\n]{12,4000})""#).unwrap());
-    texts.extend(outer.captures_iter(cmd).map(|c| c[1].to_string()).filter(|t| t.contains('\'') && t.contains('(')).take(5).collect::<Vec<_>>());
+    let outer = OUTER.get_or_init(|| crate::pattern(r#""([^"\n]{12,})""#).unwrap());
+    // (the longest length is checked here: as part of the pattern it took 19 MB)
+    texts.extend(outer.captures_iter(cmd).map(|c| c[1].to_string()).filter(|t| t.len() <= 4000 && t.contains('\'') && t.contains('(')).take(5).collect::<Vec<_>>());
     for t in &texts {
         let mut b: Vec<String> = bases.clone();
         if home.is_match(t) {
