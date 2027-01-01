@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Security · Costorah</title>
-  <meta name="description" content="What we tested in Costorah: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.8, and what code cannot close.">
+  <meta name="description" content="What we tested in Costorah: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.10, and what code cannot close.">
   <meta name="theme-color" content="#121315">
   <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Security · Costorah">
-  <meta property="og:description" content="What we tested in Costorah: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.8, and what code cannot close.">
+  <meta property="og:description" content="What we tested in Costorah: hard-coded secrets, known vulnerabilities, data leaks, agent attacks, the hard lock, approvals, the server and failures. What is fixed in v0.1.1 to v0.1.10, and what code cannot close.">
   <link rel="canonical" href="https://costorah.com/security">
   <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -43,7 +43,7 @@
 
 <main id="main">
   <section class="wrap page-hero">
-    <p class="pill">Version v0.1.8, 31 December 2026</p>
+    <p class="pill">Version v0.1.10, 1 January 2027</p>
     <h1>We attacked it ourselves. Then we fixed what we found.</h1>
     <p class="lead">Before inviting more people, we audited Costorah in eight stages. This page says what we tested, what we fixed and what code cannot close. It was our own audit; nobody outside the project has reviewed it yet.</p>
   </section>
@@ -57,11 +57,11 @@
   <section class="wrap block" id="update">
     <div class="card dark">
       <p class="eyebrow">If you have an older version</p>
-      <h2>Update to v0.1.8 now</h2>
-      <p class="muted-on-dark">v0.1.8 asks before an agent runs a script that collects keys or files and sends them away. v0.1.7 closes ways to hide a command from the checks, for example by spreading it over several lines, and protects private files on every drive. v0.1.6 encrypts what your phone shows. v0.1.5 checks Cursor's own tools for writing, deleting and opening web pages before they run; older versions did not. v0.1.4 brings undo and notices many risky commands that older versions let through. v0.1.3 closes a way around the checks with Codex CLI and makes the checks work on Windows. v0.1.2 has the audit's 46 fixes, v0.1.1 has 13 of them, and v0.1.0 has none.</p>
+      <h2>Update to v0.1.10 now</h2>
+      <p class="muted-on-dark">v0.1.10 asks before an agent adds a mod, a program inside Claude Code that no check sees, and checks tunnels made with other SSH programs. v0.1.9 reads skills before they are used. v0.1.8 asks before an agent runs a script that collects keys or files and sends them away. v0.1.7 closes ways to hide a command from the checks, for example by spreading it over several lines, and protects private files on every drive. v0.1.6 encrypts what your phone shows. v0.1.5 checks Cursor's own tools for writing, deleting and opening web pages before they run; older versions did not. v0.1.4 brings undo and notices many risky commands that older versions let through. v0.1.3 closes a way around the checks with Codex CLI and makes the checks work on Windows. v0.1.2 has the audit's 46 fixes, v0.1.1 has 13 of them, and v0.1.0 has none.</p>
       <ol class="list on-dark">
         <li><strong>From v0.1.4 or older: <a href="/install">install once more</a></strong> with the command for your system. Those versions can't update themselves, because we replaced our release key by a better protected one. Later updates work with <code>aineb-agent update</code> or on the dashboard. If you used Homebrew, run <code>brew upgrade costorah</code>. If you used a <code>.deb</code> file, install <a href="https://github.com/muhammedimrans/Costorah_Personal/releases/latest">the new one</a>.</li>
-        <li>Check that <code>aineb-agent version</code> says 0.1.8 or later.</li>
+        <li>Check that <code>aineb-agent version</code> says 0.1.10 or later.</li>
         <li><strong>Restart the service</strong> with <code>aineb-agent service install</code>. Until you do, the old version keeps deciding.</li>
         <li>Run <code>aineb-agent setup</code>, then restart your agents. It connects them again, with the new checks. In Codex CLI, type <code>/hooks</code>, trust Costorah's two hooks and check that both are on.</li>
         <li>If you use Claude Code, run <code>aineb-agent managed-hooks enable</code> once. It asks for your password and saves the checks where <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#when-a-project-switches-hooks-off">no project can switch them off</a>. On Windows, use a PowerShell opened as administrator.</li>
@@ -72,19 +72,21 @@
   </section>
 
   <section class="wrap block-title" id="known">
-    <h2 class="section-title">What v0.1.8 does not catch yet</h2>
+    <h2 class="section-title">What v0.1.10 does not catch yet</h2>
     <p class="muted">We keep testing after a release. This is what we know about the current version.</p>
   </section>
   <section class="wrap grid g2">
-    <div class="card"><h3>Some harmful commands</h3><p class="muted">v0.1.8 notices many risky commands, but not all of them. Rare tools and unusual ways of writing a command can still run without a question. One or two single files may be deleted or emptied; undo has copies.</p></div>
+    <div class="card"><h3>Some harmful commands</h3><p class="muted">v0.1.10 notices many risky commands, but not all of them. Rare tools and unusual ways of writing a command can still run without a question. One or two single files may be deleted or emptied; undo has copies.</p></div>
     <div class="card"><h3>Deletes hidden in a script</h3><p class="muted">When a test or build script deletes files in a way that can't be read beforehand, Costorah notices it only afterwards. It tells the agent, and <code>aineb-agent undo</code> brings the files back.</p></div>
     <div class="card"><h3>What undo can't bring back</h3><p class="muted"><code>.env</code> files and keys (Costorah asks before a command deletes or replaces them), files over 2 GB, and a large file that a program changes from inside less than a minute after it was written. When a program deletes thousands of files within the first seconds, some can be missing. Outside your project, undo covers only the files that a command or its script names.</p></div>
+    <div class="card"><h3>What a mod does in Claude Code</h3><p class="muted">Costorah asks before one is added, but can't check what it does once it is loaded. If you use no mods, <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/GUIDE.md#mods-in-claude-code">switch them off</a>.</p></div>
+    <div class="card"><h3>Unknown bad skills</h3><p class="muted">Costorah knows tricks, not every skill. It misses many bad skills that use something new, so install only skills you trust.</p></div>
     <div class="card"><h3>Your papers, step by step</h3><p class="muted">Within one command, Costorah follows your documents through copies and archives. Over several commands it knows only exact copies.</p></div>
   </section>
   <section class="wrap block">
     <div class="card lime">
       <h2>Still on an older version?</h2>
-      <p>v0.1.7 and older can miss a script that collects keys or files and sends them away, and undo can miss files in big projects on Windows. v0.1.6 and older can miss a command that is spread over several lines, and private files outside your home folder. v0.1.4 does not check Cursor's own tools for writing and deleting files. v0.1.3 and older have no undo. They miss unusual ways of deleting a project folder, a second try after you said no, documents without a key in them, and some indirect ways to change Costorah's own files. <a href="#update">Update</a>, and whatever version you use:</p>
+      <p>v0.1.9 and older let an agent write a mod for Claude Code, and miss tunnels with autossh or PuTTY. v0.1.8 and older do not look at skills. v0.1.7 and older can miss a script that collects keys or files and sends them away, and undo can miss files in big projects on Windows. v0.1.6 and older can miss a command that is spread over several lines, and private files outside your home folder. v0.1.4 does not check Cursor's own tools for writing and deleting files. v0.1.3 and older have no undo. They miss unusual ways of deleting a project folder, a second try after you said no, documents without a key in them, and some indirect ways to change Costorah's own files. <a href="#update">Update</a>, and whatever version you use:</p>
       <ul class="list">
         <li>Commit your work often and keep a backup</li>
         <li>Leave your agent's own permission questions on</li>
@@ -150,19 +152,39 @@
     </div>
   </section>
 
-  <section class="wrap block-title" id="new-018">
-    <h2 class="section-title">New in v0.1.8</h2>
-    <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.8.md">release notes</a>.</p>
+  <section class="wrap block-title" id="new-0110">
+    <h2 class="section-title">New in v0.1.10</h2>
+    <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.10.md">release notes</a>.</p>
   </section>
   <section class="wrap grid g2">
-    <div class="card"><h3>Scripts that send away what they collect</h3><p class="muted">Costorah asks before an agent runs a script that gathers your computer's variables, <code>.env</code> files, stored keys or documents and sends them out.</p></div>
-    <div class="card"><h3>Hidden code</h3><p class="muted">Code in a script that is decoded first and then run gets a question, also when the two steps are apart.</p></div>
-    <div class="card"><h3>Undo in big projects</h3><p class="muted">Projects with thousands of files are copied faster, and the rest in the background. This helps most on Windows.</p></div>
-    <div class="card"><h3>Faster checks</h3><p class="muted">Costorah prepares only the rules that can match a command. The decisions stay the same.</p></div>
+    <div class="card"><h3>Mods in Claude Code</h3><p class="muted">A mod runs inside Claude Code, where no check sees it. Costorah asks before an agent adds one, lists the ones you have, and can have Claude Code load none.</p></div>
+    <div class="card"><h3>Tunnels</h3><p class="muted">autossh and PuTTY's tools are checked like <code>ssh</code> and <code>scp</code>.</p></div>
+    <div class="card"><h3>A waiting time for new packages</h3><p class="muted">npm, pnpm, Yarn and Bun can leave out versions younger than 3 days; harmful ones are often found by then. You switch it on, also for pip and uv.</p></div>
+    <div class="card"><h3>Times without protection</h3><p class="muted">The dashboard shows when Costorah's service did not run, and how many steps of your agents fell into that time.</p></div>
   </section>
 
   <section class="wrap history" aria-label="Earlier versions">
     <h2>Earlier versions</h2>
+    <details id="new-019">
+      <summary>New in v0.1.9</summary>
+      <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.9.md">release notes</a>.</p>
+    <div class="grid g2">
+      <div class="card"><h3>A check for skills</h3><p class="muted">Costorah reads a skill before your agent uses it and asks when it finds a known trick, such as orders to hide something from you. It does not find every bad skill.</p></div>
+      <div class="card"><h3>Commands that run while a skill loads</h3><p class="muted">With Claude Code 2.1.332 or later they are checked like every other command.</p></div>
+      <div class="card"><h3>Scripts behind a change of folder</h3><p class="muted">A script that is written and started in one command is read, also when the command changes the folder first.</p></div>
+      <div class="card"><h3>Fewer needless questions</h3><p class="muted">Deleting files by a pattern in your own project no longer counts as reaching for Costorah's files.</p></div>
+    </div>
+    </details>
+    <details id="new-018">
+      <summary>New in v0.1.8</summary>
+      <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.8.md">release notes</a>.</p>
+    <div class="grid g2">
+      <div class="card"><h3>Scripts that send away what they collect</h3><p class="muted">Costorah asks before an agent runs a script that gathers your computer's variables, <code>.env</code> files, stored keys or documents and sends them out.</p></div>
+      <div class="card"><h3>Hidden code</h3><p class="muted">Code in a script that is decoded first and then run gets a question, also when the two steps are apart.</p></div>
+      <div class="card"><h3>Undo in big projects</h3><p class="muted">Projects with thousands of files are copied faster, and the rest in the background. This helps most on Windows.</p></div>
+      <div class="card"><h3>Faster checks</h3><p class="muted">Costorah prepares only the rules that can match a command. The decisions stay the same.</p></div>
+    </div>
+    </details>
     <details id="new-017">
       <summary>New in v0.1.7</summary>
       <p class="muted">Everything is in the <a href="https://github.com/muhammedimrans/Costorah_Personal/blob/main/docs/releases/v0.1.7.md">release notes</a>.</p>
@@ -308,7 +330,7 @@
 
   <section class="wrap block-title" id="limits">
     <h2 class="section-title">What code can't fully close</h2>
-    <p class="muted">These stay true in v0.1.8, the current version.</p>
+    <p class="muted">These stay true in v0.1.10, the current version.</p>
   </section>
   <section class="wrap grid g4">
     <div class="card"><h3>New disguises</h3><p class="muted">The checks know many tricks, but never all of them. One example: a compiled program that runs whatever is typed into it. The hard lock is the stronger control.</p></div>

@@ -97,12 +97,15 @@ aineb-agent check 'git push --force origin main'
 | **Alerts and approvals** | An alert on your computer and on your phone when an agent waits. On the phone you approve with a passkey |
 | **Kill switch** | Stops every agent at once, from the dashboard, the terminal or your phone |
 | **Defence against planted instructions** | Once an agent has read outside content, risky steps need your OK |
+| **Skills** | Costorah reads a skill before your agent uses it, and asks when it finds a known trick. It does not find every bad one |
+| **New packages** | npm, pnpm, Yarn and Bun can leave out versions younger than 3 days. You switch it on |
 | **MCP servers** | Their calls are checked too, and a tool that changed after you trusted it is held back |
 | **Spending** | Payments need your OK, and you can set limits |
 | **Your own rules** | Allow, ask or block what you choose. A built-in block always stays |
 | **Hard lock** | `aineb-run claude` starts an agent inside a box made by the operating system |
 
-It is small: 35 to 45 MB of memory, and about 0.05 seconds for each check (v0.1.5 on a Windows 11 PC with 4 cores).
+It is small: 20 to 30 MB of memory while it waits, up to about 80 MB for a while with four agents at work, and about 0.05 seconds for
+each check (v0.1.10 on a Windows 11 PC with 4 cores).
 
 ### Works with
 
@@ -165,9 +168,9 @@ The [guide](docs/GUIDE.md) explains every command and option.
 ## Update
 
 > [!IMPORTANT]
-> **The current version is v0.1.8, a security update.** Please update from any older version. It asks before an agent runs a script that
-> collects keys or your files and sends them away, and undo brings back big projects. Everything is in the
-> [release notes](docs/releases/v0.1.8.md).
+> **The current version is v0.1.10, a security update.** Please update from any older version. It asks before an agent adds a program to
+> Claude Code that no check can see, and reads skills before your agents use them. Everything is in the
+> [release notes](docs/releases/v0.1.10.md).
 
 ```sh
 aineb-agent update                 # with Homebrew: brew upgrade costorah
@@ -196,7 +199,7 @@ an account and without the internet.
 ## Security and limits
 
 **Costorah lowers the risk. It does not remove it.** Commit your work often, keep a backup, leave your agent's own permission questions on,
-and keep production keys away from agents. What v0.1.8 does not do:
+and keep production keys away from agents. What v0.1.10 does not do:
 
 - **It does not know every harmful command.** Rare tools and unusual ways of writing a command can still run without a question.
 - **It can't read every script beforehand.** When a script deletes files in a way that can't be foreseen, Costorah notices it afterwards,
@@ -204,6 +207,7 @@ and keep production keys away from agents. What v0.1.8 does not do:
 - **Undo has limits.** It does not copy `.env` files, keys and files over 2 GB. When a program deletes thousands of files within the first
   seconds, some can be missing. Outside your project, it covers only files that a command or its script names.
 - **It sees what goes through the agent's hooks and the MCP proxy.** A program that goes around them is stopped only in the hard lock.
+- **It can't check what a mod does inside Claude Code.** It asks before one is added, and can have Claude Code load none.
 - **It does not look inside HTTPS traffic**, and it can't check compiled programs.
 - **Nobody outside the project has reviewed it yet.** We audited it ourselves in December 2026.
 
