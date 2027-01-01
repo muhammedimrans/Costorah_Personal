@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest something Costorah Personal should do or do better
+description: Suggest something Costorah should do or do better
 labels: ["enhancement"]
 body:
   - type: textarea

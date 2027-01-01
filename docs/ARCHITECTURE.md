@@ -9,7 +9,7 @@ to the person's phone for approval, a kill switch stops everything, and a signed
 - **Promise:** your agents can act on their own, spending money included, without wiping your files, leaking your
   keys, or being hijacked by a web page. It lowers the risk; it does not remove it.
 - **Local-first:** prompts, files, tool output and the full log never leave the laptop.
-- **Plans:** the protection is free. Paid plans will add the phone and more laptops ([plans](https://personal.costorah.com/plans)).
+- **Plans:** the protection is free. A paid plan will add more laptops ([plans](https://costorah.com/plans)).
 
 ## Overview
 
@@ -121,8 +121,8 @@ that is uploaded.
 
 ### 7. Plans
 
-`crates/costorah-cloud/src/billing.rs` and `plans.rs` hold what Free, Pro and Power have. They are switched off: today every account
-has everything, and nothing is sold. A plan that ends downgrades the phone and the number of laptops; it never
+`crates/costorah-cloud/src/billing.rs` and `plans.rs` hold what Free and Pro have (Pro comes in two sizes, `pro` for 3 laptops and `power` for 10). They are switched off: today every account
+has everything, and nothing is sold. A plan that ends lowers the number of laptops that can be added; it never
 switches protection off, and the remote kill switch is never behind a plan.
 
 ## How a tool call is decided

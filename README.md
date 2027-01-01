@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://personal.costorah.com"><img src="docs/readme/banner.svg" alt="Costorah Personal: a local guard for the AI agents on your laptop. Let your AI agents work. Keep your laptop safe." width="100%"></a>
+  <a href="https://costorah.com"><img src="docs/readme/banner.svg" alt="Costorah: a local guard for the AI agents on your laptop. Let your AI agents work. Keep your laptop safe." width="100%"></a>
 </p>
 
 <p align="center">
@@ -15,24 +15,24 @@
   <a href="#plans"><b>Plans</b></a> &nbsp;|&nbsp;
   <a href="#security-and-limits"><b>Security and limits</b></a> &nbsp;|&nbsp;
   <a href="docs/GUIDE.md"><b>Guide</b></a> &nbsp;|&nbsp;
-  <a href="https://personal.costorah.com"><b>Website</b></a>
+  <a href="https://costorah.com"><b>Website</b></a>
 </p>
 
 AI coding agents such as Claude Code, Cursor and Codex run commands, change files and open web pages on your computer. Nearly all of
 that is harmless. One wrong step can delete your work, leak a key, or follow instructions hidden in a web page.
 
-**Costorah Personal checks every step before it runs.** Harmless steps go through, risky ones wait for your OK, and dangerous ones are
+**Costorah checks every step before it runs.** Harmless steps go through, risky ones wait for your OK, and dangerous ones are
 blocked. The decision is made on your own laptop.
 
-https://github.com/user-attachments/assets/1543de7f-cb48-4fa9-9e7b-327dec190151
-
 <p align="center">
-  <sub><b>With sound:</b> press the speaker button, GitHub starts films muted. The real app, with a made-up project. The film is also <a href="https://personal.costorah.com/#video">on the website</a>, with captions.</sub>
+  <a href="https://costorah.com/#video"><img src="site/img/film.webp" alt="A picture from the film: the dashboard shows a waiting step, why Costorah asks, and the buttons Approve once and Deny" width="100%"></a>
+  <br>
+  <a href="https://costorah.com/#video"><b>Watch the film</b></a> <sub>(1 minute, with sound and captions). The real app, with a made-up project.</sub>
 </p>
 
 > [!TIP]
-> **Every feature is free for 1 month. After that, stay on the Free plan for as long as you like.** The checks on your laptop are always
-> free and need no account. [See the plans](#plans).
+> **Free on one laptop, approvals on your phone included.** You only pay for more laptops, and not before the paid plan starts. The checks on
+> your laptop are always free and need no account. [See the plans](#plans).
 
 ## Install
 
@@ -41,13 +41,13 @@ One command. Nothing to compile, no administrator rights. The installer checks t
 **Linux or macOS**
 
 ```sh
-curl -fsSL https://personal.costorah.com/install.sh | sh
+curl -fsSL https://costorah.com/install.sh | sh
 ```
 
 **Windows 10 or 11, in PowerShell**
 
 ```powershell
-irm https://personal.costorah.com/install.ps1 | iex
+irm https://costorah.com/install.ps1 | iex
 ```
 
 **Homebrew**
@@ -131,23 +131,22 @@ your passkey itself.
 
 ## Plans
 
-**Use Costorah with all its features for 1 month, free. Then go on with the Free plan, or choose a paid one.** Nothing is charged by
-itself.
+**Costorah is free on one laptop, approvals on your phone included. You only pay for more laptops.**
 
-| | Free | Pro | Power |
-|---|---|---|---|
-| Price, in US dollars | **$0** | $10 a month or $100 a year | $20 a month or $180 a year |
-| All checks, undo, dashboard, log, hard lock, security updates | Yes | Yes | Yes |
-| Remote kill switch and rules on the web, with an account | Yes | Yes | Yes |
-| Laptops in one account | 1 | 3 | 10 |
-| Phone alerts, approvals and putting files back from the phone | First month | Yes | Yes |
+| | Free | Pro |
+|---|---|---|
+| Price, in US dollars | **$0** | $10 a month or $100 a year for up to 3 laptops,<br>$15 a month or $150 a year for up to 10 |
+| All checks, undo, dashboard, log, hard lock, security updates | Yes | Yes |
+| Remote kill switch and rules on the web, with an account | Yes | Yes |
+| Phone alerts, approvals and putting files back from the phone | Yes, for now | Yes |
+| Laptops in one account | 1 | 3 or 10 |
 
-- **The free month** is 30 days with everything in Pro, for each account. It starts when you make your account.
-- **Paid plans are not on sale yet.** Until they start, everything stays free, and your month begins on the day they do.
+- **Pro is not on sale yet.** Until it is, more laptops are free too. When it starts, every account first has 30 days of Pro; then it goes on with
+  Free, unless you choose Pro. Nothing is charged by itself.
 - **Without an account**, all protection on your laptop is free, with no end date.
 
 We take no payment yet and have no wallet address. If someone asks you to send coins for Costorah, it isn't us. More on the
-[plans page](https://personal.costorah.com/plans).
+[plans page](https://costorah.com/plans).
 
 ## Everyday commands
 
@@ -208,7 +207,7 @@ and keep production keys away from agents. What v0.1.8 does not do:
 - **It does not look inside HTTPS traffic**, and it can't check compiled programs.
 - **Nobody outside the project has reviewed it yet.** We audited it ourselves in December 2026.
 
-What we tested, what we fixed and every known issue are on the [security page](https://personal.costorah.com/security). To report a problem,
+What we tested, what we fixed and every known issue are on the [security page](https://costorah.com/security). To report a problem,
 see [SECURITY.md](SECURITY.md).
 
 ### Platforms
@@ -228,10 +227,10 @@ This is an early release. Not tested yet: OpenCode's desktop app, and Gemini CLI
 | [**Guide**](docs/GUIDE.md) | Every command, option and limit, for each agent and system |
 | [**Architecture**](docs/ARCHITECTURE.md) | How the parts fit together |
 | [**Threat model**](docs/THREAT_MODEL.md) | What Costorah defends against, and what it does not |
-| [**Follow a session**](https://personal.costorah.com/follow-a-session) | A made-up session, step by step |
+| [**Follow a session**](https://costorah.com/follow-a-session) | A made-up session, step by step |
 | [**Privacy**](docs/legal/PRIVACY.md) and [**terms**](docs/legal/TERMS.md) | Drafts for the optional account, not final yet |
 
-Costorah Personal is written in Rust. The laptop program is in [`crates/aineb-agent`](crates/aineb-agent), the decision engine in
+Costorah is written in Rust. The laptop program is in [`crates/aineb-agent`](crates/aineb-agent), the decision engine in
 [`crates/aineb-core`](crates/aineb-core), the account server in [`crates/costorah-cloud`](crates/costorah-cloud) and the website in
 [`site`](site). To build the laptop program yourself: `cargo build --release`, then `./target/release/aineb-agent setup`.
 
@@ -245,7 +244,7 @@ We don't take pull requests from outside. [CONTRIBUTING.md](CONTRIBUTING.md) say
 
 ## Licence
 
-Costorah Personal is **source-available, not open source**, under the [PolyForm Strict License 1.0.0](LICENSE). You may read the code and use
+Costorah is **source-available, not open source**, under the [PolyForm Strict License 1.0.0](LICENSE). You may read the code and use
 the app for personal, non-commercial purposes. You may not copy, change or redistribute the code. Use at work or for a business needs our
 [written permission](CONTRIBUTING.md#commercial-use) first. Parts written by others keep their own licences, listed in [NOTICE](NOTICE).
 
@@ -253,5 +252,5 @@ the app for personal, non-commercial purposes. You may not copy, change or redis
   <br>
   <img src="site/logo.svg" alt="Costorah logo" width="44"><br>
   <b>Let your AI agents work. Keep your laptop safe.</b><br>
-  <sub><a href="https://personal.costorah.com">personal.costorah.com</a> &nbsp;|&nbsp; <a href="https://x.com/costorah">@costorah on X</a></sub>
+  <sub><a href="https://costorah.com">costorah.com</a> &nbsp;|&nbsp; <a href="https://x.com/costorah">@costorah on X</a></sub>
 </p>

@@ -1,4 +1,4 @@
-//! aineb-agent: Costorah personal edition, the local service plus its command line.
+//! aineb-agent: Costorah, the local service plus its command line.
 
 mod again;
 mod agents;
@@ -116,7 +116,7 @@ fn small(s: &str) -> String {
     out
 }
 
-const USAGE: &str = "aineb-agent: Costorah personal edition (local AI agent guard)
+const USAGE: &str = "aineb-agent: Costorah (local AI agent guard)
 
 USAGE:
   aineb-agent setup [--yes] [...]          guided setup: connect your agents, start the service, optional account,
@@ -464,7 +464,7 @@ fn main() {
                         println!("A changed copy could print this line as well. To be sure about a copy you do not trust, check it from outside:\ncompare its SHA-256 with SHA256SUMS on https://github.com/muhammedimrans/Costorah_Personal/releases");
                     }
                 }
-                Ok(None) => die(&format!("NOT a released file: {} is neither version {} nor the newest one, as Costorah signed them. Reinstall from https://personal.costorah.com", file.display(), env!("CARGO_PKG_VERSION"))),
+                Ok(None) => die(&format!("NOT a released file: {} is neither version {} nor the newest one, as Costorah signed them. Reinstall from https://costorah.com", file.display(), env!("CARGO_PKG_VERSION"))),
                 Err(e) => die(&format!("could not check: {e}")),
             }
         }

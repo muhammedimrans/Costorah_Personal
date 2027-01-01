@@ -51,7 +51,7 @@
    started yourself.
 4. Check the draft, then publish it. Built-in updates and
    `curl .../releases/latest/download/install.sh | sh` use the latest **published** release, so neither works
-   while it is a draft. The same goes for the short addresses `https://personal.costorah.com/install.sh` and
+   while it is a draft. The same goes for the short addresses `https://costorah.com/install.sh` and
    `/install.ps1`, which redirect there (`site/_redirects`; they go live when the site deploys from `main`).
 5. npm: download `costorah-VERSION.tgz` from the release and run `npm publish costorah-VERSION.tgz` (npm asks for
    your second factor). Each npm version downloads the binaries of the GitHub release with the same version, so

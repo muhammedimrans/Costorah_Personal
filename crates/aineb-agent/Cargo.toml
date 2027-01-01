@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 publish.workspace = true
-description = "Costorah personal: local background service + Claude Code hooks"
+description = "Costorah: local background service + Claude Code hooks"
 
 [[bin]]
 name = "aineb-agent"

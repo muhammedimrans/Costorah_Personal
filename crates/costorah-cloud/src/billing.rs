@@ -2,13 +2,13 @@
 //!
 //! Billing is optional. A cloud started without Stripe settings and without `COSTORAH_PLANS=on` (a local one for tests, and
 //! most tests) puts every account on the `unlimited` plan. With them, accounts start with free days of Pro, then are on
-//! Free (`plans.rs`), and move to Pro or Power with a key from the operator or through Stripe Checkout; Stripe tells us about changes through a signed webhook. Card details never reach this server.
+//! Free (`plans.rs`), and move to Pro (`pro`, or `power` for more laptops) with a key from the operator or through Stripe Checkout; Stripe tells us about changes through a signed webhook. Card details never reach this server.
 //!
 //! Only Stripe *test* keys are accepted unless `COSTORAH_STRIPE_LIVE=yes` is set on purpose.
 //!
 //! What a plan changes here:
 //!   devices         how many laptops can join the account (laptops already joined keep working after a downgrade)
-//!   phone           phone approvals and push notifications
+//!   phone           phone approvals and push notifications: on every plan for now, Free included
 //! The remote kill switch is never behind a plan: stopping your agents always works.
 
 use super::*;
@@ -49,8 +49,22 @@ impl Plan {
             Plan::Unlimited => None,
         }
     }
+    /// Phone approvals, notifications and putting files back from the phone. Every plan has them for now; the switch stays, so
+    /// that the server, the pages and the laptop all follow this one line.
     pub fn phone(self) -> bool {
-        self != Plan::Free
+        true
+    }
+    /// A plan that somebody pays for. People see one paid plan, Pro, in two sizes.
+    pub fn paid(self) -> bool {
+        matches!(self, Plan::Pro | Plan::Power)
+    }
+    /// The name people see.
+    pub fn label(self) -> &'static str {
+        match self {
+            Plan::Free => "Free",
+            Plan::Pro | Plan::Power => "Pro",
+            Plan::Unlimited => "Unlimited",
+        }
     }
 }
 
@@ -60,7 +74,7 @@ pub struct Stripe {
     pub secret: String,
     pub webhook_secret: String,
     pub price_pro: String,
-    /// optional: without it only Free and Pro are offered (the launch plan, guessed)
+    /// Pro for up to 10 laptops. Optional: without it only Pro for 3 is offered
     pub price_power: Option<String>,
     /// `https://api.stripe.com` (a local fake in tests)
     pub api: String,
@@ -171,7 +185,7 @@ pub fn check_device_room(st: &AppState, c: &Connection, account: &str) -> R<()> 
     if let Some(max) = plan.devices() {
         let n: i64 = c.query_row("SELECT COUNT(*) FROM devices WHERE account_id=?1", [account], |r| r.get(0)).map_err(internal)?;
         if n >= max {
-            return Err(payment_required(format!("Your {} plan allows {max} laptop{}. Remove one, or upgrade, to add another.", plan.name(), if max == 1 { "" } else { "s" })));
+            return Err(payment_required(format!("Your {} plan allows {max} laptop{}. Remove one, or choose a larger plan, to add another.", plan.label(), if max == 1 { "" } else { "s" })));
         }
     }
     Ok(())
@@ -181,7 +195,7 @@ pub fn check_device_room(st: &AppState, c: &Connection, account: &str) -> R<()> 
 pub fn check_phone(st: &AppState, c: &Connection, account: &str) -> R<()> {
     let plan = plan_of(st, c, account)?;
     if !plan.phone() {
-        return Err(payment_required(format!("Phone approvals are part of the Pro plan (you are on {}).", plan.name())));
+        return Err(payment_required(format!("Phone approvals are not part of your plan ({}).", plan.label())));
     }
     Ok(())
 }
@@ -215,7 +229,7 @@ struct CheckoutReq {
 async fn checkout(State(st): St, headers: HeaderMap, Json(r): Json<CheckoutReq>) -> R<Json<Value>> {
     let account = passkey_session_write(&st, &headers, "buying a plan")?;
     let stripe = st.billing.clone().ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "billing is not set up on this server".into()))?;
-    let plan = Plan::parse(&r.plan).filter(|p| p.phone()).ok_or_else(|| bad("plan must be pro or power"))?;
+    let plan = Plan::parse(&r.plan).filter(|p| p.paid()).ok_or_else(|| bad("plan must be pro or power"))?;
     let price = stripe.price(plan).ok_or_else(|| bad("that plan is not offered here"))?.to_string();
     let (email, customer, sub): (String, Option<String>, Option<String>) = {
         let c = st.db();
@@ -350,7 +364,7 @@ fn apply_event(c: &Connection, stripe: &Stripe, kind: &str, o: &Value, made: i64
             // a checkout can complete before the money arrives (bank debits): only grant the plan once it is paid,
             // or when nothing is due yet (a trial). The subscription events below then keep it current.
             let paid = matches!(o["payment_status"].as_str(), Some("paid" | "no_payment_required"));
-            let Some(plan) = o["metadata"]["plan"].as_str().and_then(Plan::parse).filter(|p| p.phone() && paid) else { return Ok(false) };
+            let Some(plan) = o["metadata"]["plan"].as_str().and_then(Plan::parse).filter(|p| p.paid() && paid) else { return Ok(false) };
             let Some(cur) = current(account)? else { return Ok(false) };
             let sub = o["subscription"].as_str();
             if sub.is_some() && (sub == cur.ended.as_deref() || (sub == cur.sub.as_deref() && made < cur.event_at)) {

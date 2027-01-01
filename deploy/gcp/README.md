@@ -156,7 +156,7 @@ let anyone sign up. Every account gets every feature until you switch the plans 
 ```sh
 # a key for yourself and your helpers: no limits, for 20 accounts. Shown only once; keep it like a password
 sudo costorah-admin key create --plan unlimited --uses 20 --days 365 --note "owner and testers"
-# somebody who paid you outside the app: Pro for a year
+# somebody who paid you outside the app: Pro for a year (`pro` is up to 3 laptops, `power` up to 10)
 sudo costorah-admin account plan someone@example.com pro --for-days 365
 sudo costorah-admin account plan someone@example.com none     # take it back
 sudo costorah-admin account codes someone@example.com         # new recovery codes for an owner who lost everything; be sure who it is
@@ -184,7 +184,7 @@ In `/etc/costorah/cloud.env`; restart the server after a change.
 | Setting | What it does |
 |---|---|
 | `COSTORAH_SIGNUP` | `invite` (a code is needed, as now), `open` (anyone) or `closed` (nobody new) |
-| `COSTORAH_PLANS`, `COSTORAH_TRIAL_DAYS` | Free, Pro and Power with free days first; off means everything for everybody |
+| `COSTORAH_PLANS`, `COSTORAH_TRIAL_DAYS` | Free (1 laptop, the phone included) and Pro, with free days first; off means everything for everybody |
 | `COSTORAH_MAIL` | how codes are sent; `costorah-mail-setup` fills it in |
 | `COSTORAH_PUSH_HOSTS` | more push services than those of the browsers (Google, Mozilla, Microsoft, Apple) |
 | `COSTORAH_MAX_*` | limits against floods, see `Limits` in `crates/costorah-cloud/src/lib.rs` |

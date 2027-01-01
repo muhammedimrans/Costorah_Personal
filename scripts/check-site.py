@@ -10,6 +10,7 @@
 - the stylesheet's file name carries a fingerprint of its content (styles-....css) and every page links to that name, so a
   browser never mixes a new page with an older stylesheet; after changing the styles, run this with --rename-styles
 - external links go only to the hosts listed below
+- a page's canonical address is its own address on costorah.com (the older personal.costorah.com shows the same pages)
 """
 import hashlib
 import pathlib
@@ -19,8 +20,9 @@ from html.parser import HTMLParser
 from urllib.parse import urlparse
 
 SITE = pathlib.Path(__file__).resolve().parent.parent / "site"
-ALLOWED_HOSTS = {"app.costorah.com", "costorah.com", "github.com", "x.com",
+ALLOWED_HOSTS = {"app.costorah.com", "github.com", "x.com",
                  "www.usenix.org", "arstechnica.com"}  # the sources of two facts on Home
+HOME = "https://costorah.com/"
 # pages every visitor should be able to reach from the header
 NAV_PAGES = ["/how-it-works", "/technology", "/follow-a-session", "/security", "/install", "/plans", "/docs"]
 
@@ -49,6 +51,7 @@ class Page(HTMLParser):
         self.ids, self.refs = set(), []
         self.stack = []  # open header/nav/footer elements
         self.nav, self.footer, self.current = [], [], []
+        self.canonical = 0
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -70,6 +73,13 @@ class Page(HTMLParser):
                 problems.append(f"{self.name}: <img src={a.get('src')}> has no alt text")
             if not (a.get("width") and a.get("height")):
                 problems.append(f"{self.name}: <img src={a.get('src')}> has no width/height")
+        if tag == "link" and a.get("rel") == "canonical":
+            own = self.name.removesuffix(".html")
+            want = HOME + ("" if own == "index" else own)
+            if a.get("href") != want:
+                problems.append(f"{self.name}: the canonical address is {a.get('href')}, not {want}")
+            self.canonical += 1
+            return
         for name in ("href", "src"):
             if a.get(name):
                 self.refs.append((tag, a[name]))

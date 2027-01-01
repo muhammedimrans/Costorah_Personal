@@ -1,4 +1,4 @@
-# Costorah Personal: what is built, and what comes next
+# Costorah: what is built, and what comes next
 
 As of 31 December 2026, version 0.1.8. For individual developers and power users who run AI agents on their own computer, with
 Windows, Linux or macOS.
@@ -24,7 +24,7 @@ Windows, Linux or macOS.
 | Dashboard | Activity, questions, undo, rules, history, settings, alerts on the computer |
 | Account | A code by e-mail, passkeys, recovery codes; phone approvals, remote kill switch, signed rules. Summaries and file names encrypted for your own browsers (from v0.1.6 on) |
 | Install and update | One command, npm, Homebrew, `.deb`; signed updates; `doctor`, `verify` |
-| Plans | Free, Pro and Power are in the code, switched off: everything is free during the beta. After that, each account has 30 days with every Pro feature, then goes on with Free |
+| Plans | Free (one laptop, the phone included) and Pro (up to 3 laptops, or up to 10) are in the code, switched off: everything is free during the beta. After that, each account has 30 days of Pro, then goes on with Free |
 
 ## Next
 
@@ -40,4 +40,4 @@ Windows, Linux or macOS.
 - Running your own account server. The app needs none, and we don't support it
 - Looking inside HTTPS traffic
 - Rating skills or tools as "safe"
-- Rules for a whole company. That is [Costorah for companies](https://costorah.com/)
+- Rules for a whole company

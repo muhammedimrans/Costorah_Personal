@@ -1,4 +1,4 @@
-/* Costorah Personal website. Plain CSS, no build step, shared by every page.
+/* Costorah website. Plain CSS, no build step, shared by every page.
    One dark, neutral look: the opening drawing and the product screens are the brightest things on the page. Lime is the
    brand colour and is used for the logo, small marks and one closing band only. See docs/WEBSITE.md. */
 
@@ -63,7 +63,6 @@ p, li, dd { text-wrap: pretty; }
 .top { position: sticky; top: 0; z-index: 20; background: rgb(18 19 21 / .92); border-bottom: 1px solid var(--line); backdrop-filter: blur(14px); }
 .bar { display: flex; align-items: center; gap: 2rem; min-height: 68px; }
 .brand { display: inline-flex; align-items: center; gap: .65rem; font-weight: 600; font-size: 1.1rem; letter-spacing: -.015em; text-decoration: none; white-space: nowrap; }
-.brand-sub { font-weight: 400; color: var(--muted); }
 nav { display: flex; gap: .25rem; }
 nav a { padding: .5rem .75rem; border-radius: 8px; font-size: .97rem; color: var(--muted); text-decoration: none; white-space: nowrap; }
 nav a:hover, nav a[aria-current="page"] { color: var(--ink); }
@@ -436,7 +435,7 @@ footer { margin-top: var(--gap); border-top: 1px solid var(--line); }
   .wrap { width: calc(100% - 2rem); }
   .narrow { width: calc(100% - 2rem); }
   .bar { min-height: 62px; }
-  .brand-sub, .bar-actions .btn-dark { display: none; }
+  .bar-actions .btn-dark { display: none; }
   .g2, .g4, .order, .numbers { grid-template-columns: minmax(0, 1fr); }
   .g2 > :last-child:nth-child(n), .g4 > :last-child:nth-child(n) { grid-column: auto; }
   .hero-actions .btn { flex: 1 1 100%; }

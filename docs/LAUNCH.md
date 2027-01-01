@@ -1,4 +1,4 @@
-# Costorah Personal: beta and launch checklist
+# Costorah: beta and launch checklist
 
 State: 31 December 2026. **(Khan)** marks decisions and accounts that only he can make. [PLAN.md](PLAN.md) says what is built.
 
@@ -9,7 +9,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 | Released version | 0.1.8 |
 | Account server | Running at app.costorah.com |
 | Sign-up | **By invite only** (`COSTORAH_SIGNUP=invite`): nobody can make an account without a code. The app itself needs none |
-| Plans | Off. Everything is free. The website and the README promise 1 month with every feature, then the Free plan |
+| Plans | Off. Everything is free. The website and the README promise: free on one laptop, the phone included for now; Pro costs $10 a month for up to 3 laptops and $15 for up to 10 |
 | Payments | None yet |
 
 ## Done
@@ -21,7 +21,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 - [x] Approve, refuse and put a file back on a real phone
 - [x] Sign-up with a code by e-mail, passkey now or later, new code, 24 hours of safety when a passkey is added or removed
 - [x] What agents want and names of deleted files are encrypted on the laptop, unreadable on the server (from v0.1.6 on)
-- [x] Prices on the [plans page](https://personal.costorah.com/plans)
+- [x] Prices on the [plans page](https://costorah.com/plans)
 - [x] Website, documents and this list say the same
 
 ## Before the beta starts
@@ -38,7 +38,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 
 ## What to send each tester
 
-1. The install command for their system from [personal.costorah.com/install](https://personal.costorah.com/install). Setup does the rest.
+1. The install command for their system from [costorah.com/install](https://costorah.com/install). Setup does the rest.
 2. Their invite link, if they want their phone: `https://app.costorah.com/?invite=CST-XXXX-XXXX-XXXX`.
 3. How to tell us: `aineb-agent false-alarm last` when a question was not needed, `aineb-agent feedback` when something is wrong.
    Issues on GitHub are public.

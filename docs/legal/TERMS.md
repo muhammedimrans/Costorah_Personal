@@ -5,7 +5,7 @@
 
 Last updated: 30 December 2026
 
-These terms cover Costorah Personal: the app on your computer, and the optional account at app.costorah.com.
+These terms cover Costorah: the app on your computer, and the optional account at app.costorah.com.
 
 ## 1. What Costorah does, and what it doesn't
 
@@ -22,9 +22,9 @@ together with a code sent to your e-mail address lets you back in; without a rec
 
 ## 3. Plans and payment
 
-- The protection of your laptop is free. During the beta, everything in the account is free too.
-- Pro and Power are planned, not on sale. The [plans page](https://personal.costorah.com/plans) says what they will have and cost.
-- When they start, you first get 30 free days of Pro. After that you choose a plan or stay on Free. Nothing is charged by itself.
+- Costorah is free on one laptop, and for now that includes approvals on your phone. During the beta, more laptops are free too.
+- Pro, for more laptops, is planned, not on sale. The [plans page](https://costorah.com/plans) says what it will have and cost.
+- When it starts, you first get 30 free days of Pro. After that you choose Pro or stay on Free. Nothing is charged by itself.
 - Before we take any payment, these terms will say how renewals, cancelling, refunds and taxes work.
 - The protection on your laptop never stops because of a payment.
 

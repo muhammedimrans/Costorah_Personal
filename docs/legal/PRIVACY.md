@@ -5,7 +5,7 @@
 
 Last updated: 30 December 2026
 
-This policy is about Costorah Personal: the app on your computer, and the optional account at app.costorah.com. It says what we
+This policy is about Costorah: the app on your computer, and the optional account at app.costorah.com. It says what we
 keep, why, for how long, and what you can do about it.
 
 ## The short version

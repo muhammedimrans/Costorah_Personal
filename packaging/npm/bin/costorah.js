@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Installs Costorah Personal's agent (aineb-agent) from the GitHub release that matches this package's version, then
+// Installs Costorah's agent (aineb-agent) from the GitHub release that matches this package's version, then
 // runs `aineb-agent setup`. The same checks as scripts/install.sh: the release manifest's Ed25519 signature,
 // its expiry and version, and the binary's SHA-256. No install scripts: nothing runs until
 // the person runs `costorah`.
@@ -202,7 +202,7 @@ async function main() {
   const args = process.argv.slice(2);
   const [installOnly, agentArgs] = plan(args);
   if (agentArgs === null) {
-    console.log('npx costorah                 install Costorah Personal and start its guided setup');
+    console.log('npx costorah                 install Costorah and start its guided setup');
     console.log('npx costorah setup --yes     the same, taking every default without asking');
     console.log('npx costorah --install-only  install only');
     console.log('npx costorah COMMAND ...     run an aineb-agent command (installs first if needed)');

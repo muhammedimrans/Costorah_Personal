@@ -63,7 +63,7 @@ h="$work/h1"; mkdir -p "$h"
 sed "s|@RELEASE_PUBKEY@|$pub|" "$here/scripts/install.sh" > "$work/install.sh"
 out=$(run_env "$h" sh "$work/install.sh" "${SETUP[@]}" 2>&1 < /dev/null) || true
 grep -q "Release signature checked." <<< "$out" || { echo "$out"; fail "signature not checked"; }
-grep -q "Welcome to Costorah Personal" <<< "$out" || { echo "$out"; fail "setup did not run"; }
+grep -q "Welcome to Costorah" <<< "$out" || { echo "$out"; fail "setup did not run"; }
 grep -q "the service is not reachable" <<< "$out" || { echo "$out"; fail "setup did not reach its doctor check"; }
 [ -x "$h/bin/aineb-agent" ] || fail "binary not installed"
 "$h/bin/aineb-agent" version >/dev/null
@@ -92,7 +92,7 @@ echo "== npm launcher"
 h="$work/h3"; mkdir -p "$h"
 out=$(run_env "$h" COSTORAH_RELEASE_PUBKEY="$pub" node "$here/packaging/npm/bin/costorah.js" setup "${SETUP[@]}" 2>&1 < /dev/null) || true
 grep -q "Release signature checked." <<< "$out" || { echo "$out"; fail "npm: signature not checked"; }
-grep -q "Welcome to Costorah Personal" <<< "$out" || { echo "$out"; fail "npm: setup did not run"; }
+grep -q "Welcome to Costorah" <<< "$out" || { echo "$out"; fail "npm: setup did not run"; }
 [ -x "$h/bin/aineb-agent" ] || fail "npm: binary not installed"
 
 echo "== a tampered binary is refused by both"

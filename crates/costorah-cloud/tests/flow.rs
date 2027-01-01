@@ -613,9 +613,9 @@ async fn plans_checkout_and_webhooks() {
 
     let (s, b) = t.get("/v1/billing").await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!((b["enabled"].as_bool(), b["plan"].as_str(), b["devices"]["limit"].as_i64(), b["phone"].as_bool()), (Some(true), Some("free"), Some(1), Some(false)));
+    assert_eq!((b["enabled"].as_bool(), b["plan"].as_str(), b["devices"]["limit"].as_i64(), b["phone"].as_bool()), (Some(true), Some("free"), Some(1), Some(true)));
 
-    // Free: one laptop, no phone approvals
+    // Free: one laptop, phone approvals included
     let k1 = SigningKey::from_bytes(&[11u8; 32]);
     let d1 = t.enroll(&k1, "laptop one").await;
     let dev1 = d1["device_id"].as_str().unwrap().to_string();
@@ -624,12 +624,13 @@ async fn plans_checkout_and_webhooks() {
     let (_, code) = t.post("/v1/device/code", json!({ "public_key": pk2, "name": "two", "platform": "linux", "proof": cloudproto::sign_b64(&k2, &cloudproto::code_message(&pk2, "two", "linux")) })).await;
     let (s, v) = t.post("/v1/device/approve", json!({ "user_code": code["user_code"], "approve": true })).await;
     assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "{v}");
-    assert!(v["error"].as_str().unwrap().contains("1 laptop"));
+    assert!(v["error"].as_str().unwrap().contains("Your Free plan allows 1 laptop."), "{v}");
     let ask = json!({ "id": "req_billing_test_000001", "tool": "Bash", "summary": "Bash: git push --force", "action_hash": "ab".repeat(32), "expires_in": 30 });
+    let ask2 = json!({ "id": "req_billing_test_000002", "tool": "Bash", "summary": "Bash: git push --force", "action_hash": "ab".repeat(32), "expires_in": 30 });
     // the laptop's settings page shows the plan
     assert_eq!(t.signed(&k1, &dev1, "POST", "/v1/device/heartbeat", Some(json!({})), &"b0".repeat(16)).await.1["plan"], "free");
-    let (s, _) = t.signed(&k1, &dev1, "POST", "/v1/device/approvals", Some(ask.clone()), &"b1".repeat(16)).await;
-    assert_eq!(s, StatusCode::PAYMENT_REQUIRED, "phone approvals are a Pro feature");
+    let (s, v) = t.signed(&k1, &dev1, "POST", "/v1/device/approvals", Some(ask), &"b1".repeat(16)).await;
+    assert_eq!(s, StatusCode::OK, "phone approvals are part of Free: {v}");
     // stopping agents is never behind a plan
     let (s, _) = t.post("/v1/kill", json!({ "on": true })).await;
     assert_eq!(s, StatusCode::OK);
@@ -666,13 +667,13 @@ async fn plans_checkout_and_webhooks() {
     let (_, b) = t.get("/v1/billing").await;
     assert_eq!((b["plan"].as_str(), b["devices"]["limit"].as_i64(), b["can_manage"].as_bool()), (Some("pro"), Some(3), Some(true)));
 
-    // Pro: the second laptop and phone approvals work
+    // Pro: the second laptop works, and the phone as before
     let (s, _) = t.post("/v1/device/approve", json!({ "user_code": code["user_code"], "approve": true })).await;
     assert_eq!(s, StatusCode::OK);
     let dc = code["device_code"].as_str().unwrap().to_string();
     let (s, v) = t.post("/v1/device/token", json!({ "device_code": dc, "proof": cloudproto::sign_b64(&k2, &cloudproto::token_message(&dc)) })).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    let (s, _) = t.signed(&k1, &dev1, "POST", "/v1/device/approvals", Some(ask), &"b2".repeat(16)).await;
+    let (s, _) = t.signed(&k1, &dev1, "POST", "/v1/device/approvals", Some(ask2), &"b2".repeat(16)).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(t.post("/v1/billing/checkout", json!({ "plan": "power" })).await.0, StatusCode::CONFLICT, "one subscription per account");
     let (s, v) = t.post("/v1/billing/portal", json!({})).await;
@@ -782,7 +783,7 @@ async fn free_days_and_their_mails() {
     assert_eq!(mails(&t.st, now() + TRIAL_DAYS * DAY), 2);
     for who in ["ana@example.com", "old@example.com"] {
         let m = t.mailer.last_to(who).unwrap();
-        assert!(m.contains("30 free days of Costorah Pro are over") && m.contains("Nothing was charged") && m.contains("keeps protecting"), "{m}");
+        assert!(m.contains("30 free days of Costorah Pro are over") && m.contains("Nothing was charged") && m.contains("keeps protecting") && m.contains("Approvals on your phone stay"), "{m}");
     }
     assert_eq!(mails(&t.st, now() + (TRIAL_DAYS + 1) * DAY), 0, "once");
 }
@@ -799,7 +800,7 @@ async fn after_the_free_days() {
     let k = SigningKey::from_bytes(&[33u8; 32]);
     let dev = t.enroll(&k, "one").await["device_id"].as_str().unwrap().to_string();
     let ask = json!({ "id": "req_trial_test_0000001", "tool": "Bash", "summary": "x", "action_hash": "ab".repeat(32), "expires_in": 30 });
-    assert_eq!(t.signed(&k, &dev, "POST", "/v1/device/approvals", Some(ask), &"c1".repeat(16)).await.0, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(t.signed(&k, &dev, "POST", "/v1/device/approvals", Some(ask), &"c1".repeat(16)).await.0, StatusCode::OK, "the phone stays on Free");
     assert_eq!(t.post("/v1/kill", json!({ "on": true })).await.0, StatusCode::OK, "stopping agents is never behind a plan");
     assert_eq!(t.signed(&k, &dev, "GET", "/v1/device/policy", None, &"c2".repeat(16)).await.0, StatusCode::OK);
 }
