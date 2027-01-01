@@ -76,7 +76,7 @@ echo "== install.ps1, signed, Windows PowerShell 5.1, run as a file"
 h="$work/h1"
 out=$(run_ps "$h" powershell.exe -File "$(win "$work/rel/install.ps1")" 2>&1 < /dev/null) || true
 expect "$out" "Release signature checked." "5.1: signature not checked"
-expect "$out" "Welcome to Costorah Personal" "5.1: setup did not run"
+expect "$out" "Welcome to Costorah" "5.1: setup did not run"
 installed "$h" "5.1"
 grep -qixF "$(win "$h/bin")" <<< "$(user_path)" || fail "5.1: the bin folder was not added to the user PATH"
 
@@ -91,7 +91,7 @@ echo "== the one-liner: irm ... | iex (Windows PowerShell 5.1)"
 h="$work/h2"
 out=$(run_ps "$h" powershell.exe -Command "irm $base/install.ps1 | iex" 2>&1 < /dev/null) || true
 expect "$out" "Release signature checked." "irm|iex: signature not checked"
-expect "$out" "Welcome to Costorah Personal" "irm|iex: setup did not run"
+expect "$out" "Welcome to Costorah" "irm|iex: setup did not run"
 installed "$h" "irm|iex"
 
 echo "== install.ps1 in PowerShell 7, install only"
@@ -116,7 +116,7 @@ out=$(env COSTORAH_HOME="$(win "$h/state")" COSTORAH_BIN_DIR="$(win "$h/bin")" C
   COSTORAH_RELEASE_PUBKEY="$pub" NODE_EXTRA_CA_CERTS="$(win "$work/tls.crt")" \
   node "$(win "$here/packaging/npm/bin/costorah.js")" setup $SETUP 2>&1 < /dev/null) || true
 expect "$out" "Release signature checked." "npm: signature not checked"
-expect "$out" "Welcome to Costorah Personal" "npm: setup did not run"
+expect "$out" "Welcome to Costorah" "npm: setup did not run"
 installed "$h" "npm"
 
 echo "== a tampered binary is refused by both"

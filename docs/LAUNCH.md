@@ -1,4 +1,4 @@
-# Costorah Personal: beta and launch checklist
+# Costorah: beta and launch checklist
 
 State: 31 December 2026. **(Khan)** marks decisions and accounts that only he can make. [PLAN.md](PLAN.md) says what is built.
 
@@ -9,7 +9,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 | Released version | 0.1.8 |
 | Account server | Running at app.costorah.com |
 | Sign-up | **By invite only** (`COSTORAH_SIGNUP=invite`): nobody can make an account without a code. The app itself needs none |
-| Plans | Off. Everything is free. The website and the README promise 1 month with every feature, then the Free plan |
+| Plans | Off. Everything is free. The website and the README promise: free on one laptop, the phone included for now; Pro costs $10 a month for up to 3 laptops and $15 for up to 10 |
 | Payments | None yet |
 
 ## Done

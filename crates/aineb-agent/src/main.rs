@@ -1,4 +1,4 @@
-//! aineb-agent: Costorah personal edition, the local service plus its command line.
+//! aineb-agent: Costorah, the local service plus its command line.
 
 mod again;
 mod agents;
@@ -116,7 +116,7 @@ fn small(s: &str) -> String {
     out
 }
 
-const USAGE: &str = "aineb-agent: Costorah personal edition (local AI agent guard)
+const USAGE: &str = "aineb-agent: Costorah (local AI agent guard)
 
 USAGE:
   aineb-agent setup [--yes] [...]          guided setup: connect your agents, start the service, optional account,

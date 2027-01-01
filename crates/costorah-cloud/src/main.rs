@@ -10,7 +10,7 @@
 //!   COSTORAH_CLOUD_NEW_KEY  yes for one start: make a new signing key although accounts exist (the old one is lost)
 //!   COSTORAH_MAIL           stderr (default on localhost; elsewhere it must be set) or command:/usr/sbin/sendmail -t
 //!   COSTORAH_MAIL_FROM      From address of sign-up e-mails (default Costorah <no-reply@HOST>)
-//!   COSTORAH_PLANS          on: accounts are on Free, Pro or Power (needed only without Stripe, which switches it on too).
+//!   COSTORAH_PLANS          on: accounts are on Free or Pro (needed only without Stripe, which switches it on too).
 //!                           Otherwise every account has every feature
 //!   COSTORAH_TRIAL_DAYS     free days of Pro for each account when the plans are on (default 30, 0 for none). Accounts from
 //!                           before get them from the first start with plans
@@ -18,7 +18,7 @@
 //!   COSTORAH_STRIPE_WEBHOOK_SECRET, COSTORAH_STRIPE_PRICE_PRO, COSTORAH_STRIPE_PRICE_POWER
 //!                           webhook signing secret (whsec_...) and the Stripe price ids of the two paid plans
 //!   COSTORAH_STRIPE_LIVE    yes to accept a live key (test keys only otherwise)
-//!                           (COSTORAH_STRIPE_PRICE_POWER may be left out: then only Free and Pro are sold)
+//!                           (COSTORAH_STRIPE_PRICE_POWER, Pro for up to 10 laptops, may be left out)
 //!   COSTORAH_SIGNUP         open (default), invite (private beta: an invite code is needed) or closed
 //!
 //! Commands for the operator (they use COSTORAH_CLOUD_DB and may run while the server runs):

@@ -209,7 +209,7 @@ pub(crate) fn day(t: i64) -> String {
     format!("{d} {} {}", M[(m - 1) as usize], yoe + era * 400 + i64::from(m <= 2))
 }
 
-const KEEPS: &str = "Costorah keeps protecting your laptops. All checks, undo, your rules on the web and the remote kill switch stay, and laptops you have connected stay connected. Without Pro there are no approvals on your phone (questions appear on the laptop instead), and you cannot add more laptops than Free allows.";
+const KEEPS: &str = "Costorah keeps protecting your laptops. All checks, undo, your rules on the web and the remote kill switch stay, and laptops you have connected stay connected. Approvals on your phone stay, too. Without Pro you cannot add more laptops than Free allows.";
 
 /// Send the mails that are due. Called once a minute; a mail that cannot be handed over is tried again next time.
 pub fn mails(st: &AppState, t: i64) -> usize {
@@ -229,12 +229,12 @@ pub fn mails(st: &AppState, t: i64) -> usize {
         if p.trial_days > 0 {
             if p.since + length > t {
                 for (id, to, _) in find("SELECT id, email, created_at FROM accounts WHERE trial_mail=0 AND created_at<?1 AND ?2=?2", p.since, 0).unwrap_or_default() {
-                    let text = format!("Costorah now has plans. Thank you for trying it early.\n\nYou have everything in Pro free of charge until {}. After that your account moves to Free, unless you choose a plan. Nothing is charged by itself.\n\n{KEEPS}\n\nYour account: {account_page}", day(p.since + length));
+                    let text = format!("Costorah now has plans. Thank you for trying it early.\n\nCostorah is free on one laptop, your phone included. Pro is for more laptops, and you have it free of charge until {}. After that your account moves to Free, unless you choose Pro. Nothing is charged by itself.\n\n{KEEPS}\n\nYour account: {account_page}", day(p.since + length));
                     due.push((id, to, Some("Your free Pro days have started"), text, "trial_mail=1"));
                 }
             }
             for (id, to, _) in find("SELECT id, email, created_at FROM accounts WHERE trial_mail<2 AND MAX(created_at, ?1)<=?2", p.since, t - length).unwrap_or_default() {
-                let text = format!("Your {} free days of Costorah Pro are over, and your account is on Free now. Nothing was charged.\n\n{KEEPS}\n\nTo go on with Pro, choose a plan: {account_page}", p.trial_days);
+                let text = format!("Your {} free days of Costorah Pro are over, and your account is on Free now. Nothing was charged.\n\n{KEEPS}\n\nFor more laptops, choose Pro: {account_page}", p.trial_days);
                 let tell = on_free(&id);
                 due.push((id, to, tell.then_some("Your free Pro days are over"), text, "trial_mail=2"));
             }

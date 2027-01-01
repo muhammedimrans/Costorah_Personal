@@ -3,7 +3,8 @@
 # checkout you deployed from:
 #
 #   deploy/gcp/update.sh                                  # after the first time
-#   PROJECT_ID=costorah-personal deploy/gcp/update.sh     # the first time (the project is then remembered)
+#   PROJECT_ID=costorah-personal deploy/gcp/update.sh     # the first time (the project is then remembered). Google never
+#                                                         # changes a project's ID, so it keeps the old name
 #
 # It pulls main, sends the code to the existing VM, rebuilds only what changed and restarts the server, which keeps
 # answering until the restart. It creates nothing in Google Cloud and does not touch the database, the signing key,

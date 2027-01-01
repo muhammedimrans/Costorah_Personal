@@ -1,4 +1,4 @@
-# Costorah Personal: the full guide
+# Costorah: the full guide
 
 The [README](../README.md) explains Costorah in simple words. This page is the complete reference: every command,
 every option and every limit, per agent and per operating system.

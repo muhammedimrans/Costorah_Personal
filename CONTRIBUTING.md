@@ -1,6 +1,6 @@
-# Contributing to Costorah Personal
+# Contributing to Costorah
 
-Thank you for wanting to help. Costorah Personal is source-available, not open source: you can read the code and use
+Thank you for wanting to help. Costorah is source-available, not open source: you can read the code and use
 the app for personal, non-commercial purposes under the [PolyForm Strict License 1.0.0](LICENSE), but the licence does
 not allow copying the code into other work, changing it, building on it or redistributing it.
 
@@ -26,7 +26,7 @@ not allow copying the code into other work, changing it, building on it or redis
 
 ## Commercial use
 
-Using Costorah Personal for a business, at work for an employer, or in any product or service needs written
+Using Costorah for a business, at work for an employer, or in any product or service needs written
 permission from the owner first. Ask by opening an issue titled "Commercial use", and say who you are and how you want
 to use it.
 

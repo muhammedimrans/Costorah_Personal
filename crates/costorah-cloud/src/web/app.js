@@ -377,7 +377,8 @@ function renderSetup() {
 
 // ---------- plan ----------
 
-const PLAN_NAMES = { free: "Free", pro: "Pro", power: "Power", unlimited: "Unlimited" };
+// one paid plan in two sizes: "pro" has 3 laptops, "power" 10
+const PLAN_NAMES = { free: "Free", pro: "Pro", power: "Pro", unlimited: "Unlimited" };
 const PLANS_PAGE = "https://costorah.com/plans";
 
 async function loadBilling() {
@@ -399,7 +400,7 @@ async function loadBilling() {
   const day = b.until ? new Date(b.until * 1000).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
   const laptops = b.devices.used + (b.devices.limit === null ? " laptops, no limit" : " of " + b.devices.limit + " laptops");
   let t = name + " plan: " + laptops;
-  t += b.phone ? ", phone approvals on." : ". Phone approvals come with Pro.";
+  t += b.phone ? ", phone approvals on." : ". Phone approvals are not in this plan.";
   if (b.status === "past_due") t += " Your last payment did not go through; Stripe will try again.";
   if (b.why === "trial") t += " These are your free days. They end on " + day + "; then your account is on Free unless you choose a plan. Nothing is charged by itself.";
   else if (day && b.why === "key") t += " It ends on " + day + ".";
@@ -415,10 +416,10 @@ async function loadBilling() {
   $("manage-billing").hidden = !b.can_manage;
   $("ov-plan").textContent = name;
   $("ov-plan-sub").textContent = b.test_mode ? "Test mode" : b.status === "past_due" ? "Payment did not go through" : b.why === "trial" ? "Free until " + day : "Your plan";
-  $("ov-plan-text").textContent = laptops + ". " + (b.phone ? "Phone approvals are on." : "Phone approvals come with Pro.");
+  $("ov-plan-text").textContent = laptops + ". " + (b.phone ? "Phone approvals are on." : "Phone approvals are not in this plan.");
   for (const n of phoneNote) {
     n.hidden = !!b.phone;
-    n.textContent = "Phone approvals come with the Pro plan. Alerts still tell you when a laptop asks.";
+    n.textContent = "Phone approvals are not in your plan. Alerts still tell you when a laptop asks.";
   }
 }
 

@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; connect-src 'self'">
 <title>Costorah on this laptop</title>
 <style>
-  /* The local dashboard of the laptop agent. Same look as the Costorah Personal web app (crates/costorah-cloud/src/web):
+  /* The local dashboard of the laptop agent. Same look as the Costorah web app (crates/costorah-cloud/src/web):
      warm paper page, white rounded panels, lime for good / selected, coal for the one dark card, orange for questions,
      a warm gradient for protection. Light by default; dark follows the device unless picked (data-theme). */
   @font-face { font-family: "Outfit"; src: url("/fonts/outfit.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
@@ -638,7 +638,7 @@
     api('POST', '/v1/settings', change).then(function () { toast('Saved.'); }).catch(function (e) { toast(e.message, true); })
       .then(function () { busy[k] = false; input.disabled = false; refresh(); });
   }
-  var planWords = { free: 'Free', pro: 'Pro', power: 'Power', unlimited: 'Everything included' };
+  var planWords = { free: 'Free', pro: 'Pro, up to 3 laptops', power: 'Pro, up to 10 laptops', unlimited: 'Everything included' };
   var updateBusy = false;
   function put(input, key, v) { if (!busy[key] && document.activeElement !== input) { if (input.type === 'checkbox') input.checked = !!v; else input.value = String(v); } }
   function settingsPage(s) {

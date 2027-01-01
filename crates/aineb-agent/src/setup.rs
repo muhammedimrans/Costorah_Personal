@@ -475,8 +475,8 @@ pub fn run<R: BufRead, W: Write>(o: &Opts, ask: &mut Ask<R, W>, found: &Found) -
         return false;
     }
     ask.say("");
-    ask.say("Welcome to Costorah Personal");
-    ask.say("============================");
+    ask.say("Welcome to Costorah");
+    ask.say("===================");
     ask.say("Costorah sits between your AI coding agents and this computer. Before an agent runs a command, changes a");
     ask.say("file or calls a tool, Costorah checks it: harmless things go through, risky things wait for your OK, and");
     ask.say("dangerous things are blocked. Everything it sees stays on this computer unless you connect your account.");

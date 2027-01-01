@@ -1,4 +1,4 @@
-# Costorah Personal: the public website
+# Costorah: the public website
 
 The website lives in [`site/`](../site): ten plain HTML pages and one stylesheet, no JavaScript, no build step, no analytics. It is
 served by Cloudflare Pages at `costorah.com`; every change to `main` goes online by itself. It is separate from the
@@ -12,7 +12,7 @@ account server (`app.costorah.com`, which runs `costorah-cloud` on a VM; see [de
 | `site/follow-a-session.html` | Follow a session (`/follow-a-session`): seven steps of a made-up session, switched with radio buttons and CSS, no JavaScript |
 | `site/security.html` | Security (`/security`): what the audit tested, what is fixed in which version, what code cannot close, how to update |
 | `site/install.html` | Install (`/install`): laptop, phone, day to day |
-| `site/plans.html` | Plans (`/plans`): what Free, Pro and Power have, what the beta costs, paying. The limits come from `Plan` in `crates/costorah-cloud/src/billing.rs` |
+| `site/plans.html` | Plans (`/plans`): what Free and Pro have, what the beta costs, paying. The limits come from `Plan` in `crates/costorah-cloud/src/billing.rs` |
 | `site/docs.html` | Docs (`/docs`): guides on GitHub, commands, answers, words, tests, questions |
 | `site/login.html` | Log in (`/login`): sends visitors on to `app.costorah.com` |
 | `site/404.html` | Served by Pages for any unknown address |
@@ -21,16 +21,14 @@ account server (`app.costorah.com`, which runs `costorah-cloud` on a VM; see [de
 | `site/_redirects` | Short install addresses: `/install.sh` and `/install.ps1` redirect (302) to the latest GitHub release's installers |
 | `site/logo.svg` | Logo and favicon |
 | `site/img/` | Screenshots of the real dashboard (Undo, Activity) and the phone page, and the still of the film |
-| `site/video/` | The film on Home (`/#video`): one minute, with a computer-made voice (Kokoro-82M, voice `af_heart`, Apache 2.0) and music made for it, and captions in `costorah.vtt`. The real v0.1.7 dashboard and phone page with the made-up user "sam". The README plays a copy that was uploaded on GitHub (`user-attachments/...`), because GitHub plays no other videos. When the dashboard, the prices or the free month change, make it again and upload it there again |
+| `site/video/` | The film on Home (`/#video`): one minute, with a computer-made voice (Kokoro-82M, voice `af_heart`, Apache 2.0) and music made for it, and captions in `costorah.vtt`. The real v0.1.7 dashboard and phone page with the made-up user "sam". The README shows a picture of it with a link here: GitHub only plays films that were uploaded on its own pages, and such a copy does not change with the film. When the dashboard, the name or the plans change, make it again |
 | `site/fonts/` | Instrument Sans and Geist Mono, self-hosted (SIL Open Font License, `OFL.txt`) |
 
-The pages, their order in the header and the footer follow the company site (Home, How it works, Technology, Follow a
-request, Deploy, Docs, Log in), with Personal's own content: "Follow a request" became "Follow a session" and "Deploy"
-became "Install". Links between pages use clean URLs (`/how-it-works`), which Pages serves from `how-it-works.html`;
+Links between pages use clean URLs (`/how-it-works`), which Pages serves from `how-it-works.html`;
 assets use paths from the site root (`/logo.svg`), so the 404 page works at any depth.
 
 The look is a plain product site: a neutral dark ground so the pictures of the real product are the brightest thing on
-the page. Only the logo and lime come from the company site. Keep to these:
+the page. Keep to these:
 
 - Ground `#121315`, panels one step lighter, thin lines between parts instead of separate floating cards.
 - Lime `#CFF26A` is for the logo, small marks and the closing band on Home. Main buttons are white.

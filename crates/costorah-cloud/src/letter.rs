@@ -78,7 +78,7 @@ pub(crate) fn html(subject: &str, body: &str, code: Option<&str>) -> String {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;text-align:left">
 <tr><td style="padding:0 8px 18px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td><img src="cid:logo@costorah" width="40" height="40" alt="" style="display:block;border:0"></td>
-<td class="h" style="padding-left:12px;font-size:19px;font-weight:bold;color:#121414">Costorah Personal</td></tr></table></td></tr>
+<td class="h" style="padding-left:12px;font-size:19px;font-weight:bold;color:#121414">Costorah</td></tr></table></td></tr>
 <tr><td class="k" style="padding:30px 28px 14px;background:#ffffff;border:1px solid #e2e2da;border-radius:20px">
 <h1 class="h" style="margin:0 0 18px;font-size:23px;line-height:30px;color:#121414">{subject}</h1>
 {text}</td></tr>
