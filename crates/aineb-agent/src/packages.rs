@@ -354,7 +354,7 @@ pub fn taken_out(cmd: &str, cwd: &str) -> Option<&'static str> {
     }
     let [changes, cd, keeps, name] = R.get_or_init(|| {
         [
-            r"(?i)(?:^|[;|&\n({]|\b(?:sudo|then|do|xargs|-exec)\s)\s*(?:\S*/)?(?:rm|unlink|shred|truncate|mv|trash|del|erase|ri|remove-item|move-item|clear-content|set-content|out-file|git\s+(?:rm|checkout|restore|stash|clean|reset)|(?:sed|perl|gsed)\b[^\n;|&]*\s(?:-\w*i\w*|--in-place)|ed|ex|python\d?|node|ruby|deno|bun\s+-e)\b",
+            r"(?i)(?:^|[;|&\n({]|\b(?:sudo|then|do|xargs|-exec)\s)\s*(?:\S*/)?(?:rm|unlink|shred|truncate|mv|trash|del|erase|ri|remove-item|move-item|clear-content|set-content|out-file|git\s+(?:rm|checkout|restore|stash|clean|reset)|(?:sed|perl|gsed)\b[^\n;|&]*\s(?:-\w*i\w*|--in-place)|ed|ex|bun\s+-e)\b|(?:^|[;|&\n({]|\b(?:sudo|then|do|xargs|-exec)\s)\s*(?:\S*/)?(?:python\d?(?:\.\d+)?|node|ruby|deno)(?:\.exe)?\s+(?:-(?:-eval|[a-zA-Z]*[ecpi])\b|-\s|<<|[^-\s;|&])",
             r#"(?i)(?:^|[;|&\n(])\s*(?:cd|pushd|set-location|sl)\s+['"]?([^\s;|&'"]+)"#,
             r#"(?i)(?:min-release-age|minimumreleaseage|npmminimalagegate)['"]?\s*[=:]\s*['"]?\d"#,
             // (also inside the code of `python3 -c "open('.npmrc', 'w')"`)

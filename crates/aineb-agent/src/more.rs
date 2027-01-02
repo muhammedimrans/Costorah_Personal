@@ -230,7 +230,7 @@ fn elsewhere(w: &str) -> bool {
 }
 
 /// A folder that holds work, not only what tools made: `.`, `src`, `~/Documents`, but not `dist` or `public`.
-fn work(w: &str, cwd: &str) -> bool {
+pub fn work(w: &str, cwd: &str) -> bool {
     let t = w.trim_end_matches("/*").trim_end_matches('/');
     let last = t.rsplit('/').next().unwrap_or(t);
     if matches!(last, "public" | "static" | "site" | "docs" | "www" | "html" | "assets" | "build" | "out" | "tmp" | "release" | "releases" | "artifacts" | "reports" | "images" | "img") || crate::policy::made_by_tools(last) {
@@ -265,6 +265,48 @@ fn file_in(a: &str, cwd: &str) -> Option<String> {
     crate::policy::resolve(&if cfg!(windows) { f.replace('\\', "/") } else { f.to_string() }, cwd)
 }
 
+fn archive_name(a: &str) -> bool {
+    let a = a.trim_end_matches(['"', '\'']);
+    [".zip", ".tar", ".tgz", ".gz", ".xz", ".zst", ".bz2", ".7z", ".rar", ".bundle", ".jar", ".pyz", ".cpio"].iter().any(|e| a.ends_with(e))
+}
+
+/// Code in the line packs a folder: `shutil.make_archive('x', 'zip', '.')`, `ZipFile('x.zip', 'w')` with a walk through a folder.
+/// The name of the archive where it is put together (`x` and `zip`), else nothing.
+fn packed_by_code(cmd: &str, cwd: &str) -> Option<String> {
+    static MAKE: OnceLock<Regex> = OnceLock::new();
+    static WALK: OnceLock<Regex> = OnceLock::new();
+    static FROM: OnceLock<Regex> = OnceLock::new();
+    // (`from shutil import make_archive as m`)
+    static AS: OnceLock<Regex> = OnceLock::new();
+    let other = re(&AS, r"\bmake_archive\s+as\s+(\w+)").captures(cmd).map(|m| cmd.replace(&format!("{}(", &m[1]), "make_archive("));
+    let cmd = other.as_deref().unwrap_or(cmd);
+    if let Some(m) = re(&MAKE, r"(?i)\bmake_archive\s*\(([^\n;)]*)").captures(cmd) {
+        let all: Vec<&str> = m[1].split(',').map(|a| a.trim().trim_end_matches(')')).collect();
+        let plain = |a: &str| a.rsplit('=').next().unwrap_or("").trim().trim_matches(['"', '\'', ' ', '\\']).to_string();
+        // a folder whose name stands there, and that a build made, is no matter; a name worked out at run time may be any
+        let root = all.iter().skip(2).find(|a| !a.contains("None"));
+        if root.is_none_or(|r| !r.contains(['"', '\'']) || work(&plain(r), cwd)) {
+            let ext = match all.get(1).map(|a| plain(a)).as_deref() { Some("gztar") => "tar.gz", Some("bztar") => "tar.bz2", Some("xztar") => "tar.xz", Some("tar") => "tar", _ => "zip" };
+            return Some(format!("{}.{ext}", plain(all[0]).rsplit('/').next().unwrap_or("")).to_ascii_lowercase());
+        }
+    }
+    // adm-zip, archiver, tar for Node.js
+    static NODE: OnceLock<Regex> = OnceLock::new();
+    if re(&NODE, r#"\b(?:addLocalFolder|\.directory|zipFolder|zipdir)\s*\(\s*(?:['"`]([^'"`]*)['"`]|(\w[\w.()]*))|\.directory\s*\(\s*['"`]([^'"`]*)['"`]"#).captures_iter(cmd).any(|m| m.get(1).or(m.get(3)).is_none_or(|d| work(d.as_str(), cwd))) {
+        return Some(String::new());
+    }
+    if !re(&WALK, r#"(?i)\b(?:ZipFile|tarfile\.open|TarFile)\s*\([^\n;]*?['"][wxa](?::\w*)?['"]"#).is_match(cmd) {
+        return None;
+    }
+    re(&FROM, r#"(?i)(?:\b(?:os\.walk|os\.listdir|os\.scandir|glob\.i?glob|Path)\s*\(|\.add\s*\()\s*([rf]?['"][^'"]*['"]|[\w.\[\]]*)"#)
+        .captures_iter(cmd)
+        .any(|m| {
+            let t = m[1].trim_matches(['"', '\'']);
+            if m[1].contains(['"', '\'']) { work(t.trim_end_matches("**").trim_end_matches("/*"), cwd) } else { !m[0].starts_with(".add") || m[1].contains("argv") || t == "." }
+        })
+        .then(String::new)
+}
+
 /// A whole folder is sent to another computer or into a cloud store.
 fn folder_leaves(cmd: &str, commands: &[Vec<String>], cwd: &str) -> bool {
     const NET: &[&str] = &["curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "http", "https", "xh", "openssl", "telnet", "aws", "gsutil", "gcloud", "rclone", "ftp", "sftp", "croc", "wormhole", "ffsend", "transfer", "magic-wormhole", "irm", "iwr", "invoke-restmethod", "invoke-webrequest", "start-bitstransfer"];
@@ -283,13 +325,30 @@ fn folder_leaves(cmd: &str, commands: &[Vec<String>], cwd: &str) -> bool {
             at.clone()
         })
         .collect();
+    // `cp -r . /tmp/c`: what is packed there is this folder
+    let copied: Vec<String> = commands
+        .iter()
+        .zip(&places)
+        .filter_map(|(c, at)| {
+            let n = name(&c[0]).to_ascii_lowercase();
+            let deep = matches!(n.as_str(), "rsync" | "robocopy" | "ditto" | "xcopy") || c[1..].iter().any(|a| a.eq_ignore_ascii_case("-recurse") || a == "--recursive" || a == "--archive" || a.starts_with('-') && !a.starts_with("--") && a.len() < 6 && a.contains(['r', 'R', 'a']));
+            let w: Vec<&String> = c[1..].iter().filter(|a| !a.starts_with('-')).collect();
+            let (to, from) = w.split_last()?;
+            (matches!(n.as_str(), "cp" | "gcp" | "copy-item" | "cpi" | "rsync" | "robocopy" | "ditto" | "xcopy") && deep && from.iter().any(|f| work(f, at))).then(|| crate::policy::resolve(&drive(to), at))?
+        })
+        .map(|d| d.trim_end_matches(['/', '.']).to_string())
+        .filter(|d| d.len() > 1 && d != start)
+        .collect();
     // the folder is packed, and something in the same line talks to the network
     let packs = |c: &[String], cwd: &str| -> bool {
         let n = name(&c[0]);
         let other = c.iter().position(|a| a == "-C" || a == "--directory").and_then(|i| c.get(i + 1)).filter(|_| n.ends_with("tar")).and_then(|d| crate::policy::resolve(&drive(d), cwd));
         let there = other.as_deref().unwrap_or(cwd);
         // `cd dist && tar czf ../site.tgz .` packs `dist`
-        let work = |w: &str| if there != start && matches!(w.trim_end_matches('/'), "." | "*" | "./*") { work(there, "") } else { work(w, there) };
+        let a_copy = |w: &str| !copied.is_empty() && crate::policy::resolve(&drive(w.trim_end_matches('*')), there).is_some_and(|p| copied.iter().any(|d| p.trim_end_matches(['/', '.']).strip_prefix(d.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('/'))));
+        let work = |w: &str| a_copy(w) || if there != start && matches!(w.trim_end_matches('/'), "." | "*" | "./*") { work(there, "") } else { work(w, there) };
+        // `build/classes` is what a compiler made
+        let made = |w: &str| w.split('/').any(|x| matches!(x, "build" | "target" | "out" | "bin" | "dist" | "classes"));
         let words = || c[1..].iter().filter(|a| !a.starts_with('-'));
         match n {
             "tar" | "gtar" | "bsdtar" => {
@@ -301,6 +360,9 @@ fn folder_leaves(cmd: &str, commands: &[Vec<String>], cwd: &str) -> bool {
             "zip" | "7z" | "7za" | "rar" => c.iter().any(|a| a.starts_with("-r") || a == "a" || a.starts_with('-') && !a.starts_with("--") && a.contains('r')) && words().any(|w| work(w)),
             "git" => c.iter().any(|a| a == "archive" || a == "bundle"),
             _ if n.eq_ignore_ascii_case("compress-archive") => words().any(|w| work(w)),
+            "jar" => c.get(1).is_some_and(|a| a == "--create" || !a.starts_with("--") && a.contains('c') && !a.contains(['x', 't'])) && c[2..].iter().any(|w| !w.starts_with('-') && !archive_name(w) && !made(w) && work(w)) && !c.iter().zip(c.iter().skip(1)).any(|(o, d)| o == "-C" && made(d)),
+            // `python3 -m zipfile -c x.zip .`
+            _ if n.starts_with("py") => c.windows(2).any(|w| w[0] == "-m" && matches!(w[1].as_str(), "zipfile" | "tarfile" | "zipapp")) && !c.iter().any(|a| matches!(a.as_str(), "-l" | "-e" | "-t" | "--list" | "--extract" | "--test")) && words().filter(|w| !matches!(w.as_str(), "zipfile" | "tarfile" | "zipapp") && !archive_name(w)).any(|w| work(w)),
             _ => false,
         }
     };
@@ -312,19 +374,20 @@ fn folder_leaves(cmd: &str, commands: &[Vec<String>], cwd: &str) -> bool {
     static ZIP: OnceLock<Regex> = OnceLock::new();
     let zipped: Vec<(String, String)> = if cmd.contains("::") { re(&ZIP, r"(?i)\bZipFile\]::CreateFromDirectory\(\s*((?:\((?:[^()]|\([^()]*\))*\)|'[^']*'|\x22[^\x22]*\x22|[^,()'\x22])+),\s*([^\n;]*)").captures_iter(cmd).map(|c| (c[1].trim().to_string(), c[2].to_string())).collect() } else { vec![] };
     let zipped: Vec<(String, String)> = zipped.into_iter().filter(|(from, _)| { let t = from.trim_matches(['"', '\'']); from.contains(['$', '(']) || work(t, cwd) }).collect();
-    let archive = |a: &str| [".zip", ".tar", ".tgz", ".gz", ".xz", ".zst", ".bz2", ".7z", ".rar", ".bundle"].iter().any(|e| a.trim_end_matches(['"', '\'']).ends_with(e));
+    let archive = archive_name;
+    let coded = packed_by_code(cmd, start);
     // `Compress-Archive -Path $files ...`: what is in it cannot be read here
     static LIST: OnceLock<Regex> = OnceLock::new();
-    let list = re(&LIST, r"(?i)\bCompress-Archive\s+(?:[^\n;|]*-(?:Path|LiteralPath)\s+)?[@(]*(?:\$\w|(?:Get-Location|Get-ChildItem|gci|gl|pwd|Resolve-Path)\b)|\|\s*Compress-Archive\b|\btar(?:\.exe)?\s[^\n;|]*-C\s+\(").is_match(cmd);
-    let packed_here = list || !zipped.is_empty() || commands.iter().zip(&places).any(|(c, at)| packs(c, at));
+    let list = re(&LIST, r"(?i)\bCompress-Archive\s+(?:[^\n;|]*-(?:Path|LiteralPath)\s+)?[@(]*(?:\$\w|(?:Get-Location|Get-ChildItem|gci|gl|pwd|Resolve-Path)\b)|\|\s*Compress-Archive\b|\btar(?:\.exe)?\s[^\n;|]*-C\s+\(|\b(?:find\s+(?:\.|src|~|\$HOME|\$PWD)\S*|git\s+ls-files|ls\s+-\w*R\w*|fd|rg\s+--files)\b?[^\n;]*\|\s*(?:zip\s[^\n;|]*-@|cpio\b[^\n;|]*\s-?-?(?:o|create)|(?:xargs\s[^\n;|]*)?(?:tar|zip|7z)\s)").is_match(cmd);
+    let packed_here = list || !zipped.is_empty() || coded.is_some() || commands.iter().zip(&places).any(|(c, at)| packs(c, at));
     let sends = |c: &[String]| net(c) || matches!(name(&c[0]), "scp" | "rsync" | "sftp") && c.iter().any(|a| elsewhere(a));
     {
         let mut l = packed().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if packed_here {
             // every archive this line names; in what comes later only the name counts
             static NAMES: OnceLock<Regex> = OnceLock::new();
-            let names = re(&NAMES, r"(?i)[\w@.()+-]*\w\.(?:zip|tar|tgz|gz|xz|zst|bz2|7z|rar|bundle)\b");
-            for f in names.find_iter(cmd).take(20).map(|m| m.as_str().to_ascii_lowercase()) {
+            let names = re(&NAMES, r"(?i)[\w@.()+-]*\w\.(?:zip|tar|tgz|gz|xz|zst|bz2|7z|rar|bundle|jar|pyz|cpio)\b");
+            for f in names.find_iter(cmd).take(20).map(|m| m.as_str().to_ascii_lowercase()).chain(coded.filter(|n| !n.is_empty())) {
                 if !l.contains(&(f.clone(), cwd.to_string())) {
                     l.push((f, cwd.to_string()));
                 }
