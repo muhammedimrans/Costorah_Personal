@@ -66,6 +66,9 @@ pub struct Copy {
     /// when, and in which conversation; nobody else touched it since
     #[serde(skip)]
     by: Option<(u64, u64)>,
+    /// it was written a moment before it was seen: another write right after it could have the same time (`young`)
+    #[serde(skip)]
+    young: bool,
 }
 
 fn none(n: &u64) -> bool {
@@ -232,6 +235,15 @@ fn stamp(m: &fs::Metadata) -> ((i128, i128, u64), u32) {
 #[cfg(not(unix))]
 fn stamp(m: &fs::Metadata) -> ((i128, i128, u64), u32) {
     ((m.modified().map(unix).unwrap_or(0), m.created().map(unix).unwrap_or(0), 0), 0)
+}
+
+/// Was this small file written only a moment ago? Many systems give all writes within a few milliseconds the same time (Linux before
+/// 6.13 up to 10 ms, Windows up to 16 ms, some disks a whole second). So its time does not prove that it is unchanged at the next
+/// look: then the content is read once more.
+fn young(stamp: (i128, i128, u64), len: u64, now: i128) -> bool {
+    let at = if cfg!(unix) { stamp.1 } else { stamp.0 };
+    let gap = if at % 1_000_000_000 == 0 { 2_000_000_000 } else { 50_000_000 };
+    len <= LITTLE && (now - at).abs() < gap
 }
 
 /// Is the kept large file still as it was? A program that writes into the file changes its second name too.
@@ -463,11 +475,14 @@ impl Copies {
             return Some(Copy { link: Some(fs::read_link(f).map(|l| l.to_string_lossy().into_owned()).unwrap_or_default()), ..Copy::default() });
         }
         let (stamp, mode) = stamp(&m);
-        let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, large: None, born: 0, stamp, made: false, by: None };
+        let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, large: None, born: 0, stamp, made: false, by: None, young: young(stamp, m.len(), unix(SystemTime::now())) };
         match had {
-            Some(h) if h.len == c.len && h.stamp == stamp && !h.sha.is_empty() && self.object(&h.sha).exists() => (c.sha, c.large) = (h.sha.clone(), h.large),
+            Some(h) if h.len == c.len && h.stamp == stamp && !h.sha.is_empty() && !h.young && self.object(&h.sha).exists() => (c.sha, c.large) = (h.sha.clone(), h.large),
             _ if c.len <= LARGEST && self.room(c.len) => c.sha = self.keep(f, false).unwrap_or_default(),
             _ => self.large(f, &m, &mut c, Instant::now()),
+        }
+        if let Some(h) = had.filter(|h| c.sha.is_empty() && h.young && h.len == c.len && h.stamp == stamp) {
+            (c.sha, c.large, c.young) = (h.sha.clone(), h.large, true);
         }
         Some(c)
     }
@@ -523,9 +538,9 @@ impl Copies {
                     continue;
                 }
                 let (stamp, mode) = stamp(&m);
-                let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, large: None, born: 0, stamp, made: false, by: None };
+                let mut c = Copy { len: m.len(), mode, sha: String::new(), link: None, large: None, born: 0, stamp, made: false, by: None, young: young(stamp, m.len(), unix(SystemTime::now())) };
                 match old.files.get(&path) {
-                    Some(o) if o.len == c.len && o.stamp == c.stamp && !o.sha.is_empty() && !waits(o) => {
+                    Some(o) if o.len == c.len && o.stamp == c.stamp && !o.sha.is_empty() && !waits(o) && !o.young => {
                         c.sha.clone_from(&o.sha);
                         c.large = o.large;
                     }
@@ -554,9 +569,15 @@ impl Copies {
         let paths: Vec<PathBuf> = little.iter().map(|p| root.join(p)).collect();
         let copying = if self.names_first { until } else { until.checked_sub(BUDGET - COPYING).unwrap_or(until) };
         let mut rest = vec![];
+        let again = |k: &str, c: &Copy| old.files.get(k).is_some_and(|o| o.young && !waits(o) && !o.sha.is_empty() && o.len == c.len && o.stamp == c.stamp);
         for (path, sha) in little.into_iter().zip(self.keep_many(&paths, copying)) {
             match (files.get_mut(&path), sha.filter(|s| !s.is_empty())) {
                 (Some(c), Some(sha)) => (c.sha, c.large) = (sha, None),
+                // no time to read it once more: the copy made a moment ago stays, and the next look reads it
+                (Some(c), None) if again(&path, c) => {
+                    let o = &old.files[&path];
+                    (c.sha, c.large, c.young) = (o.sha.clone(), o.large, true);
+                }
                 (Some(c), None) if c.large.is_some() => {}
                 _ => rest.push(path),
             }
@@ -589,7 +610,7 @@ impl Copies {
                 }
                 let (stamp, mode) = stamp(&f.metadata().ok()?);
                 let sha = self.keep(&f.path(), true).unwrap_or_default();
-                Some((n, Copy { len: 0, mode, sha, link: None, large: None, born: 0, stamp, made: false, by: None }))
+                Some((n, Copy { len: 0, mode, sha, link: None, large: None, born: 0, stamp, made: false, by: None, young: false }))
             }).collect();
             now.insert(name, (changed, Arc::new(list)));
         }
@@ -1433,6 +1454,15 @@ mod tests {
     }
 
     #[test]
+    fn a_time_of_a_moment_ago_proves_nothing() {
+        const MS: i128 = 1_000_000;
+        let t = 1_800_000_000_123_000_000;
+        for (at, now, len, want) in [(t, t, 5, true), (t, t + 16 * MS, 5, true), (t, t + 60 * MS, 5, false), (t, t + 16 * MS, LITTLE + 1, false), (t - 123 * MS, t + 900 * MS, 5, true), (t - 123 * MS, t + 2000 * MS, 5, false)] {
+            assert_eq!(young((at, at, 1), len, now), want, "{at} {now} {len}");
+        }
+    }
+
+    #[test]
     fn a_whole_conversation_can_be_undone() {
         let (_d, p, c) = project();
         let cwd = p.to_str().unwrap();
@@ -1469,6 +1499,18 @@ mod tests {
         fs::remove_file(c.dir.join("records").join(format!("{b}.json"))).unwrap();
         let (_, not) = c.undo_since(a).unwrap();
         assert!(not.len() == 1 && not[0].1.contains("not every step"), "{not:?}");
+        // two writes of the same length in the same moment: the time of the file is the same, and the change is seen all the same
+        step("e4", &|| fs::write(p.join("three"), "4a").unwrap());
+        let e = step("e5", &|| {
+            fs::write(p.join("three"), "4b").unwrap();
+            let now = stamp(&fs::metadata(p.join("three")).unwrap()).0;
+            c.state.lock().unwrap().projects.values_mut().for_each(|p| {
+                let c = p.files.get_mut("three").unwrap();
+                (c.stamp, c.young) = (now, true);
+            });
+        }).unwrap();
+        c.undo(e.id).unwrap();
+        assert_eq!(text(&p.join("three")), "4a");
         // what was made before the command counts as there before it
         step("make", &|| fs::write(p.join("later"), "l").unwrap());
         let id = step("spoil", &|| fs::write(p.join("later"), "").unwrap()).unwrap().id;
