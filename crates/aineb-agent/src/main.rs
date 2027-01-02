@@ -63,6 +63,7 @@ mod stats;
 mod typed;
 mod unrecorded;
 mod update;
+mod ways;
 #[cfg(windows)]
 mod winsec;
 mod written;

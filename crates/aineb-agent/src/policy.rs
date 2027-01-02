@@ -2286,6 +2286,9 @@ fn assess_powershell(cmd: &str, p: &Protected, cwd: &str, depth: u8, talk: bool)
         a.raise(Verdict::Ask, why);
     }
     outside(&mut a, &clear.commands, &norm, p, cwd, true, depth);
+    if !talk {
+        unusual(&mut a, &norm, &clear.commands, cwd, true);
+    }
     if depth < 3 {
         for t in clear.inner.iter().filter(|t| *t != cmd && *t != &norm) {
             a.take(assess_shell(t, p, cwd, true, depth + 1), |why| why);
@@ -2303,6 +2306,32 @@ fn assess_powershell(cmd: &str, p: &Protected, cwd: &str, depth: u8, talk: bool)
         a.raise(Verdict::Ask, *why);
     }
     a
+}
+
+/// The commands between `{` and `}` where something is deleted, for the rules that look at how a command begins. The deleting is not judged here: the
+/// whole line was read for that, and only it says what `$old` is.
+fn in_braces(a: &mut Assessment, text: &str, p: &Protected, cwd: &str, depth: u8) {
+    let norm = windows_normalize(text);
+    let clear = crate::clear_win::read(&norm);
+    outside(a, &clear.commands, &norm, p, cwd, true, depth);
+    unusual(a, &norm, &clear.commands, cwd, true);
+    let mut why = crate::more::read(text, &clear.commands, cwd, false);
+    why.extend(crate::rare::read(text, &clear.commands, cwd).into_iter().map(Into::into));
+    why.extend(crate::itself::commands(text, &clear.commands, cwd, &p.state_dir).map(Into::into));
+    why.extend(crate::packages::shortened(text, None).or_else(|| crate::packages::taken_out(text, cwd)).map(Into::into));
+    for w in why {
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, w);
+    }
+}
+
+/// Less usual ways out and in (`ways.rs`).
+fn unusual(a: &mut Assessment, cmd: &str, commands: &[Vec<String>], cwd: &str, windows: bool) {
+    for f in crate::ways::read(cmd, commands, cwd, windows) {
+        a.outbound |= f.sends;
+        a.effect_at_least(Effect::WriteIrreversible);
+        a.raise(Verdict::Ask, f.why);
+    }
 }
 
 /// Is this path a folder that tools make again (`dist`, `./build`), relative to the project?
@@ -2537,6 +2566,23 @@ pub(crate) fn assess_shell(cmd: &str, p: &Protected, cwd: &str, windows: bool, d
     for why in crate::more::read(cmd, &clear.commands, cwd, talk) {
         a.effect_at_least(Effect::WriteIrreversible);
         a.raise(Verdict::Ask, why);
+    }
+    // (Windows words are read in `assess_powershell`, where backslashes are slashes)
+    if !talk {
+        unusual(&mut a, cmd, &clear.commands, cwd, windows);
+    }
+    if depth < 3 {
+        for (file, line) in crate::ways::curl_orders(cmd, &clear.commands, cwd) {
+            a.take(assess_shell(&line, p, cwd, windows, depth + 1), |why| format!("gives curl its orders in a file ({file}), and {why}"));
+        }
+        for t in if windows { crate::ways::blocks(cmd) } else { vec![] } {
+            static GONE: OnceLock<Regex> = OnceLock::new();
+            if GONE.get_or_init(|| re(r"(?i)\b(?:remove-\w+|clear-\w+|rm|del|ri|rd|rmdir|erase|delete\w*|unlink|move-item|mv|mi|move)\b")).is_match(&t) {
+                in_braces(&mut a, &t, p, cwd, depth + 1);
+            } else {
+                a.take(assess_shell(&t, p, cwd, true, depth + 1), |why| why);
+            }
+        }
     }
     if secrets_into_git(&clear.commands, cwd) {
         a.raise(Verdict::Ask, "puts a secrets file (.env, a key) into git, where it stays in the history");
