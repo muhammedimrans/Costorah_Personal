@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/aineb-core", "crates/aineb-agent", "crates/costorah-cloud"]
 
 [workspace.package]
-version = "0.1.11"
+version = "0.1.12"
 edition = "2021"
 # the oldest compiler that has everything the code and its dependencies use
 rust-version = "1.91"
