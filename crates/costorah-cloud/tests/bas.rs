@@ -76,7 +76,7 @@ impl T {
     }
 
     /// Full sign-up: e-mail code, then a software passkey.
-    pub async fn signup(&mut self, email: &str, auth: &mut WebauthnAuthenticator<SoftPasskey>) {
+    pub async fn signup(&mut self, email: &str, auth: &mut SoftPasskey) {
         let (s, _) = self.post("/v1/signup/email", json!({ "email": email })).await;
         assert_eq!(s, StatusCode::OK);
         let mail = self.mailer.last_to(&email.trim().to_lowercase()).unwrap();
@@ -92,7 +92,7 @@ impl T {
         assert!(self.cookie.is_some());
     }
 
-    pub async fn login(&mut self, email: &str, auth: &mut WebauthnAuthenticator<SoftPasskey>) -> (StatusCode, Value) {
+    pub async fn login(&mut self, email: &str, auth: &mut SoftPasskey) -> (StatusCode, Value) {
         let (s, v) = self.post("/v1/login/start", json!({ "email": email })).await;
         if s != StatusCode::OK {
             return (s, v);
@@ -141,11 +141,11 @@ impl T {
     }
 }
 
-fn soft() -> WebauthnAuthenticator<SoftPasskey> {
-    WebauthnAuthenticator::new(SoftPasskey::new(true))
+fn soft() -> SoftPasskey {
+    SoftPasskey::new(true)
 }
 
-fn assert_with(a: &mut WebauthnAuthenticator<SoftPasskey>, challenge: &[u8], creds: &[String]) -> aineb_core::passkey::Assertion {
+fn assert_with(a: &mut SoftPasskey, challenge: &[u8], creds: &[String]) -> aineb_core::passkey::Assertion {
     let rcr = serde_json::from_value(json!({ "publicKey": {
         "challenge": b64(challenge), "rpId": "localhost", "userVerification": "required",
         "allowCredentials": creds.iter().map(|c| json!({ "type": "public-key", "id": c })).collect::<Vec<_>>(),
