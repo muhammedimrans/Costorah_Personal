@@ -69,7 +69,7 @@ impl T {
     }
 
     /// Full sign-up: e-mail code, then a software passkey.
-    pub async fn signup(&mut self, email: &str, auth: &mut WebauthnAuthenticator<SoftPasskey>) -> Value {
+    pub async fn signup(&mut self, email: &str, auth: &mut SoftPasskey) -> Value {
         let (s, _) = self.post("/v1/signup/email", json!({ "email": email })).await;
         assert_eq!(s, StatusCode::OK);
         let mail = self.mailer.last_to(&email.trim().to_lowercase()).unwrap();
@@ -86,7 +86,7 @@ impl T {
         v
     }
 
-    pub async fn login(&mut self, email: &str, auth: &mut WebauthnAuthenticator<SoftPasskey>) -> (StatusCode, Value) {
+    pub async fn login(&mut self, email: &str, auth: &mut SoftPasskey) -> (StatusCode, Value) {
         let (s, v) = self.post("/v1/login/start", json!({ "email": email })).await;
         if s != StatusCode::OK {
             return (s, v);
@@ -146,8 +146,8 @@ impl T {
     }
 }
 
-fn soft() -> WebauthnAuthenticator<SoftPasskey> {
-    WebauthnAuthenticator::new(SoftPasskey::new(true))
+fn soft() -> SoftPasskey {
+    SoftPasskey::new(true)
 }
 
 #[tokio::test]
@@ -329,7 +329,7 @@ async fn web_pages_are_served() {
 // ---------- Phase 4: phone approvals and the remote kill switch ----------
 
 /// What a browser's `navigator.credentials.get()` returns for our own challenge, from the software passkey.
-fn assert_with(a: &mut WebauthnAuthenticator<SoftPasskey>, challenge: &[u8], creds: &[String]) -> aineb_core::passkey::Assertion {
+fn assert_with(a: &mut SoftPasskey, challenge: &[u8], creds: &[String]) -> aineb_core::passkey::Assertion {
     let rcr = serde_json::from_value(json!({ "publicKey": {
         "challenge": b64(challenge), "rpId": "localhost", "userVerification": "required",
         "allowCredentials": creds.iter().map(|c| json!({ "type": "public-key", "id": c })).collect::<Vec<_>>(),
@@ -1220,7 +1220,7 @@ async fn account_recovery_needs_a_recovery_code_and_the_mailbox() {
 }
 
 /// Recover an account up to the new passkey, with `more` in the last step.
-async fn recover(t: &mut T, email: &str, recovery_code: &str, more: Value) -> (StatusCode, Value, WebauthnAuthenticator<SoftPasskey>) {
+async fn recover(t: &mut T, email: &str, recovery_code: &str, more: Value) -> (StatusCode, Value, SoftPasskey) {
     let_resend(t);
     assert_eq!(t.post("/v1/recover/start", json!({ "email": email })).await.0, StatusCode::OK);
     let code = mail_code(t, email);
@@ -1633,7 +1633,7 @@ async fn a_passkey_added_with_a_code_by_mail_waits() {
         let code: String = t.mailer.last_to("ana@example.com").unwrap().lines().next().unwrap().chars().filter(|c| c.is_ascii_digit()).collect();
         assert_eq!(t.post("/v1/login/email/finish", json!({ "email": "ana@example.com", "code": code })).await.0, StatusCode::OK);
     }
-    async fn add(t: &mut T, a: &mut WebauthnAuthenticator<SoftPasskey>, name: &str) -> (StatusCode, Value) {
+    async fn add(t: &mut T, a: &mut SoftPasskey, name: &str) -> (StatusCode, Value) {
         let (s, v) = t.post("/v1/passkeys/start", json!({})).await;
         if s != StatusCode::OK {
             return (s, v);
@@ -1892,4 +1892,24 @@ async fn browsers_that_may_read() {
     assert_eq!(t.req("DELETE", &format!("/v1/readers/{id}"), None, &[]).await.0, StatusCode::OK);
     assert!(readers(&mut t, &key, &device, nonce()).await.1.is_empty());
     assert_eq!(t.get(&format!("/v1/approvals?reader={id}")).await.1["keys"], json!([]));
+}
+
+/// Passkeys are stored in the form that webauthn-rs 0.5 wrote. A newer version must read them, or people could not sign in
+/// any more; and it must write a form that an older server reads, in case an update is taken back. Both kinds of key:
+/// ES256 (Apple, Android, security keys) and RS256 (Windows Hello on many computers). The keys are made up.
+#[test]
+fn stored_passkeys_stay_readable() {
+    for (kind, key) in [
+        ("ES256", json!({ "EC_EC2": { "curve": "SECP256R1", "x": "Rp_mpqtHFFO7nnhIRtTyfissMvCEgxLH0RMPeRc72eA", "y": "pSdI182OmUpDGerNdNNRMclgxgtJCc51zmaKiq_00gk" } })),
+        ("RS256", json!({ "RSA": { "n": "u".repeat(341) + "w", "e": [1, 0, 1] } })),
+    ] {
+        let stored = json!({ "cred": {
+            "cred_id": "tJ9r5rTAbGE-XC37z2g3YpMsO9v5UquwhgfrQu_Fcag", "cred": { "type_": kind, "key": key }, "counter": 7, "transports": null,
+            "user_verified": true, "backup_eligible": true, "backup_state": true, "registration_policy": "required",
+            "extensions": { "cred_protect": "Ignored", "hmac_create_secret": "NotRequested", "appid": "NotRequested", "cred_props": "Ignored" },
+            "attestation": { "data": "None", "metadata": "None" }, "attestation_format": "none",
+        } });
+        let pk: webauthn_rs::prelude::Passkey = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&pk).unwrap(), stored, "{kind}");
+    }
 }
