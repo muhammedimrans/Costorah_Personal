@@ -237,6 +237,12 @@ fn stamp(m: &fs::Metadata) -> ((i128, i128, u64), u32) {
     ((m.modified().map(unix).unwrap_or(0), m.created().map(unix).unwrap_or(0), 0), 0)
 }
 
+/// Is the file another one than it was? One that was written since then and could not be read in time counts as changed, also when it
+/// is as long as before.
+fn differs(n: &Copy, o: &Copy) -> bool {
+    n.link != o.link || n.len != o.len || !o.sha.is_empty() && if n.sha.is_empty() { n.stamp.0 != o.stamp.0 } else { n.sha != o.sha }
+}
+
 /// Was this small file written only a moment ago? Many systems give all writes within a few milliseconds the same time (Linux before
 /// 6.13 up to 10 ms, Windows up to 16 ms, some disks a whole second). So its time does not prove that it is unchanged at the next
 /// look: then the content is read once more.
@@ -583,6 +589,14 @@ impl Copies {
             }
         }
         self.name_many(root, &rest, &mut files, until);
+        // no time for these at all: the copy from before still counts for a file that is as it was
+        for k in &rest {
+            if let (Some(c), Some(o)) = (files.get_mut(k), old.files.get(k)) {
+                if c.sha.is_empty() && !o.sha.is_empty() && o.len == c.len && o.stamp == c.stamp {
+                    (c.sha, c.large, c.young) = (o.sha.clone(), o.large, o.young);
+                }
+            }
+        }
         behind |= !rest.is_empty() || files.values().any(waits);
         let objects = self.git_objects(root, &old.objects, until);
         behind |= Instant::now() >= until;
@@ -694,7 +708,7 @@ impl Copies {
                 None if whole && !k.starts_with(".git/objects/") || fs::symlink_metadata(root.join(&k)).is_err() => {
                     lost.insert(k, o);
                 }
-                Some(n) if n.link != o.link || n.len != o.len || !o.sha.is_empty() && !n.sha.is_empty() && n.sha != o.sha => {
+                Some(n) if differs(n, &o) => {
                     changed.insert(k, o);
                 }
                 _ => {}
@@ -1516,6 +1530,35 @@ mod tests {
         let id = step("spoil", &|| fs::write(p.join("later"), "").unwrap()).unwrap().id;
         c.undo_since(id).unwrap();
         assert_eq!(text(&p.join("later")), "l");
+    }
+
+    /// A slow computer: the look at the project has no time left to read anything.
+    #[test]
+    fn a_look_without_time_forgets_nothing() {
+        for names in [false, true] {
+            let (_t, p, c) = project();
+            for i in 0..50 {
+                fs::write(p.join(format!("src/f{i}.txt")), format!("text {i:02}")).unwrap();
+                fs::File::options().write(true).open(p.join(format!("src/f{i}.txt"))).unwrap().set_modified(SystemTime::now() - Duration::from_secs(500)).unwrap();
+            }
+            let soon = || Instant::now() + Duration::from_secs(60);
+            let (mut files, _, _, _) = c.look(&p, &Project::default(), soon());
+            if names {
+                let l: Vec<String> = files.keys().filter(|k| k.starts_with("src/f")).cloned().collect();
+                l.iter().for_each(|k| files.get_mut(k).unwrap().sha.clear());
+                c.name_many(&p, &l, &mut files, soon());
+                assert!(l.iter().all(|k| waits(&files[k])));
+            }
+            let old = Project { files, seen: true, ..Project::default() };
+            // nothing changed: every copy that was there still counts
+            let (now, _, _, _) = c.look(&p, &old, Instant::now());
+            assert!((0..50).all(|i| !now[&format!("src/f{i}.txt")].sha.is_empty()), "names: {names}");
+            // rewritten with as many letters, and no time to read it: that is a change all the same
+            (0..10).for_each(|i| fs::write(p.join(format!("src/f{i}.txt")), format!("TEXT {i:02}")).unwrap());
+            let (now, _, _, _) = c.look(&p, &old, Instant::now());
+            let changed: Vec<bool> = (0..50).map(|i| format!("src/f{i}.txt")).map(|k| differs(&now[&k], &old.files[&k])).collect();
+            assert!(changed.iter().enumerate().all(|(i, c)| *c == (i < 10)), "names: {names} {changed:?}");
+        }
     }
 
     #[test]
