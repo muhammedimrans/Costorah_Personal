@@ -1,6 +1,6 @@
 # Costorah: what is built, and what comes next
 
-As of 31 December 2026, version 0.1.8. For individual developers and power users who run AI agents on their own computer, with
+As of 1 January 2027, version 0.1.10. For individual developers and power users who run AI agents on their own computer, with
 Windows, Linux or macOS.
 
 ## Principles

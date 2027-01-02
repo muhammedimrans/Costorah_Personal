@@ -6,7 +6,7 @@ State: 31 December 2026. **(Khan)** marks decisions and accounts that only he ca
 
 | | State |
 |---|---|
-| Released version | 0.1.8 |
+| Released version | 0.1.10 |
 | Account server | Running at app.costorah.com |
 | Sign-up | **By invite only** (`COSTORAH_SIGNUP=invite`): nobody can make an account without a code. The app itself needs none |
 | Plans | Off. Everything is free. The website and the README promise: free on one laptop, the phone included for now; Pro costs $10 a month for up to 3 laptops and $15 for up to 10 |
